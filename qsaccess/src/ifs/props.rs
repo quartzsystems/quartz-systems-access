@@ -6,19 +6,26 @@
 //! folder, type, a link's target, size, last change, owner and CCSID). A
 //! new name in the Name field renames the entry on OK, the system's refusal
 //! shown in the dialog. Authorities are not shown or changed here in this
-//! release, and the dialog says so.
+//! release, and the dialog says so. On Windows it is a property sheet of
+//! the common controls (`props_win`); elsewhere it is drawn with FLTK
+//! ([`build`]).
 
 use fltk::enums::Align;
 use fltk::input::Input;
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use qap_client::Files;
-use qap_client::ifs::{join, parent};
+#[cfg(not(windows))]
+use qap_client::ifs::join;
+use qap_client::ifs::parent;
 use qsa_config::System;
 use qsa_ui::Owner;
 use qsa_ui::{PropertyDialog, controls, theme};
 
 use super::model::{self, Row, Target};
-use crate::qap::{self, Handle};
+#[cfg(not(windows))]
+use crate::qap;
+use crate::qap::Handle;
 
 /// Dialog width and height.
 pub const W: i32 = 440;
@@ -100,6 +107,27 @@ pub fn build(row: &Row) -> (PropertyDialog, Input) {
 /// Shows `row`'s Properties over `parent`. A new name renames it on the
 /// system when OK is chosen; the new path then, else `None`.
 pub fn run(parent: Option<&dyn Owner>, h: &Handle, sys: &System, row: &Row) -> Option<String> {
+    #[cfg(windows)]
+    return super::props_win::run(parent, h, sys, row);
+    #[cfg(not(windows))]
+    run_fltk(parent, h, sys, row)
+}
+
+/// `row`'s Properties as a screenshot view: on Windows the property sheet,
+/// elsewhere the FLTK dialog.
+pub fn view(row: &Row) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        super::props_win::view(row)
+    }
+    #[cfg(not(windows))]
+    {
+        build(row).0.window().clone().into()
+    }
+}
+
+#[cfg(not(windows))]
+fn run_fltk(parent: Option<&dyn Owner>, h: &Handle, sys: &System, row: &Row) -> Option<String> {
     let (mut d, name) = build(row);
     let mut renamed = None;
     let ok = d.run(parent, || {

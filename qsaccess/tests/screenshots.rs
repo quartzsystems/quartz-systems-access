@@ -1543,13 +1543,10 @@ fn ifs_editor_views() -> Vec<(String, View)> {
         entry: entry("mklib.clp", File, 4211, 37),
         link: None,
     };
-    let props = |r| {
-        let (d, _) = qsaccess::ifs::props::build(r);
-        d.window().clone()
-    };
+    let props = qsaccess::ifs::props::view;
     vec![
-        ("ifs-properties".to_owned(), props(&file).into()),
-        ("ifs-properties-link".to_owned(), props(&link).into()),
+        ("ifs-properties".to_owned(), props(&file)),
+        ("ifs-properties-link".to_owned(), props(&link)),
         ("ifs-editor".to_owned(), normal.window.clone().into()),
         (
             "ifs-editor-read-only".to_owned(),

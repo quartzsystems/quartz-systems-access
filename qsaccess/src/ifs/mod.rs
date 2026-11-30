@@ -31,6 +31,8 @@
 pub mod editor;
 pub mod model;
 pub mod props;
+#[cfg(windows)]
+mod props_win;
 pub mod queue;
 
 use qsa_ui::Owner;

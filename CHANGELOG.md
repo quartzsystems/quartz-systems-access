@@ -48,7 +48,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   save opens the page it is on and says why in a message box; the Security
   page stays in step with Certificate Management as before.
 - Windows: Session Properties is a property sheet of the common controls
-  with the same two pages, General and Hotspots.
+  with the same two pages, General and Hotspots, and so is an entry's
+  Properties in the Integrated File System window.
 - Windows: the About box is a dialog of the common controls, with the
   program's icon and the product name in the heading font over the accent
   rule.
