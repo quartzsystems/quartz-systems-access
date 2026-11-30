@@ -59,7 +59,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   stays as it was for now.
 - Windows: System Configurations is a dialog of the common controls, with
   the same list, buttons and status line, and so are Start 5250 Display,
-  Start 5250 Printer, Printer Settings, Verify Connection, Load Keyboard
+  Start 5250 Printer, Printer Settings, Messages Options, Verify
+  Connection, Load Keyboard
   Map and Keyboard Map
   (whose Change Key
   dialog stays as it was until the 5250 window moves, since it names keys

@@ -710,7 +710,7 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
         ),
         (
             "messages-options".to_owned(),
-            qsaccess::messages::options::OptionsDialog::build(
+            qsaccess::messages::options::view(
                 "sys1.example.net",
                 "BOB",
                 qsa_config::settings::MessageOptions {
@@ -718,20 +718,16 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
                     ..Default::default()
                 },
                 true,
-            )
-            .window
-            .into(),
+            ),
         ),
         (
             "messages-options-not-authorized".to_owned(),
-            qsaccess::messages::options::OptionsDialog::build(
+            qsaccess::messages::options::view(
                 "sys1.example.net",
                 "BOB",
                 qsa_config::settings::MessageOptions::default(),
                 false,
-            )
-            .window
-            .into(),
+            ),
         ),
         (
             "main-messages-waiting".to_owned(),

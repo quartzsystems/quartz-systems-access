@@ -12,6 +12,9 @@
 //!
 //! OK applies the choice to the session at once: `QSYSOPR` watched or no
 //! longer watched.
+//!
+//! On Windows the dialog is one of the common controls ([`native`]);
+//! elsewhere it is drawn with FLTK ([`OptionsDialog`]).
 
 use fltk::button::CheckButton;
 use fltk::enums::Align;
@@ -183,6 +186,27 @@ impl OptionsDialog {
     }
 }
 
+/// The dialog for `system` as `profile` with `o`, `QSYSOPR` offered when
+/// `authorized`, as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(
+    system: &str,
+    profile: &str,
+    o: MessageOptions,
+    authorized: bool,
+) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(system, profile, o, authorized)
+    }
+    #[cfg(not(windows))]
+    {
+        OptionsDialog::build(system, profile, o, authorized)
+            .window
+            .into()
+    }
+}
+
 /// Messages > Options for `system`: asks whether the profile may read
 /// `QSYSOPR`, shows the dialog, and with OK keeps the options and watches
 /// `QSYSOPR` or stops.
@@ -199,8 +223,11 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     };
     let profile = qap::signed_on(state, system).unwrap_or_default();
     let before = state.borrow().settings.messages.for_system(system);
-    let d = OptionsDialog::build(system, &profile, before, authorized);
-    let Some(after) = d.run(parent) else {
+    #[cfg(windows)]
+    let after = native::run(parent, system, &profile, before, authorized);
+    #[cfg(not(windows))]
+    let after = OptionsDialog::build(system, &profile, before, authorized).run(parent);
+    let Some(after) = after else {
         return;
     };
     {
@@ -212,5 +239,159 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     }
     if after.operator != before.operator {
         super::watching::operator(parent, state, system, after.operator);
+    }
+}
+
+/// The dialog on Windows: a dialog of the common controls with the same
+/// two groups.
+#[cfg(windows)]
+mod native {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use qsa_config::settings::{Arrival, MessageOptions};
+    use qsa_ui::Owner;
+    use qsa_win32::controls::{self, Combo};
+    use qsa_win32::units::{MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
+
+    const OWN: u16 = 100;
+    const OPERATOR: u16 = 101;
+    const OPERATOR_ARRIVAL: u16 = 102;
+    const NOTE: u16 = 103;
+
+    fn template(system: &str, profile: &str) -> DialogTemplate {
+        let (w, h) = (252, 150);
+        let gw = w - 2 * MARGIN;
+        let x = MARGIN + 7;
+        let lw = 96;
+        let cw = gw - 14 - lw;
+        DialogTemplate::new(&format!("Messages Options - {system}"), w, h)
+            .group(
+                MARGIN,
+                MARGIN,
+                gw,
+                32,
+                &format!("My messages ({profile})").replace('&', "&&"),
+            )
+            .label(x, MARGIN + 15, lw, TEXT_HEIGHT, "&When a message arrives:")
+            .combo(OWN, x + lw, MARGIN + 13, cw, 60)
+            .group(MARGIN, MARGIN + 38, gw, 66, "System operator (QSYSOPR)")
+            .check_box(
+                OPERATOR,
+                x,
+                MARGIN + 52,
+                gw - 14,
+                10,
+                "W&atch the system operator's messages",
+            )
+            .label(x, MARGIN + 69, lw, TEXT_HEIGHT, "Wh&en a message arrives:")
+            .combo(OPERATOR_ARRIVAL, x + lw, MARGIN + 67, cw, 60)
+            .note(NOTE, x, MARGIN + 87, gw - 14, TEXT_HEIGHT, "")
+            .ok_cancel()
+    }
+
+    struct Dialog {
+        start: MessageOptions,
+        authorized: bool,
+        chosen: RefCell<Option<MessageOptions>>,
+    }
+
+    fn arrival(d: Hwnd, id: u16) -> Arrival {
+        Combo::of(d.item(id))
+            .selected()
+            .and_then(|i| Arrival::ALL.get(i).copied())
+            .unwrap_or_default()
+    }
+
+    impl Dialog {
+        fn operator_changed(&self, d: Hwnd) {
+            let on = controls::checked(d.item(OPERATOR)) && self.authorized;
+            d.item(OPERATOR_ARRIVAL).set_enabled(on);
+        }
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    for (id, value) in [
+                        (OWN, self.start.own_arrival),
+                        (OPERATOR_ARRIVAL, self.start.operator_arrival),
+                    ] {
+                        let c = Combo::of(d.item(id));
+                        for a in Arrival::ALL {
+                            c.add(a.label());
+                        }
+                        c.select(Some(
+                            Arrival::ALL.iter().position(|a| *a == value).unwrap_or(0),
+                        ));
+                    }
+                    controls::set_checked(d.item(OPERATOR), self.start.operator && self.authorized);
+                    if !self.authorized {
+                        d.item(NOTE)
+                            .set_text("Your user profile may not display QSYSOPR's messages.");
+                        d.item(OPERATOR).set_enabled(false);
+                    }
+                    self.operator_changed(d);
+                    Reply::Default
+                }
+                Event::Command {
+                    id: OPERATOR,
+                    code: code::CLICKED,
+                } => {
+                    self.operator_changed(d);
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    *self.chosen.borrow_mut() = Some(MessageOptions {
+                        own_arrival: arrival(d, OWN),
+                        operator: controls::checked(d.item(OPERATOR)) && self.authorized,
+                        operator_arrival: arrival(d, OPERATOR_ARRIVAL),
+                    });
+                    d.end_dialog(id::OK);
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::MESSAGES);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn dialog(o: MessageOptions, authorized: bool) -> Rc<Dialog> {
+        Rc::new(Dialog {
+            start: o,
+            authorized,
+            chosen: RefCell::new(None),
+        })
+    }
+
+    pub fn run(
+        parent: Option<&dyn Owner>,
+        system: &str,
+        profile: &str,
+        o: MessageOptions,
+        authorized: bool,
+    ) -> Option<MessageOptions> {
+        let d = dialog(o, authorized);
+        qsa_ui::native::modal(&template(system, profile), parent, d.clone());
+        d.chosen.borrow_mut().take()
+    }
+
+    pub fn view(
+        system: &str,
+        profile: &str,
+        o: MessageOptions,
+        authorized: bool,
+    ) -> qsa_ui::goldens::View {
+        let d = dialog(o, authorized);
+        let t = template(system, profile);
+        qsa_ui::goldens::View::image(move || qsa_ui::native::capture_modal(&t, d))
     }
 }
