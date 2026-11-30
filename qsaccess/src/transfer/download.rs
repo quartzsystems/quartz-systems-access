@@ -15,6 +15,10 @@
 //!   there (replace, ask, or append for CSV, TSV and fixed width).
 //! - Run: the rows streamed to a temporary file renamed at the end, with
 //!   progress and Cancel; a cancel or failure leaves nothing behind.
+//!
+//! What the window does is [`DownloadWindow`]'s on every platform; what
+//! shows it is a [`View`] of its fields ([`F`]): on Windows a window of
+//! the common controls (`download_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -47,6 +51,63 @@ use crate::qap::{self, Handle};
 pub const W: i32 = 660;
 pub const H: i32 = 500;
 
+/// The window's fields, as the logic names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum F {
+    FromTable,
+    FromQuery,
+    Schema,
+    Table,
+    Where,
+    Query,
+    Available,
+    Chosen,
+    Limit,
+    Format,
+    Delimiter,
+    Quote,
+    Header,
+    Encoding,
+    Sheet,
+    Widths,
+    Width,
+    Dates,
+    Point,
+    File,
+    Existing,
+    /// The options of CSV and TSV, of a spreadsheet, and of fixed width.
+    TextGroup,
+    SheetGroup,
+    FixedGroup,
+}
+
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn text(&self, f: F) -> String;
+    fn set_text(&self, f: F, text: &str);
+    /// A choice's place.
+    fn index(&self, f: F) -> usize;
+    fn set_index(&self, f: F, at: usize);
+    /// A tick or a radio button.
+    fn on(&self, f: F) -> bool;
+    fn set_on(&self, f: F, on: bool);
+    fn set_enabled(&self, f: F, on: bool);
+    /// A group of fields shown or not.
+    fn set_shown(&self, f: F, on: bool);
+    fn set_rows(&self, f: F, rows: Vec<Vec<Cell>>);
+    fn selected_rows(&self, f: F) -> Vec<usize>;
+    fn select(&self, f: F, row: Option<usize>);
+    /// A list's row, cell by cell.
+    fn row(&self, f: F, row: usize) -> Option<Vec<String>>;
+    fn set_status(&self, text: &str, status: Status);
+    fn select_tab(&self, tab: usize);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
 /// What the controls ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -68,35 +129,215 @@ pub enum Act {
     Close,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub tabs: Tabs,
-    pub from_table: RadioRoundButton,
-    pub from_query: RadioRoundButton,
-    pub schema: Input,
-    pub table: Input,
-    pub where_clause: Input,
-    pub query: MultilineInput,
-    pub available: ListTable,
-    pub chosen: ListTable,
-    pub limit: Input,
-    pub format: Choice,
-    pub delimiter: Input,
-    pub quote: Input,
-    pub header: CheckButton,
-    pub encoding: Choice,
-    pub sheet: Input,
-    pub widths: ListTable,
-    pub width: Input,
-    pub dates: Choice,
-    pub point: Choice,
-    pub file: Input,
-    pub existing: Choice,
-    pub status: StatusLine,
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    tabs: Tabs,
+    from_table: RadioRoundButton,
+    from_query: RadioRoundButton,
+    schema: Input,
+    table: Input,
+    where_clause: Input,
+    query: MultilineInput,
+    available: ListTable,
+    chosen: ListTable,
+    limit: Input,
+    format: Choice,
+    delimiter: Input,
+    quote: Input,
+    header: CheckButton,
+    encoding: Choice,
+    sheet: Input,
+    widths: ListTable,
+    width: Input,
+    dates: Choice,
+    point: Choice,
+    file: Input,
+    existing: Choice,
+    status: StatusLine,
     text_group: Group,
     sheet_group: Group,
     fixed_group: Group,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkView {
+    fn input(&self, f: F) -> Option<Input> {
+        Some(match f {
+            F::Schema => self.schema.clone(),
+            F::Table => self.table.clone(),
+            F::Where => self.where_clause.clone(),
+            F::Limit => self.limit.clone(),
+            F::Delimiter => self.delimiter.clone(),
+            F::Quote => self.quote.clone(),
+            F::Sheet => self.sheet.clone(),
+            F::Width => self.width.clone(),
+            F::File => self.file.clone(),
+            _ => return None,
+        })
+    }
+
+    fn choice(&self, f: F) -> Option<Choice> {
+        Some(match f {
+            F::Format => self.format.clone(),
+            F::Encoding => self.encoding.clone(),
+            F::Dates => self.dates.clone(),
+            F::Point => self.point.clone(),
+            F::Existing => self.existing.clone(),
+            _ => return None,
+        })
+    }
+
+    fn list(&self, f: F) -> Option<ListTable> {
+        Some(match f {
+            F::Available => self.available.clone(),
+            F::Chosen => self.chosen.clone(),
+            F::Widths => self.widths.clone(),
+            _ => return None,
+        })
+    }
+
+    fn widget(&self, f: F) -> Option<fltk::widget::Widget> {
+        if let Some(i) = self.input(f) {
+            return Some(i.as_base_widget());
+        }
+        if let Some(c) = self.choice(f) {
+            return Some(c.as_base_widget());
+        }
+        Some(match f {
+            F::FromTable => self.from_table.as_base_widget(),
+            F::FromQuery => self.from_query.as_base_widget(),
+            F::Query => self.query.as_base_widget(),
+            F::Header => self.header.as_base_widget(),
+            F::TextGroup => self.text_group.as_base_widget(),
+            F::SheetGroup => self.sheet_group.as_base_widget(),
+            F::FixedGroup => self.fixed_group.as_base_widget(),
+            _ => return None,
+        })
+    }
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut w = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut w, parent);
+        qsa_ui::propdialog::show_placed(&mut w);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn text(&self, f: F) -> String {
+        match f {
+            F::Query => self.query.value(),
+            f => self.input(f).map(|i| i.value()).unwrap_or_default(),
+        }
+    }
+
+    fn set_text(&self, f: F, text: &str) {
+        match f {
+            F::Query => self.query.clone().set_value(text),
+            f => {
+                if let Some(mut i) = self.input(f) {
+                    i.set_value(text);
+                }
+            }
+        }
+    }
+
+    fn index(&self, f: F) -> usize {
+        self.choice(f)
+            .and_then(|c| usize::try_from(c.value()).ok())
+            .unwrap_or(0)
+    }
+
+    fn set_index(&self, f: F, at: usize) {
+        if let Some(mut c) = self.choice(f) {
+            c.set_value(at as i32);
+        }
+    }
+
+    fn on(&self, f: F) -> bool {
+        match f {
+            F::FromTable => self.from_table.value(),
+            F::FromQuery => self.from_query.value(),
+            F::Header => self.header.value(),
+            _ => false,
+        }
+    }
+
+    fn set_on(&self, f: F, on: bool) {
+        match f {
+            F::FromTable => self.from_table.clone().set_value(on),
+            F::FromQuery => self.from_query.clone().set_value(on),
+            F::Header => self.header.clone().set_value(on),
+            _ => {}
+        }
+    }
+
+    fn set_enabled(&self, f: F, on: bool) {
+        if let Some(mut w) = self.widget(f) {
+            if on {
+                w.activate();
+            } else {
+                w.deactivate();
+            }
+        }
+    }
+
+    fn set_shown(&self, f: F, on: bool) {
+        if let Some(mut w) = self.widget(f) {
+            if on {
+                w.show();
+            } else {
+                w.hide();
+            }
+        }
+    }
+
+    fn set_rows(&self, f: F, rows: Vec<Vec<Cell>>) {
+        if let Some(mut l) = self.list(f) {
+            l.set_rows(rows);
+        }
+    }
+
+    fn selected_rows(&self, f: F) -> Vec<usize> {
+        self.list(f).map(|l| l.selected_rows()).unwrap_or_default()
+    }
+
+    fn select(&self, f: F, row: Option<usize>) {
+        if let Some(mut l) = self.list(f) {
+            l.select(row);
+        }
+    }
+
+    fn row(&self, f: F, row: usize) -> Option<Vec<String>> {
+        self.list(f)
+            .and_then(|l| l.row(row))
+            .map(|r| r.into_iter().map(|c| c.text).collect())
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn select_tab(&self, tab: usize) {
+        self.tabs.clone().select(tab);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// The formats offered, in [`Format::ALL`]'s order.
@@ -113,8 +354,9 @@ const EXISTING: [(&str, Existing); 3] = [
     ("Append to it", Existing::Append),
 ];
 
-fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
-    let (tx, rx) = chan::channel::<Act>();
+/// The FLTK window for `system`; its controls send `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::DATA_TRANSFER);
     window.set_label(&qap::window_title(
@@ -310,7 +552,7 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
     close.emit_to(tx, Act::Close);
     window.end();
     window.set_callback(move |_| tx.send(Act::Close));
-    let w = Widgets {
+    FltkView {
         window,
         tabs,
         from_table,
@@ -338,78 +580,12 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
         text_group,
         sheet_group,
         fixed_group,
-    };
-    w.show_format();
-    w.show_source_kind();
-    (w, rx)
-}
-
-impl Widgets {
-    fn format(&self) -> Format {
-        Format::ALL
-            .get(usize::try_from(self.format.value()).unwrap_or(0))
-            .copied()
-            .unwrap_or_default()
-    }
-
-    /// The format's own options, the others hidden.
-    fn show_format(&self) {
-        let f = self.format();
-        let show = |g: &Group, on: bool| {
-            let mut g = g.clone();
-            if on {
-                g.show();
-            } else {
-                g.hide();
-            }
-        };
-        show(&self.text_group, matches!(f, Format::Csv | Format::Tsv));
-        show(&self.sheet_group, f.has_sheets());
-        show(&self.fixed_group, f == Format::Fixed);
-        let mut d = self.delimiter.clone();
-        if f == Format::Tsv {
-            d.set_value("Tab");
-            d.deactivate();
-        } else {
-            if d.value() == "Tab" {
-                d.set_value(",");
-            }
-            d.activate();
-        }
-        let mut h = self.header.clone();
-        if f == Format::Fixed {
-            h.deactivate();
-        } else {
-            h.activate();
-        }
-        let mut e = self.existing.clone();
-        if !f.appends() && e.value() == 2 {
-            e.set_value(1);
-        }
-    }
-
-    fn show_source_kind(&self) {
-        let table = self.from_table.value();
-        for w in [&self.schema, &self.table, &self.where_clause] {
-            let mut w = w.clone();
-            if table {
-                w.activate();
-            } else {
-                w.deactivate();
-            }
-        }
-        let mut q = self.query.clone();
-        if table {
-            q.deactivate();
-        } else {
-            q.activate();
-        }
     }
 }
 
 /// The window and what it knows of the source's columns.
 pub struct DownloadWindow {
-    pub w: Widgets,
+    w: Box<dyn View>,
     rx: chan::Receiver<Act>,
     /// The source's columns, from the system.
     columns: RefCell<Vec<Column>>,
@@ -426,7 +602,11 @@ impl DownloadWindow {
     /// The window for `system`, filled from `d`, not shown and without a
     /// connection: for screenshots, and before [`open`] shows it.
     pub fn build(system: &System, d: &Download, columns: &[Column]) -> DownloadWindow {
-        let (w, rx) = build_widgets(&system.name);
+        let (tx, rx) = chan::channel::<Act>();
+        #[cfg(windows)]
+        let w: Box<dyn View> = super::download_win::build(&system.name, tx);
+        #[cfg(not(windows))]
+        let w: Box<dyn View> = Box::new(build_fltk(&system.name, tx));
         let win = DownloadWindow {
             w,
             rx,
@@ -441,6 +621,53 @@ impl DownloadWindow {
         win
     }
 
+    /// Brings a tab to the front (screenshots).
+    pub fn select_tab(&self, tab: usize) {
+        self.w.select_tab(tab);
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.w.view()
+    }
+
+    fn format(&self) -> Format {
+        Format::ALL
+            .get(self.w.index(F::Format))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// The format's own options, the others hidden.
+    fn show_format(&self) {
+        let f = self.format();
+        let w = &self.w;
+        w.set_shown(F::TextGroup, matches!(f, Format::Csv | Format::Tsv));
+        w.set_shown(F::SheetGroup, f.has_sheets());
+        w.set_shown(F::FixedGroup, f == Format::Fixed);
+        if f == Format::Tsv {
+            w.set_text(F::Delimiter, "Tab");
+            w.set_enabled(F::Delimiter, false);
+        } else {
+            if w.text(F::Delimiter) == "Tab" {
+                w.set_text(F::Delimiter, ",");
+            }
+            w.set_enabled(F::Delimiter, true);
+        }
+        w.set_enabled(F::Header, f != Format::Fixed);
+        if !f.appends() && w.index(F::Existing) == 2 {
+            w.set_index(F::Existing, 1);
+        }
+    }
+
+    fn show_source_kind(&self) {
+        let table = self.w.on(F::FromTable);
+        for f in [F::Schema, F::Table, F::Where] {
+            self.w.set_enabled(f, table);
+        }
+        self.w.set_enabled(F::Query, !table);
+    }
+
     /// Shows request `d` in the controls.
     pub fn fill(&self, d: &Download) {
         let w = &self.w;
@@ -450,43 +677,42 @@ impl DownloadWindow {
                 table,
                 where_clause,
             } => {
-                w.from_table.clone().set_value(true);
-                w.from_query.clone().set_value(false);
-                w.schema.clone().set_value(schema);
-                w.table.clone().set_value(table);
-                w.where_clause.clone().set_value(where_clause);
+                w.set_on(F::FromTable, true);
+                w.set_on(F::FromQuery, false);
+                w.set_text(F::Schema, schema);
+                w.set_text(F::Table, table);
+                w.set_text(F::Where, where_clause);
             }
             Source::Query { sql } => {
-                w.from_table.clone().set_value(false);
-                w.from_query.clone().set_value(true);
-                w.query.clone().set_value(sql);
+                w.set_on(F::FromTable, false);
+                w.set_on(F::FromQuery, true);
+                w.set_text(F::Query, sql);
             }
         }
         *self.chosen.borrow_mut() = d.columns.clone();
-        w.limit
-            .clone()
-            .set_value(&d.limit.map(|n| n.to_string()).unwrap_or_default());
+        w.set_text(
+            F::Limit,
+            &d.limit.map(|n| n.to_string()).unwrap_or_default(),
+        );
         let o = &d.options;
-        w.format.clone().set_value(format_index(o.format));
+        w.set_index(F::Format, format_index(o.format) as usize);
         if o.format != Format::Tsv {
-            w.delimiter.clone().set_value(&o.delimiter.to_string());
+            w.set_text(F::Delimiter, &o.delimiter.to_string());
         }
-        w.quote.clone().set_value(&o.quote.to_string());
-        w.header.clone().set_value(o.header);
-        w.encoding
-            .clone()
-            .set_value(i32::from(o.encoding == Encoding::Utf8Bom));
-        w.sheet.clone().set_value(&o.sheet);
-        w.dates.clone().set_value(i32::from(o.dates == Dates::Job));
-        w.point.clone().set_value(i32::from(o.point == ','));
+        w.set_text(F::Quote, &o.quote.to_string());
+        w.set_on(F::Header, o.header);
+        w.set_index(F::Encoding, usize::from(o.encoding == Encoding::Utf8Bom));
+        w.set_text(F::Sheet, &o.sheet);
+        w.set_index(F::Dates, usize::from(o.dates == Dates::Job));
+        w.set_index(F::Point, usize::from(o.point == ','));
         if !d.file.as_os_str().is_empty() {
-            w.file.clone().set_value(&d.file.display().to_string());
+            w.set_text(F::File, &d.file.display().to_string());
         }
         let e = EXISTING
             .iter()
             .position(|(_, x)| *x == d.existing)
             .unwrap_or(1);
-        w.existing.clone().set_value(e as i32);
+        w.set_index(F::Existing, e);
         let names: Vec<String> = self
             .columns
             .borrow()
@@ -498,23 +724,23 @@ impl DownloadWindow {
             .zip(o.widths.iter())
             .map(|(n, w)| (n.clone(), *w))
             .collect();
-        w.show_source_kind();
-        w.show_format();
+        self.show_source_kind();
+        self.show_format();
         self.show_columns();
     }
 
     /// The source as the controls say.
     fn source(&self) -> Source {
         let w = &self.w;
-        if w.from_table.value() {
+        if w.on(F::FromTable) {
             Source::Table {
-                schema: w.schema.value().trim().to_ascii_uppercase(),
-                table: w.table.value().trim().to_ascii_uppercase(),
-                where_clause: w.where_clause.value().trim().to_owned(),
+                schema: w.text(F::Schema).trim().to_ascii_uppercase(),
+                table: w.text(F::Table).trim().to_ascii_uppercase(),
+                where_clause: w.text(F::Where).trim().to_owned(),
             }
         } else {
             Source::Query {
-                sql: w.query.value(),
+                sql: w.text(F::Query),
             }
         }
     }
@@ -543,19 +769,19 @@ impl DownloadWindow {
             Source::Query { sql } if sql.trim().is_empty() => return Err("Type the query.".into()),
             _ => {}
         }
-        let limit = match w.limit.value().trim() {
+        let limit = match w.text(F::Limit).trim() {
             "" => None,
             t => Some(t.parse::<u64>().map_err(|_| {
                 "The row limit is a whole number, or blank for every row.".to_owned()
             })?),
         };
-        let file = w.file.value().trim().to_owned();
+        let file = w.text(F::File).trim().to_owned();
         if file.is_empty() {
             return Err("Name the output file, or choose Browse.".into());
         }
-        let format = w.format();
-        let one = |i: &Input, what: &str| -> Result<char, String> {
-            let v = i.value();
+        let format = self.format();
+        let one = |f: F, what: &str| -> Result<char, String> {
+            let v = w.text(f);
             let mut c = v.chars();
             match (c.next(), c.next()) {
                 (Some(ch), None) => Ok(ch),
@@ -565,9 +791,9 @@ impl DownloadWindow {
         let delimiter = if format == Format::Tsv {
             '\t'
         } else {
-            one(&w.delimiter, "delimiter")?
+            one(F::Delimiter, "delimiter")?
         };
-        let quote = one(&w.quote, "quote")?;
+        let quote = one(F::Quote, "quote")?;
         let written = self.written();
         let widths: Vec<usize> = if format == Format::Fixed {
             let set = self.widths.borrow();
@@ -591,25 +817,25 @@ impl DownloadWindow {
                 format,
                 delimiter,
                 quote,
-                header: w.header.value() && format != Format::Fixed,
-                encoding: if w.encoding.value() == 1 {
+                header: w.on(F::Header) && format != Format::Fixed,
+                encoding: if w.index(F::Encoding) == 1 {
                     Encoding::Utf8Bom
                 } else {
                     Encoding::Utf8
                 },
-                sheet: w.sheet.value().trim().to_owned(),
+                sheet: w.text(F::Sheet).trim().to_owned(),
                 widths,
                 null_indicators: true,
-                dates: if w.dates.value() == 1 {
+                dates: if w.index(F::Dates) == 1 {
                     Dates::Job
                 } else {
                     Dates::Iso
                 },
-                point: if w.point.value() == 1 { ',' } else { '.' },
+                point: if w.index(F::Point) == 1 { ',' } else { '.' },
                 bit_data_as_text: false,
             },
             existing: EXISTING
-                .get(usize::try_from(w.existing.value()).unwrap_or(1))
+                .get(w.index(F::Existing))
                 .map_or(Existing::Ask, |(_, e)| *e),
         })
     }
@@ -624,13 +850,15 @@ impl DownloadWindow {
                 Cell::from(qsa_sql::value::type_name(c)),
             ]
         };
-        self.w.available.clone().set_rows(
+        self.w.set_rows(
+            F::Available,
             all.iter()
                 .filter(|c| !chosen.iter().any(|n| n.eq_ignore_ascii_case(&c.name)))
                 .map(row)
                 .collect(),
         );
-        self.w.chosen.clone().set_rows(
+        self.w.set_rows(
+            F::Chosen,
             chosen
                 .iter()
                 .map(
@@ -644,7 +872,8 @@ impl DownloadWindow {
         drop((all, chosen));
         let written = self.written();
         let set = self.widths.borrow();
-        self.w.widths.clone().set_rows(
+        self.w.set_rows(
+            F::Widths,
             written
                 .iter()
                 .map(|c| {
@@ -659,11 +888,11 @@ impl DownloadWindow {
     }
 
     fn report(&self, text: &str, s: Status) {
-        self.w.status.clone().set(text, s);
+        self.w.set_status(text, s);
     }
 
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.w.owner())
     }
 
     /// Takes in what the controls asked for; false once closed.
@@ -671,29 +900,29 @@ impl DownloadWindow {
         while let Some(a) = self.rx.recv() {
             self.act(a);
         }
-        self.w.window.shown()
+        self.w.shown()
     }
 
     fn act(&self, a: Act) {
         match a {
-            Act::SourceKind => self.w.show_source_kind(),
-            Act::Format => self.w.show_format(),
+            Act::SourceKind => self.show_source_kind(),
+            Act::Format => self.show_format(),
             Act::Browse => {
                 if let Some(h) = &self.h
                     && let Some((s, t)) = super::pick_table(self.parent(), h, "Choose a Table")
                 {
-                    self.w.schema.clone().set_value(&s);
-                    self.w.table.clone().set_value(&t);
-                    self.w.from_table.clone().set_value(true);
-                    self.w.from_query.clone().set_value(false);
-                    self.w.show_source_kind();
+                    self.w.set_text(F::Schema, &s);
+                    self.w.set_text(F::Table, &t);
+                    self.w.set_on(F::FromTable, true);
+                    self.w.set_on(F::FromQuery, false);
+                    self.show_source_kind();
                     self.get_columns();
                 }
             }
             Act::Check => self.check(),
             Act::Columns => self.get_columns(),
             Act::Add => {
-                let sel = self.w.available.selected_rows();
+                let sel = self.w.selected_rows(F::Available);
                 let names: Vec<String> = {
                     let all = self.columns.borrow();
                     let chosen = self.chosen.borrow();
@@ -708,7 +937,7 @@ impl DownloadWindow {
                 self.show_columns();
             }
             Act::Remove => {
-                if let Some(i) = self.w.chosen.selected() {
+                if let Some(&i) = self.w.selected_rows(F::Chosen).first() {
                     let mut c = self.chosen.borrow_mut();
                     if i < c.len() {
                         c.remove(i);
@@ -718,7 +947,7 @@ impl DownloadWindow {
                 }
             }
             Act::Up | Act::Down => {
-                let Some(i) = self.w.chosen.selected() else {
+                let Some(&i) = self.w.selected_rows(F::Chosen).first() else {
                     return;
                 };
                 let mut c = self.chosen.borrow_mut();
@@ -731,17 +960,22 @@ impl DownloadWindow {
                     c.swap(i, j);
                     drop(c);
                     self.show_columns();
-                    self.w.chosen.clone().select(Some(j));
+                    self.w.select(F::Chosen, Some(j));
                 }
             }
             Act::WidthSelected => {
-                if let Some(row) = self.w.widths.selected().and_then(|i| self.w.widths.row(i)) {
-                    self.w.width.clone().set_value(&row[1].text);
+                if let Some(row) = self
+                    .w
+                    .selected_rows(F::Widths)
+                    .first()
+                    .and_then(|&i| self.w.row(F::Widths, i))
+                {
+                    self.w.set_text(F::Width, &row[1]);
                 }
             }
             Act::SetWidth => self.set_width(),
             Act::BrowseFile => {
-                let f = self.w.format();
+                let f = self.format();
                 let pattern = format!("{} (*.{})\tAll Files (*)", f.label(), f.extension());
                 let name = match self.source() {
                     Source::Table { table, .. } if !table.is_empty() => {
@@ -755,7 +989,7 @@ impl DownloadWindow {
                     if p.extension().is_none() {
                         p.set_extension(f.extension());
                     }
-                    self.w.file.clone().set_value(&p.display().to_string());
+                    self.w.set_text(F::File, &p.display().to_string());
                 }
             }
             Act::OpenRequest => {
@@ -765,20 +999,20 @@ impl DownloadWindow {
             }
             Act::SaveRequest => self.save_request(),
             Act::Run => self.run(),
-            Act::Close => self.w.window.clone().hide(),
+            Act::Close => self.w.hide(),
         }
     }
 
     /// The width field shows the selected column's; Set changes it.
     fn set_width(&self) {
-        let Some(i) = self.w.widths.selected() else {
+        let Some(&i) = self.w.selected_rows(F::Widths).first() else {
             return;
         };
-        let Some(row) = self.w.widths.row(i) else {
+        let Some(row) = self.w.row(F::Widths, i) else {
             return;
         };
-        let name = row[0].text.clone();
-        let typed = self.w.width.value();
+        let name = row[0].clone();
+        let typed = self.w.text(F::Width);
         match typed.trim().parse::<usize>() {
             Ok(n) if n > 0 => {
                 let mut set = self.widths.borrow_mut();
@@ -786,7 +1020,7 @@ impl DownloadWindow {
                 set.push((name, n));
                 drop(set);
                 self.show_columns();
-                self.w.widths.clone().select(Some(i));
+                self.w.select(F::Widths, Some(i));
             }
             _ => self.report("A width is a whole number of characters.", Status::Error),
         }
@@ -953,9 +1187,7 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, preset: Op
     if preset.is_some() {
         win.get_columns();
     }
-    let mut w = win.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut w, parent);
-    qsa_ui::propdialog::show_placed(&mut w);
+    win.w.show(parent);
     WINDOWS.with(|v| v.borrow_mut().push(win));
     tick();
 }
@@ -1004,5 +1236,5 @@ impl DownloadWindow {
 
 /// Whether any of these windows is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.shown()))
 }

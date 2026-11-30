@@ -1104,11 +1104,13 @@ fn download_views() -> Vec<(String, View)> {
     let mut out = Vec::new();
     for (i, page) in ["source", "columns", "output"].iter().enumerate() {
         let w = DownloadWindow::build(&sys, &d, &asset_columns());
-        w.w.tabs.clone().select(i);
-        out.push((
-            format!("transfer-download-{page}"),
-            w.w.window.clone().into(),
-        ));
+        w.select_tab(i);
+        out.push((format!("transfer-download-{page}"), {
+            // The capture is taken later: the window has to outlive this.
+            let v = w.view();
+            std::mem::forget(w);
+            v
+        }));
     }
     let fixed = Download {
         options: FileOptions {
@@ -1119,11 +1121,13 @@ fn download_views() -> Vec<(String, View)> {
         ..d.clone()
     };
     let w = DownloadWindow::build(&sys, &fixed, &asset_columns());
-    w.w.tabs.clone().select(2);
-    out.push((
-        "transfer-download-fixed".to_owned(),
-        w.w.window.clone().into(),
-    ));
+    w.select_tab(2);
+    out.push(("transfer-download-fixed".to_owned(), {
+        // The capture is taken later: the window has to outlive this.
+        let v = w.view();
+        std::mem::forget(w);
+        v
+    }));
     let query = Download {
         source: Source::Query {
             sql: "SELECT ASSET_TAG, COST\n  FROM HLINV.ASSETS\n WHERE COST > 1500".into(),
@@ -1132,10 +1136,12 @@ fn download_views() -> Vec<(String, View)> {
         ..d
     };
     let w = DownloadWindow::build(&sys, &query, &asset_columns());
-    out.push((
-        "transfer-download-query".to_owned(),
-        w.w.window.clone().into(),
-    ));
+    out.push(("transfer-download-query".to_owned(), {
+        // The capture is taken later: the window has to outlive this.
+        let v = w.view();
+        std::mem::forget(w);
+        v
+    }));
     out.push((
         "transfer-progress".to_owned(),
         qsaccess::transfer::progress_view(
@@ -1239,8 +1245,13 @@ fn upload_views() -> Vec<(String, View)> {
     let mut out = Vec::new();
     for (i, page) in ["input", "target", "mapping", "commit"].iter().enumerate() {
         let w = UploadWindow::build(&sys, &u, &asset_columns(), preview.clone());
-        w.w.tabs.clone().select(i);
-        out.push((format!("transfer-upload-{page}"), w.w.window.clone().into()));
+        w.select_tab(i);
+        out.push((format!("transfer-upload-{page}"), {
+            // The capture is taken later: the window has to outlive this.
+            let v = w.view();
+            std::mem::forget(w);
+            v
+        }));
     }
     out.push((
         "transfer-no-commitment-control".to_owned(),

@@ -22,6 +22,10 @@
 //!   offers to resume from the first row not kept (`QAD7033`). A table that
 //!   cannot use commitment control (`SQL7008`) offers to upload without it
 //!   (`QAD7034`).
+//!
+//! What the window does is [`UploadWindow`]'s on every platform; what shows
+//! it is a [`View`] of its fields ([`F`]): on Windows a window of the
+//! common controls (`upload_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -75,33 +79,276 @@ pub enum Act {
     Close,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub tabs: Tabs,
-    pub file: Input,
-    pub format: Choice,
-    pub encoding: Choice,
-    pub delimiter: Input,
-    pub quote: Input,
-    pub header: CheckButton,
-    pub sheet: Choice,
-    pub preview: ListTable,
-    pub schema: Input,
-    pub table: Input,
-    pub append: RadioRoundButton,
-    pub replace: RadioRoundButton,
-    pub mapping: ListTable,
-    pub source: Choice,
-    pub once: RadioRoundButton,
-    pub every: RadioRoundButton,
-    pub batches: Input,
-    pub without: RadioRoundButton,
-    pub resume: Input,
-    pub dates: Choice,
-    pub point: Choice,
-    pub bits: Choice,
-    pub status: StatusLine,
+/// The window's fields, as the logic names them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum F {
+    File,
+    Format,
+    Encoding,
+    Delimiter,
+    Quote,
+    Header,
+    Sheet,
+    Preview,
+    Schema,
+    Table,
+    Append,
+    Replace,
+    Mapping,
+    Source,
+    Once,
+    Every,
+    Batches,
+    Without,
+    Resume,
+    Dates,
+    Point,
+    Bits,
+}
+
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn text(&self, f: F) -> String;
+    fn set_text(&self, f: F, text: &str);
+    /// A choice's place, and its text.
+    fn index(&self, f: F) -> usize;
+    fn set_index(&self, f: F, at: usize);
+    fn choice_text(&self, f: F) -> Option<String>;
+    /// A choice's entries, `at` chosen.
+    fn set_choices(&self, f: F, entries: &[String], at: usize);
+    /// A tick or a radio button.
+    fn on(&self, f: F) -> bool;
+    fn set_on(&self, f: F, on: bool);
+    fn set_enabled(&self, f: F, on: bool);
+    fn set_columns(&self, f: F, columns: &[(String, i32)]);
+    fn set_rows(&self, f: F, rows: Vec<Vec<Cell>>);
+    fn selected(&self, f: F) -> Option<usize>;
+    fn select(&self, f: F, row: Option<usize>);
+    /// A list's row, cell by cell.
+    fn row(&self, f: F, row: usize) -> Option<Vec<String>>;
+    fn set_status(&self, text: &str, status: Status);
+    fn select_tab(&self, tab: usize);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    tabs: Tabs,
+    file: Input,
+    format: Choice,
+    encoding: Choice,
+    delimiter: Input,
+    quote: Input,
+    header: CheckButton,
+    sheet: Choice,
+    preview: ListTable,
+    schema: Input,
+    table: Input,
+    append: RadioRoundButton,
+    replace: RadioRoundButton,
+    mapping: ListTable,
+    source: Choice,
+    once: RadioRoundButton,
+    every: RadioRoundButton,
+    batches: Input,
+    without: RadioRoundButton,
+    resume: Input,
+    dates: Choice,
+    point: Choice,
+    bits: Choice,
+    status: StatusLine,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkView {
+    fn input(&self, f: F) -> Option<Input> {
+        Some(match f {
+            F::File => self.file.clone(),
+            F::Delimiter => self.delimiter.clone(),
+            F::Quote => self.quote.clone(),
+            F::Schema => self.schema.clone(),
+            F::Table => self.table.clone(),
+            F::Batches => self.batches.clone(),
+            F::Resume => self.resume.clone(),
+            _ => return None,
+        })
+    }
+
+    fn choice(&self, f: F) -> Option<Choice> {
+        Some(match f {
+            F::Format => self.format.clone(),
+            F::Encoding => self.encoding.clone(),
+            F::Sheet => self.sheet.clone(),
+            F::Source => self.source.clone(),
+            F::Dates => self.dates.clone(),
+            F::Point => self.point.clone(),
+            F::Bits => self.bits.clone(),
+            _ => return None,
+        })
+    }
+
+    /// A tick's or a radio button's widget.
+    fn toggle(&self, f: F) -> Option<fltk::widget::Widget> {
+        Some(match f {
+            F::Header => self.header.as_base_widget(),
+            F::Append => self.append.as_base_widget(),
+            F::Replace => self.replace.as_base_widget(),
+            F::Once => self.once.as_base_widget(),
+            F::Every => self.every.as_base_widget(),
+            F::Without => self.without.as_base_widget(),
+            _ => return None,
+        })
+    }
+
+    fn list(&self, f: F) -> Option<ListTable> {
+        Some(match f {
+            F::Preview => self.preview.clone(),
+            F::Mapping => self.mapping.clone(),
+            _ => return None,
+        })
+    }
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut w = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut w, parent);
+        qsa_ui::propdialog::show_placed(&mut w);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn text(&self, f: F) -> String {
+        self.input(f).map(|i| i.value()).unwrap_or_default()
+    }
+
+    fn set_text(&self, f: F, text: &str) {
+        if let Some(mut i) = self.input(f) {
+            i.set_value(text);
+        }
+    }
+
+    fn index(&self, f: F) -> usize {
+        self.choice(f)
+            .and_then(|c| usize::try_from(c.value()).ok())
+            .unwrap_or(0)
+    }
+
+    fn set_index(&self, f: F, at: usize) {
+        if let Some(mut c) = self.choice(f) {
+            c.set_value(at as i32);
+        }
+    }
+
+    fn choice_text(&self, f: F) -> Option<String> {
+        self.choice(f).and_then(|c| c.choice())
+    }
+
+    fn set_choices(&self, f: F, entries: &[String], at: usize) {
+        if let Some(mut c) = self.choice(f) {
+            c.clear();
+            for e in entries {
+                c.add_choice(&e.replace('/', "\\/").replace('&', "&&"));
+            }
+            c.set_value(at as i32);
+        }
+    }
+
+    fn on(&self, f: F) -> bool {
+        match f {
+            F::Header => self.header.value(),
+            F::Append => self.append.value(),
+            F::Replace => self.replace.value(),
+            F::Once => self.once.value(),
+            F::Every => self.every.value(),
+            F::Without => self.without.value(),
+            _ => false,
+        }
+    }
+
+    fn set_on(&self, f: F, on: bool) {
+        match f {
+            F::Header => self.header.clone().set_value(on),
+            F::Append => self.append.clone().set_value(on),
+            F::Replace => self.replace.clone().set_value(on),
+            F::Once => self.once.clone().set_value(on),
+            F::Every => self.every.clone().set_value(on),
+            F::Without => self.without.clone().set_value(on),
+            _ => {}
+        }
+    }
+
+    fn set_enabled(&self, f: F, on: bool) {
+        let w: Option<fltk::widget::Widget> = self
+            .input(f)
+            .map(|i| i.as_base_widget())
+            .or_else(|| self.choice(f).map(|c| c.as_base_widget()))
+            .or_else(|| self.toggle(f));
+        if let Some(mut w) = w {
+            if on {
+                w.activate();
+            } else {
+                w.deactivate();
+            }
+        }
+    }
+
+    fn set_columns(&self, f: F, columns: &[(String, i32)]) {
+        if let Some(mut l) = self.list(f) {
+            let cols: Vec<(&str, i32)> = columns.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+            l.set_columns(&cols);
+        }
+    }
+
+    fn set_rows(&self, f: F, rows: Vec<Vec<Cell>>) {
+        if let Some(mut l) = self.list(f) {
+            l.set_rows(rows);
+        }
+    }
+
+    fn selected(&self, f: F) -> Option<usize> {
+        self.list(f).and_then(|l| l.selected())
+    }
+
+    fn select(&self, f: F, row: Option<usize>) {
+        if let Some(mut l) = self.list(f) {
+            l.select(row);
+        }
+    }
+
+    fn row(&self, f: F, row: usize) -> Option<Vec<String>> {
+        self.list(f)
+            .and_then(|l| l.row(row))
+            .map(|r| r.into_iter().map(|c| c.text).collect())
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn select_tab(&self, tab: usize) {
+        self.tabs.clone().select(tab);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// The mapping grid's columns.
@@ -112,8 +359,9 @@ pub const MAPPING_COLUMNS: [(&str, i32); 4] = [
     ("First problem", 220),
 ];
 
-fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
-    let (tx, rx) = chan::channel::<Act>();
+/// The FLTK window for `system`; its controls send `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::DATA_TRANSFER);
     window.set_label(&qap::window_title("Data Transfer to System", system, None));
@@ -283,8 +531,8 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
     close.emit_to(tx, Act::Close);
     window.end();
     window.set_callback(move |_| tx.send(Act::Close));
-    (
-        Widgets {
+    {
+        FltkView {
             window,
             tabs,
             file,
@@ -310,14 +558,13 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
             point,
             bits,
             status,
-        },
-        rx,
-    )
+        }
+    }
 }
 
 /// The window, the target's columns, the preview and the mapping.
 pub struct UploadWindow {
-    pub w: Widgets,
+    w: Box<dyn View>,
     rx: chan::Receiver<Act>,
     columns: RefCell<Vec<Column>>,
     preview: RefCell<Sheet>,
@@ -332,7 +579,11 @@ impl UploadWindow {
     /// `columns` and a `preview`, not shown and without a connection: for
     /// screenshots, and before [`open`] shows it.
     pub fn build(system: &System, u: &Upload, columns: &[Column], preview: Sheet) -> UploadWindow {
-        let (w, rx) = build_widgets(&system.name);
+        let (tx, rx) = chan::channel::<Act>();
+        #[cfg(windows)]
+        let w: Box<dyn View> = super::upload_win::build(&system.name, tx);
+        #[cfg(not(windows))]
+        let w: Box<dyn View> = Box::new(build_fltk(&system.name, tx));
         let win = UploadWindow {
             w,
             rx,
@@ -349,98 +600,99 @@ impl UploadWindow {
         win
     }
 
+    /// Brings a tab to the front (screenshots).
+    pub fn select_tab(&self, tab: usize) {
+        self.w.select_tab(tab);
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.w.view()
+    }
+
     /// Shows request `u` in the controls.
     pub fn fill(&self, u: &Upload) {
         let w = &self.w;
         if !u.file.as_os_str().is_empty() {
-            w.file.clone().set_value(&u.file.display().to_string());
+            w.set_text(F::File, &u.file.display().to_string());
         }
         let o = &u.options;
-        w.format
-            .clone()
-            .set_value(Format::ALL.iter().position(|f| *f == o.format).unwrap_or(0) as i32);
-        w.encoding.clone().set_value(
+        w.set_index(
+            F::Format,
+            Format::ALL.iter().position(|f| *f == o.format).unwrap_or(0),
+        );
+        w.set_index(
+            F::Encoding,
             Encoding::READ
                 .iter()
                 .position(|e| *e == o.encoding)
-                .unwrap_or(0) as i32,
+                .unwrap_or(0),
         );
         if o.format != Format::Tsv {
-            w.delimiter.clone().set_value(&o.delimiter.to_string());
+            w.set_text(F::Delimiter, &o.delimiter.to_string());
         }
-        w.quote.clone().set_value(&o.quote.to_string());
-        w.header.clone().set_value(o.header);
+        w.set_text(F::Quote, &o.quote.to_string());
+        w.set_on(F::Header, o.header);
         if !o.sheet.is_empty() {
-            let mut s = w.sheet.clone();
-            s.clear();
-            s.add_choice(&o.sheet);
-            s.set_value(0);
+            w.set_choices(F::Sheet, std::slice::from_ref(&o.sheet), 0);
         }
-        w.schema.clone().set_value(&u.schema);
-        w.table.clone().set_value(&u.table);
-        w.append.clone().set_value(u.mode == Mode::Append);
-        w.replace.clone().set_value(u.mode == Mode::Replace);
-        w.once.clone().set_value(u.commit == Commit::Once);
-        w.without.clone().set_value(u.commit == Commit::Without);
+        w.set_text(F::Schema, &u.schema);
+        w.set_text(F::Table, &u.table);
+        w.set_on(F::Append, u.mode == Mode::Append);
+        w.set_on(F::Replace, u.mode == Mode::Replace);
+        w.set_on(F::Once, u.commit == Commit::Once);
+        w.set_on(F::Without, u.commit == Commit::Without);
         if let Commit::Every { batches } = u.commit {
-            w.every.clone().set_value(true);
-            w.batches.clone().set_value(&batches.to_string());
+            w.set_on(F::Every, true);
+            w.set_text(F::Batches, &batches.to_string());
         } else {
-            w.every.clone().set_value(false);
+            w.set_on(F::Every, false);
         }
-        w.resume
-            .clone()
-            .set_value(&u.resume_row.map(|r| r.to_string()).unwrap_or_default());
-        w.dates.clone().set_value(i32::from(o.dates == Dates::Job));
-        w.point.clone().set_value(i32::from(o.point == ','));
-        w.bits.clone().set_value(i32::from(o.bit_data_as_text));
+        w.set_text(
+            F::Resume,
+            &u.resume_row.map(|r| r.to_string()).unwrap_or_default(),
+        );
+        w.set_index(F::Dates, usize::from(o.dates == Dates::Job));
+        w.set_index(F::Point, usize::from(o.point == ','));
+        w.set_index(F::Bits, usize::from(o.bit_data_as_text));
         *self.mapping.borrow_mut() = u.mapping.clone();
         self.show_format();
     }
 
     fn format(&self) -> Format {
         Format::ALL
-            .get(usize::try_from(self.w.format.value()).unwrap_or(0))
+            .get(self.w.index(F::Format))
             .copied()
             .unwrap_or_default()
     }
 
     fn show_format(&self) {
         let f = self.format();
-        let on = |w: &mut dyn WidgetExt, yes: bool| {
-            if yes {
-                w.activate();
-            } else {
-                w.deactivate();
-            }
-        };
-        on(&mut self.w.encoding.clone(), f.is_text());
-        on(&mut self.w.delimiter.clone(), f == Format::Csv);
-        on(
-            &mut self.w.quote.clone(),
-            matches!(f, Format::Csv | Format::Tsv),
-        );
-        on(&mut self.w.sheet.clone(), f.has_sheets());
-        on(&mut self.w.header.clone(), f != Format::Fixed);
+        let w = &self.w;
+        w.set_enabled(F::Encoding, f.is_text());
+        w.set_enabled(F::Delimiter, f == Format::Csv);
+        w.set_enabled(F::Quote, matches!(f, Format::Csv | Format::Tsv));
+        w.set_enabled(F::Sheet, f.has_sheets());
+        w.set_enabled(F::Header, f != Format::Fixed);
     }
 
     /// The request the controls make; why not, when they make none.
     pub fn request(&self) -> Result<Upload, String> {
         let w = &self.w;
-        let file = w.file.value().trim().to_owned();
+        let file = w.text(F::File).trim().to_owned();
         if file.is_empty() {
             return Err("Name the file to upload, or choose Browse.".into());
         }
         let (schema, table) = (
-            w.schema.value().trim().to_ascii_uppercase(),
-            w.table.value().trim().to_ascii_uppercase(),
+            w.text(F::Schema).trim().to_ascii_uppercase(),
+            w.text(F::Table).trim().to_ascii_uppercase(),
         );
         if schema.is_empty() || table.is_empty() {
             return Err("Name the target schema and table, or choose Browse.".into());
         }
         let format = self.format();
-        let one = |i: &Input, what: &str| -> Result<char, String> {
-            let v = i.value();
+        let one = |f: F, what: &str| -> Result<char, String> {
+            let v = w.text(f);
             let mut c = v.chars();
             match (c.next(), c.next()) {
                 (Some(ch), None) => Ok(ch),
@@ -450,14 +702,13 @@ impl UploadWindow {
         let delimiter = if format == Format::Tsv {
             '\t'
         } else {
-            one(&w.delimiter, "delimiter")?
+            one(F::Delimiter, "delimiter")?
         };
-        let commit = if w.without.value() {
+        let commit = if w.on(F::Without) {
             Commit::Without
-        } else if w.every.value() {
+        } else if w.on(F::Every) {
             let n: u32 = w
-                .batches
-                .value()
+                .text(F::Batches)
                 .trim()
                 .parse()
                 .ok()
@@ -467,7 +718,7 @@ impl UploadWindow {
         } else {
             Commit::Once
         };
-        let resume_row = match w.resume.value().trim() {
+        let resume_row = match w.text(F::Resume).trim() {
             "" => None,
             t => Some(
                 t.parse::<u64>()
@@ -477,7 +728,7 @@ impl UploadWindow {
             ),
         };
         let encoding = Encoding::READ
-            .get(usize::try_from(w.encoding.value()).unwrap_or(0))
+            .get(w.index(F::Encoding))
             .copied()
             .unwrap_or_default();
         Ok(Upload {
@@ -485,23 +736,23 @@ impl UploadWindow {
             options: FileOptions {
                 format,
                 delimiter,
-                quote: one(&w.quote, "quote")?,
-                header: w.header.value() && format != Format::Fixed,
+                quote: one(F::Quote, "quote")?,
+                header: w.on(F::Header) && format != Format::Fixed,
                 encoding,
-                sheet: w.sheet.choice().unwrap_or_default(),
+                sheet: w.choice_text(F::Sheet).unwrap_or_default(),
                 widths: Vec::new(),
                 null_indicators: true,
-                dates: if w.dates.value() == 1 {
+                dates: if w.index(F::Dates) == 1 {
                     Dates::Job
                 } else {
                     Dates::Iso
                 },
-                point: if w.point.value() == 1 { ',' } else { '.' },
-                bit_data_as_text: w.bits.value() == 1,
+                point: if w.index(F::Point) == 1 { ',' } else { '.' },
+                bit_data_as_text: w.index(F::Bits) == 1,
             },
             schema,
             table,
-            mode: if w.replace.value() {
+            mode: if w.on(F::Replace) {
                 Mode::Replace
             } else {
                 Mode::Append
@@ -529,10 +780,9 @@ impl UploadWindow {
         let names = self.source_names();
         let p = self.preview.borrow();
         let cols: Vec<(String, i32)> = names.iter().map(|n| (n.clone(), 110)).collect();
-        let cols: Vec<(&str, i32)> = cols.iter().map(|(n, w)| (n.as_str(), *w)).collect();
-        let mut list = self.w.preview.clone();
-        list.set_columns(&cols);
-        list.set_rows(
+        self.w.set_columns(F::Preview, &cols);
+        self.w.set_rows(
+            F::Preview,
             p.rows
                 .iter()
                 .map(|r| {
@@ -604,29 +854,25 @@ impl UploadWindow {
                 ]
             })
             .collect();
-        self.w.mapping.clone().set_rows(rows);
-        let mut s = self.w.source.clone();
-        s.clear();
-        s.add_choice("(default)");
-        for n in &names {
-            s.add_choice(&n.replace('/', "\\/").replace('&', "&&"));
-        }
-        s.set_value(0);
+        self.w.set_rows(F::Mapping, rows);
+        let mut entries = vec!["(default)".to_owned()];
+        entries.extend(names.iter().cloned());
+        self.w.set_choices(F::Source, &entries, 0);
     }
 
     fn report(&self, text: &str, s: Status) {
-        self.w.status.clone().set(text, s);
+        self.w.set_status(text, s);
     }
 
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.w.owner())
     }
 
     fn pump(&self) -> bool {
         while let Some(a) = self.rx.recv() {
             self.act(a);
         }
-        self.w.window.shown()
+        self.w.shown()
     }
 
     fn act(&self, a: Act) {
@@ -635,12 +881,12 @@ impl UploadWindow {
             Act::BrowseFile => {
                 let pattern = "Transfer files (*.csv,*.tsv,*.xlsx,*.ods,*.txt)\tAll Files (*)";
                 if let Some(p) = crate::files::choose_open("File to Upload", pattern) {
-                    self.w.file.clone().set_value(&p.display().to_string());
+                    self.w.set_text(F::File, &p.display().to_string());
                     if let Some(f) = Format::from_path(&p) {
-                        self.w
-                            .format
-                            .clone()
-                            .set_value(Format::ALL.iter().position(|x| *x == f).unwrap_or(0) as i32);
+                        self.w.set_index(
+                            F::Format,
+                            Format::ALL.iter().position(|x| *x == f).unwrap_or(0),
+                        );
                     }
                     self.show_format();
                     self.load_sheets();
@@ -653,8 +899,8 @@ impl UploadWindow {
                     && let Some((s, t)) =
                         super::pick_table(self.parent(), h, "Choose the Target Table")
                 {
-                    self.w.schema.clone().set_value(&s);
-                    self.w.table.clone().set_value(&t);
+                    self.w.set_text(F::Schema, &s);
+                    self.w.set_text(F::Table, &t);
                     self.get_columns();
                 }
             }
@@ -684,27 +930,24 @@ impl UploadWindow {
                 self.show_mapping();
             }
             Act::MappingSelected => {
-                let Some(i) = self.w.mapping.selected() else {
+                let Some(i) = self.w.selected(F::Mapping) else {
                     return;
                 };
-                let Some(row) = self.w.mapping.row(i) else {
+                let Some(row) = self.w.row(F::Mapping, i) else {
                     return;
                 };
                 let names = self.source_names();
-                let at = names
-                    .iter()
-                    .position(|n| *n == row[2].text)
-                    .map_or(0, |p| p + 1);
-                self.w.source.clone().set_value(at as i32);
+                let at = names.iter().position(|n| *n == row[2]).map_or(0, |p| p + 1);
+                self.w.set_index(F::Source, at);
             }
             Act::SetMapping => {
-                let Some(i) = self.w.mapping.selected() else {
+                let Some(i) = self.w.selected(F::Mapping) else {
                     return;
                 };
                 let Some(target) = self.columns.borrow().get(i).map(|c| c.name.clone()) else {
                     return;
                 };
-                let choice = usize::try_from(self.w.source.value()).unwrap_or(0);
+                let choice = self.w.index(F::Source);
                 let has_header = self.preview.borrow().header.is_some();
                 let names = self.source_names();
                 let mut m = self.mapping.borrow_mut();
@@ -739,7 +982,7 @@ impl UploadWindow {
                 }
                 drop(m);
                 self.show_mapping();
-                self.w.mapping.clone().select(Some(i));
+                self.w.select(F::Mapping, Some(i));
             }
             Act::OpenRequest => {
                 if let Some(st) = &self.state {
@@ -748,7 +991,7 @@ impl UploadWindow {
             }
             Act::SaveRequest => self.save_request(),
             Act::Run => self.run(),
-            Act::Close => self.w.window.clone().hide(),
+            Act::Close => self.w.hide(),
         }
     }
 
@@ -756,16 +999,9 @@ impl UploadWindow {
         if !self.format().has_sheets() {
             return;
         }
-        let path = PathBuf::from(self.w.file.value().trim());
+        let path = PathBuf::from(self.w.text(F::File).trim());
         match qsa_transfer::reader::sheets(&path) {
-            Ok(names) => {
-                let mut s = self.w.sheet.clone();
-                s.clear();
-                for n in &names {
-                    s.add_choice(&n.replace('/', "\\/").replace('&', "&&"));
-                }
-                s.set_value(0);
-            }
+            Ok(names) => self.w.set_choices(F::Sheet, &names, 0),
             Err(e) => self.report(&format!("{}: {e}", path.display()), Status::Error),
         }
     }
@@ -775,10 +1011,10 @@ impl UploadWindow {
         let u = match self.request() {
             Ok(u) => u,
             Err(_) => Upload {
-                file: PathBuf::from(self.w.file.value().trim()),
+                file: PathBuf::from(self.w.text(F::File).trim()),
                 options: FileOptions {
                     format: self.format(),
-                    header: self.w.header.value(),
+                    header: self.w.on(F::Header),
                     ..FileOptions::default()
                 },
                 ..Upload::default()
@@ -803,8 +1039,8 @@ impl UploadWindow {
     fn get_columns(&self) {
         let Some(h) = &self.h else { return };
         let (s, t) = (
-            self.w.schema.value().trim().to_ascii_uppercase(),
-            self.w.table.value().trim().to_ascii_uppercase(),
+            self.w.text(F::Schema).trim().to_ascii_uppercase(),
+            self.w.text(F::Table).trim().to_ascii_uppercase(),
         );
         match qap::busy(|| qap::lock(h).list_columns(&s, &t)) {
             Ok(cols) => {
@@ -868,7 +1104,7 @@ impl UploadWindow {
                 let m = super::complete(&name, s.rows, s.elapsed);
                 crate::log!("{m}");
                 self.report(&m.to_string(), Status::Neutral);
-                self.w.resume.clone().set_value("");
+                self.w.set_text(F::Resume, "");
                 msgdetails::show_message(self.parent(), &m);
             }
             Err(f) => self.failed(h, &name, u, f),
@@ -891,9 +1127,9 @@ impl UploadWindow {
                 None => msgdetails::ask_message(self.parent(), &context, &buttons),
             };
             if choice == 0 {
-                self.w.without.clone().set_value(true);
-                self.w.once.clone().set_value(false);
-                self.w.every.clone().set_value(false);
+                self.w.set_on(F::Without, true);
+                self.w.set_on(F::Once, false);
+                self.w.set_on(F::Every, false);
                 u.commit = Commit::Without;
                 if u.mode == Mode::Replace {
                     return self.run();
@@ -930,8 +1166,8 @@ impl UploadWindow {
                 };
                 let label = format!("Resume from Row {x}");
                 if msgdetails::ask_message(self.parent(), &both, &[&label, "Close"]) == 0 {
-                    self.w.resume.clone().set_value(&x.to_string());
-                    self.w.tabs.clone().select(3);
+                    self.w.set_text(F::Resume, &x.to_string());
+                    self.w.select_tab(3);
                     let line = f.line.map(|l| format!("line {l} of ")).unwrap_or_default();
                     self.report(
                         &format!("Correct {line}{file} if needed, then select Run to resume from row {x}."),
@@ -972,9 +1208,7 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, preset: Op
         win.load_sheets();
         win.load_preview();
     }
-    let mut w = win.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut w, parent);
-    qsa_ui::propdialog::show_placed(&mut w);
+    win.w.show(parent);
     WINDOWS.with(|v| v.borrow_mut().push(win));
     tick();
 }
@@ -1023,5 +1257,5 @@ impl UploadWindow {
 
 /// Whether any of these windows is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.shown()))
 }

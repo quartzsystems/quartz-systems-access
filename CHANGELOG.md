@@ -77,6 +77,8 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: the spooled file viewer is a window of the common controls; its
   pages are drawn in Courier Prime as before, in a pane that scrolls both
   ways.
+- Windows: Data Transfer from and to the system are windows of the common
+  controls, with the same tabs and fields.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

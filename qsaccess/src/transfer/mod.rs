@@ -18,7 +18,11 @@
 
 pub mod cli;
 pub mod download;
+#[cfg(windows)]
+mod download_win;
 pub mod upload;
+#[cfg(windows)]
+mod upload_win;
 
 use qsa_ui::Owner;
 use std::cell::Cell as StdCell;
