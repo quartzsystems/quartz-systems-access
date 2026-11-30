@@ -53,15 +53,6 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: a dialog opened with no window to centre on opens in the middle
   of the main monitor.
 
-- QAP is pinned to QS/400 `5324ffbb` (was `7f82a43f`), which has the
-  server's side of what Run SQL found: `QCMDEXC` fails when its command
-  does, `CPYF TOFILE(*PRINT)` spools for the signed-on user, the
-  `QSYS2.NETSTAT_*` services no longer fail at random with SQL0443,
-  `schema.table.column` references, the built-in `QSYS2` services in the
-  routine catalog, and `RUNSQL` sends the failing statement's message
-  before SQL9010. QAP version 13 (an SQL error's position) is a draft
-  there and is not used.
-
 ### qsa-win32
 
 - New: safe wrappers over the Windows common controls (windows, dialogs
