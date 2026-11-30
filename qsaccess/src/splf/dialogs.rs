@@ -5,7 +5,13 @@
 //! Printer Output's dialogs: the hold choice, Move, the delete
 //! confirmation listing every file, Properties, the printer for Print, and
 //! the summary of actions on several files. Each `build_*` makes the
-//! window without showing it (for screenshots); each `ask_*` runs it.
+//! window without showing it (for screenshots); each `ask_*` runs it. On
+//! Windows each is a dialog of the common controls (`dialogs_win`), and
+//! each `*_view` gives the one the platform shows.
+
+// On Windows the FLTK dialogs below are built for nothing but `build_*`'s
+// callers; what runs is `dialogs_win`.
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 use fltk::app;
 use fltk::button::CheckButton;
@@ -19,6 +25,7 @@ use qap_client::proto::ops::spool::{OutputQueue, SpooledFile};
 use qap_client::proto::types::ObjectName;
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
+use qsa_ui::goldens::View;
 use qsa_ui::listtable::{Cell, ListTable};
 use qsa_ui::propdialog::{center_on, show_placed};
 use qsa_ui::statusbar::{Status, StatusLine};
@@ -28,7 +35,7 @@ use qsa_ui::{Glyph, MessageBox, msgdetails};
 use super::model::{self, Done, Outcome};
 
 /// `QSYSPRT` for one file, `3 spooled files` for more.
-fn what(files: &[SpooledFile]) -> String {
+pub(super) fn what(files: &[SpooledFile]) -> String {
     match files {
         [f] => format!("spooled file {}", f.id.file),
         _ => format!("{} spooled files", files.len()),
@@ -148,6 +155,31 @@ pub fn ask_move(
     queues: &[OutputQueue],
     current: &str,
 ) -> Option<(ObjectName, bool)> {
+    #[cfg(windows)]
+    return super::dialogs_win::ask_move(parent, files, queues, current);
+    #[cfg(not(windows))]
+    ask_move_fltk(parent, files, queues, current)
+}
+
+/// Move as a screenshot view.
+pub fn move_view(files: &[SpooledFile], queues: &[OutputQueue], current: &str) -> View {
+    #[cfg(windows)]
+    {
+        super::dialogs_win::move_view(files, queues, current)
+    }
+    #[cfg(not(windows))]
+    {
+        build_move(files, queues, current).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn ask_move_fltk(
+    parent: Option<&dyn Owner>,
+    files: &[SpooledFile],
+    queues: &[OutputQueue],
+    current: &str,
+) -> Option<(ObjectName, bool)> {
     let mut d = build_move(files, queues, current);
     let win = d.window.clone();
     run(win, parent, || match d.rx.recv()? {
@@ -227,6 +259,26 @@ pub fn build_delete(files: &[SpooledFile]) -> DeleteDialog {
 
 /// Asks before deleting `files`; true to delete.
 pub fn ask_delete(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> bool {
+    #[cfg(windows)]
+    return super::dialogs_win::ask_delete(parent, files);
+    #[cfg(not(windows))]
+    ask_delete_fltk(parent, files)
+}
+
+/// The delete confirmation as a screenshot view.
+pub fn delete_view(files: &[SpooledFile]) -> View {
+    #[cfg(windows)]
+    {
+        super::dialogs_win::delete_view(files)
+    }
+    #[cfg(not(windows))]
+    {
+        build_delete(files).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn ask_delete_fltk(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> bool {
     let d = build_delete(files);
     run(d.window.clone(), parent, || d.rx.recv().map(Some)).unwrap_or(false)
 }
@@ -256,6 +308,26 @@ pub fn build_properties(
 }
 
 pub fn show_properties(parent: Option<&dyn Owner>, f: &SpooledFile) {
+    #[cfg(windows)]
+    return super::dialogs_win::show_properties(parent, f);
+    #[cfg(not(windows))]
+    show_properties_fltk(parent, f)
+}
+
+/// Properties as a screenshot view, times shown by `created`.
+pub fn properties_view(f: &SpooledFile, created: &dyn Fn(i64) -> String) -> View {
+    #[cfg(windows)]
+    {
+        super::dialogs_win::properties_view(f, created)
+    }
+    #[cfg(not(windows))]
+    {
+        build_properties(f, created).0.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn show_properties_fltk(parent: Option<&dyn Owner>, f: &SpooledFile) {
     let (win, rx) = build_properties(f, &model::local_time);
     run::<()>(win, parent, || rx.recv().map(|_| None));
 }
@@ -303,6 +375,19 @@ pub fn build_print(f: &SpooledFile, printers: &[String], default: Option<&str>) 
 
 /// Asks which printer to print `f` on.
 pub fn ask_print(
+    parent: Option<&dyn Owner>,
+    f: &SpooledFile,
+    printers: &[String],
+    default: Option<&str>,
+) -> Option<String> {
+    #[cfg(windows)]
+    return super::dialogs_win::ask_print(parent, f, printers, default);
+    #[cfg(not(windows))]
+    ask_print_fltk(parent, f, printers, default)
+}
+
+#[cfg(not(windows))]
+fn ask_print_fltk(
     parent: Option<&dyn Owner>,
     f: &SpooledFile,
     printers: &[String],
@@ -361,6 +446,26 @@ pub fn build_summary(done: &[Done]) -> SummaryWindow {
 /// Shows the summary until closed; a refusal's row opens the system's
 /// message as it sent it.
 pub fn show_summary(parent: Option<&dyn Owner>, done: &[Done]) {
+    #[cfg(windows)]
+    return super::dialogs_win::show_summary(parent, done);
+    #[cfg(not(windows))]
+    show_summary_fltk(parent, done)
+}
+
+/// The summary as a screenshot view.
+pub fn summary_view(done: &[Done]) -> View {
+    #[cfg(windows)]
+    {
+        super::dialogs_win::summary_view(done)
+    }
+    #[cfg(not(windows))]
+    {
+        build_summary(done).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn show_summary_fltk(parent: Option<&dyn Owner>, done: &[Done]) {
     let d = build_summary(done);
     let win = d.window.clone();
     run::<()>(win.clone(), parent, || match d.rx.recv()? {

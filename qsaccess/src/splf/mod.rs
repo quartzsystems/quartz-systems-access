@@ -45,6 +45,8 @@
 //! polls them, so progress shows also while another window's dialog runs.
 
 pub mod dialogs;
+#[cfg(windows)]
+mod dialogs_win;
 pub mod model;
 pub mod output;
 pub mod queues;

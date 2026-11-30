@@ -335,8 +335,9 @@ Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `run-command`, `run-command-results`, `session-manager`,
-  `printer-settings`, `messages-options`, `messages-options-not-authorized`:
-  windows of the common controls.
+  `printer-settings`, `messages-options`, `messages-options-not-authorized`,
+  `printer-output-move`, `printer-output-delete`, `printer-output-properties`,
+  `printer-output-summary`: windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

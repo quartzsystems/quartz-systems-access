@@ -538,23 +538,19 @@ fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
         ),
         (
             "printer-output-move".to_owned(),
-            dialogs::build_move(&picked[..1], &queues, "QGPL/QPRINT")
-                .window
-                .into(),
+            dialogs::move_view(&picked[..1], &queues, "QGPL/QPRINT"),
         ),
         (
             "printer-output-delete".to_owned(),
-            dialogs::build_delete(&picked).window.into(),
+            dialogs::delete_view(&picked),
         ),
         (
             "printer-output-properties".to_owned(),
-            dialogs::build_properties(&spooled("QSYSPRT"), &model::utc_time)
-                .0
-                .into(),
+            dialogs::properties_view(&spooled("QSYSPRT"), &model::utc_time),
         ),
         (
             "printer-output-summary".to_owned(),
-            dialogs::build_summary(&done).window.into(),
+            dialogs::summary_view(&done),
         ),
         ("output-queues".to_owned(), output_queues(state).into()),
         ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "").into()),

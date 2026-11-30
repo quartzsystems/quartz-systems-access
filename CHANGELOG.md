@@ -50,6 +50,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   Messages) and the system's status. A task the system's QAP version
   cannot do is dimmed, as before; the reason is no longer a tooltip on the
   link, and the task says it when chosen from the Actions menu.
+- Windows: Printer Output's Move, Delete, Properties, Print and summary
+  dialogs are dialogs of the common controls.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.
