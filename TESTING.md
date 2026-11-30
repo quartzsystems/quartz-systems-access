@@ -334,10 +334,7 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `session-manager`, `output-queues`, `send-message`,
-  `send-message-waiting`, `send-message-reply`, `message-arrived`,
-  `message-arrived-several`, `certificate`, `run-macro`,
-  `transfer-progress`, `macro-editor`, `macro-step`, `prompt-simple`,
+- Windows only: `macro-editor`, `macro-step`, `prompt-simple`,
   `prompt-qualifiers`, `prompt-list`, `prompt-additional`, `prompt-elements`,
   `prompt-checked`, `certificate-management`,
   `certificate-management-this-computer`, `certificate-view`,
