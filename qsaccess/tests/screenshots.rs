@@ -396,7 +396,7 @@ fn printer_output(
 
 /// The viewer on page `page` of the test system's file `name`, finding
 /// `find`.
-fn viewer(state: &Shared, name: &str, page: usize, find: &str) -> Window {
+fn viewer(state: &Shared, name: &str, page: usize, find: &str) -> View {
     use qsaccess::splf::{model, viewer};
     let data = {
         let sys = qapd::testing::System::new();
@@ -414,7 +414,10 @@ fn viewer(state: &Shared, name: &str, page: usize, find: &str) -> Window {
     let system = st.systems.get("sys1.example.net").expect("fixture system");
     let v = viewer::Viewer::build(system, name, options);
     v.show_doc(doc, page, viewer::Zoom::FitWidth, find);
-    v.window.clone()
+    // The capture is taken later: the window has to outlive this.
+    let view = v.view();
+    std::mem::forget(v);
+    view
 }
 
 /// Output Queues on sys1.example.net: the test system's queues.
@@ -560,14 +563,14 @@ fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
             dialogs::summary_view(&done),
         ),
         ("output-queues".to_owned(), output_queues(state)),
-        ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "").into()),
+        ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "")),
         (
             "viewer-landscape".to_owned(),
-            viewer(state, "LANDSCAPE", 1, "").into(),
+            viewer(state, "LANDSCAPE", 1, ""),
         ),
         (
             "viewer-find".to_owned(),
-            viewer(state, "QPJOBLOG", 0, "TEST0").into(),
+            viewer(state, "QPJOBLOG", 0, "TEST0"),
         ),
     ]
 }

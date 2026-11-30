@@ -93,6 +93,41 @@ impl Font {
     /// A face the program brings, by name, at the message font's size,
     /// for a window at `dpi`: system output in the face the program shows
     /// it in everywhere. The face must be registered with the process.
+    /// A font of `face` whose em is `pixels` high, bold or italic as
+    /// asked: for text drawn at a size of its own, not the message font's.
+    pub fn sized(face: &str, pixels: i32, bold: bool, italic: bool) -> Font {
+        let mut description = LOGFONTW {
+            // Negative: the em's height, not the cell's.
+            lfHeight: -pixels.max(1),
+            lfWeight: if bold { 700 } else { 400 },
+            lfItalic: u8::from(italic),
+            ..LOGFONTW::default()
+        };
+        for (slot, unit) in description.lfFaceName.iter_mut().zip(face.encode_utf16()) {
+            *slot = unit;
+        }
+        Font::create(&description)
+    }
+
+    /// Makes the font in `bytes` (a TrueType or OpenType file) one this
+    /// program can draw with by its face's name, until it ends. False if
+    /// Windows would not take it.
+    pub fn add_private(bytes: &[u8]) -> bool {
+        use windows::Win32::Graphics::Gdi::AddFontMemResourceEx;
+        let mut count = 0u32;
+        // SAFETY: the bytes are valid for the call, which copies them; the
+        // count is valid to write to.
+        let handle = unsafe {
+            AddFontMemResourceEx(
+                bytes.as_ptr().cast(),
+                u32::try_from(bytes.len()).unwrap_or(0),
+                None,
+                &raw mut count,
+            )
+        };
+        !handle.is_invalid() && count > 0
+    }
+
     pub fn with_face(dpi: u32, face: &str) -> Font {
         let mut description = message_logfont(dpi);
         description.lfFaceName = [0; 32];

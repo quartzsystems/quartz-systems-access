@@ -201,6 +201,54 @@ impl Canvas {
         }
     }
 
+    /// Draws `text` on one line with its baseline at `y` and its left at
+    /// `x`, in `font` and `colour`, on whatever is there, kept inside
+    /// `clip` (left, top, right, bottom).
+    pub fn text_at(
+        &mut self,
+        x: i32,
+        y: i32,
+        text: &str,
+        font: &crate::Font,
+        colour: Colour,
+        clip: (i32, i32, i32, i32),
+    ) {
+        use windows::Win32::Graphics::Gdi::{
+            ETO_CLIPPED, ExtTextOutW, SetTextAlign, TA_BASELINE, TA_LEFT,
+        };
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let area = RECT {
+            left: clip.0,
+            top: clip.1,
+            right: clip.2,
+            bottom: clip.3,
+        };
+        // SAFETY: the memory context is this canvas's own; the font is
+        // selected and taken out again here, and outlives the call; the
+        // text and the rectangle are valid for the length of the call.
+        unsafe {
+            let before = SelectObject(self.memory, font.handle().into());
+            SetBkMode(self.memory, TRANSPARENT);
+            SetTextColor(self.memory, colour.colorref());
+            let align = SetTextAlign(self.memory, TA_BASELINE | TA_LEFT);
+            let _ = ExtTextOutW(
+                self.memory,
+                x,
+                y,
+                ETO_CLIPPED,
+                Some(&area),
+                windows::core::PCWSTR(units.as_ptr()),
+                units.len() as u32,
+                None,
+            );
+            SetTextAlign(
+                self.memory,
+                windows::Win32::Graphics::Gdi::TEXT_ALIGN_OPTIONS(align),
+            );
+            SelectObject(self.memory, before);
+        }
+    }
+
     /// Draws the program's icon, `size` pixels square, with its top left
     /// corner at `x`, `y`. A program with no icon draws none.
     pub fn program_icon(&mut self, x: i32, y: i32, size: i32) {

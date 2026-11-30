@@ -402,6 +402,14 @@ pub enum Key {
     Up,
     /// The Down arrow.
     Down,
+    /// Page Up.
+    PageUp,
+    /// Page Down.
+    PageDown,
+    /// Ctrl and Home.
+    CtrlHome,
+    /// Ctrl and End.
+    CtrlEnd,
 }
 
 /// A table of accelerators: keys that send commands to the main window.
@@ -428,6 +436,11 @@ impl Accelerators {
                     // VK_UP and VK_DOWN.
                     Key::Up => (FVIRTKEY, 0x26),
                     Key::Down => (FVIRTKEY, 0x28),
+                    // VK_PRIOR, VK_NEXT, VK_HOME and VK_END.
+                    Key::PageUp => (FVIRTKEY, 0x21),
+                    Key::PageDown => (FVIRTKEY, 0x22),
+                    Key::CtrlHome => (FVIRTKEY | FCONTROL, 0x24),
+                    Key::CtrlEnd => (FVIRTKEY | FCONTROL, 0x23),
                 };
                 ACCEL {
                     fVirt: ACCEL_VIRT_FLAGS(flags.0),

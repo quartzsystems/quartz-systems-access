@@ -58,6 +58,8 @@ pub mod queues;
 mod queues_win;
 pub mod viewer;
 #[cfg(windows)]
+mod viewer_win;
+#[cfg(windows)]
 mod window_win;
 
 use qsa_ui::Owner;

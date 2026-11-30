@@ -341,8 +341,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `certificate-view-expired`, `certificate-import-systems`, `messages`,
   `messages-operator`, `messages-operator-inquiries`, `messages-empty`,
   `messages-detail`, `printer-output`, `printer-output-held`,
-  `printer-output-empty`, `printer-output-live`: windows of the common
-  controls.
+  `printer-output-empty`, `printer-output-live`, `viewer`,
+  `viewer-landscape`, `viewer-find`: windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

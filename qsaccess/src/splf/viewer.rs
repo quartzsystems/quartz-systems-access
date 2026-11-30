@@ -16,6 +16,10 @@
 //! - The file is read a batch of pages at a time ([`Reading`]); pages show
 //!   as they arrive, so page 1 is there before the read ends. Cancel stops
 //!   it; the pages read stay.
+//!
+//! What the viewer does is [`Viewer`]'s on every platform; what shows it
+//! is a [`View`]: on Windows a window of the common controls
+//! (`viewer_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -53,9 +57,10 @@ pub const H: i32 = 720;
 pub const DPI: f64 = 96.0;
 
 /// Space around the page, pixels.
-const PAD: i32 = 12;
+pub(crate) const PAD: i32 = 12;
 
 /// The FLTK slots the print faces are drawn from.
+#[cfg_attr(windows, allow(dead_code))]
 fn slot(face: Face) -> Font {
     match face {
         Face::Regular => Font::Times,
@@ -64,7 +69,8 @@ fn slot(face: Face) -> Font {
     }
 }
 
-/// Registers the print faces once.
+/// Registers the print faces with FLTK once.
+#[cfg_attr(windows, allow(dead_code))]
 fn load_faces() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
@@ -180,19 +186,33 @@ impl PageText {
 }
 
 /// What the page area draws.
-#[derive(Default)]
-struct View {
-    page: Option<Page>,
-    scale: f64,
-    matches: Vec<Vec<CellBox>>,
-    current: Option<usize>,
+#[derive(Clone, Default)]
+pub(crate) struct Drawn {
+    pub page: Option<Page>,
+    pub scale: f64,
+    pub matches: Vec<Vec<CellBox>>,
+    pub current: Option<usize>,
+}
+
+impl Drawn {
+    /// The page area's size for this page at this scale: the page, the
+    /// space around it and its shadow.
+    pub fn size(&self) -> (i32, i32) {
+        self.page.as_ref().map_or((100, 100), |p| {
+            (
+                (f64::from(p.width) * self.scale).round() as i32 + 2 * PAD + 3,
+                (f64::from(p.height) * self.scale).round() as i32 + 2 * PAD + 3,
+            )
+        })
+    }
 }
 
 /// Draws `v` in the widget at `(x, y)`. Text is placed on the page as the
 /// PDF and printed copies place it: kept inside the default margin and
 /// scaled down to fit when it is wider or longer than the page
 /// ([`qsa_print::pdf::fit`]).
-fn draw_page(v: &View, x: i32, y: i32) {
+#[cfg_attr(windows, allow(dead_code))]
+fn draw_page(v: &Drawn, x: i32, y: i32) {
     let Some(page) = &v.page else { return };
     let s = v.scale;
     let fit = qsa_print::pdf::fit(page, qsa_print::pdf::DEFAULT_MARGIN);
@@ -252,7 +272,7 @@ fn draw_page(v: &View, x: i32, y: i32) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cmd {
+pub(crate) enum Cmd {
     First,
     Previous,
     Next,
@@ -269,21 +289,155 @@ enum Cmd {
     Close,
 }
 
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    /// Zoom's choice: 0 Fit Width, 1 100 %.
+    fn zoom(&self) -> usize;
+    fn set_zoom(&self, at: usize);
+    fn find(&self) -> String;
+    fn set_find(&self, text: &str);
+    fn page_field(&self) -> String;
+    /// The page number shown, and "of n".
+    fn set_page_field(&self, page: &str, of: &str);
+    /// The width the page area has for a page, scroll bar aside.
+    fn area_width(&self) -> i32;
+    /// Draws `drawn` in the page area.
+    fn set_drawn(&self, drawn: Drawn);
+    /// Back to the top of the page, staying where it is across.
+    fn scroll_top(&self);
+    fn set_saving(&self, on: bool);
+    fn set_cancel(&self, shown: bool);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
 /// One viewer window.
 pub struct Viewer {
-    pub window: Window,
+    view: Box<dyn View>,
+    rx: chan::Receiver<Cmd>,
+    st: RefCell<St>,
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
     page_field: Input,
     of: Frame,
     zoom: Choice,
-    pub find: Input,
+    find: Input,
     scroll: Scroll,
     area: Widget,
-    pub status: StatusBar,
+    status: StatusBar,
     saves: [Button; 3],
     cancel: Button,
-    rx: chan::Receiver<Cmd>,
-    view: Rc<RefCell<View>>,
-    st: RefCell<St>,
+    drawn: Rc<RefCell<Drawn>>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn zoom(&self) -> usize {
+        usize::try_from(self.zoom.value()).unwrap_or(0)
+    }
+
+    fn set_zoom(&self, at: usize) {
+        self.zoom.clone().set_value(at as i32);
+    }
+
+    fn find(&self) -> String {
+        self.find.value()
+    }
+
+    fn set_find(&self, text: &str) {
+        self.find.clone().set_value(text);
+    }
+
+    fn page_field(&self) -> String {
+        self.page_field.value()
+    }
+
+    fn set_page_field(&self, page: &str, of: &str) {
+        self.page_field.clone().set_value(page);
+        self.of.clone().set_label(of);
+    }
+
+    fn area_width(&self) -> i32 {
+        self.scroll.w() - 17
+    }
+
+    fn set_drawn(&self, drawn: Drawn) {
+        let (w, h) = drawn.size();
+        *self.drawn.borrow_mut() = drawn;
+        let mut area = self.area.clone();
+        let mut scroll = self.scroll.clone();
+        let w = w.max(scroll.w() - 17);
+        area.resize(
+            scroll.x() - scroll.xposition(),
+            scroll.y() - scroll.yposition(),
+            w,
+            h,
+        );
+        scroll.redraw();
+    }
+
+    fn scroll_top(&self) {
+        let mut s = self.scroll.clone();
+        s.scroll_to(s.xposition(), 0);
+    }
+
+    fn set_saving(&self, on: bool) {
+        for b in &self.saves {
+            let mut b = b.clone();
+            if on {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+    }
+
+    fn set_cancel(&self, shown: bool) {
+        let mut b = self.cancel.clone();
+        if shown {
+            b.show();
+        } else {
+            b.hide();
+        }
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set_status(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 struct St {
@@ -307,10 +461,41 @@ thread_local! {
 impl Viewer {
     /// The window for the file `title`, showing nothing yet.
     pub fn build(system: &System, title: &str, options: scs::Options) -> Rc<Viewer> {
-        load_faces();
         let (tx, rx) = chan::channel::<Cmd>();
+        let window_title = format!("{title} - {}", system.name);
+        #[cfg(windows)]
+        let view: Box<dyn View> = super::viewer_win::build(&window_title, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(&window_title, tx));
+        Rc::new(Viewer {
+            view,
+            rx,
+            st: RefCell::new(St {
+                system: system.clone(),
+                options,
+                doc: Document::default(),
+                page: 0,
+                reading: None,
+                complete: false,
+                at: None,
+                title: title.to_owned(),
+            }),
+        })
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+}
+
+/// The FLTK window titled `title`; its controls send `tx` their commands.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(title: &str, tx: chan::Sender<Cmd>) -> FltkView {
+    {
+        load_faces();
         let mut window = Window::new(0, 0, W, H, None);
-        window.set_label(&format!("{title} - {}", system.name));
+        window.set_label(title);
         window.set_icon(Some(qsa_ui::glyph::app_icon()));
         window.set_color(colors::FACE);
         window.size_range(560, 360, 0, 0);
@@ -367,11 +552,11 @@ impl Viewer {
         let mut area = Widget::new(0, sy, W - 17, 100, None);
         area.set_frame(FrameType::NoBox);
         scroll.end();
-        let view = Rc::new(RefCell::new(View {
+        let drawn = Rc::new(RefCell::new(Drawn {
             scale: DPI / 1440.0,
-            ..View::default()
+            ..Drawn::default()
         }));
-        let v = Rc::clone(&view);
+        let v = Rc::clone(&drawn);
         area.draw(move |w| draw_page(&v.borrow(), w.x(), w.y()));
 
         let mut bx = m;
@@ -420,7 +605,7 @@ impl Viewer {
             tx.send(c);
             true
         });
-        Rc::new(Viewer {
+        FltkView {
             window,
             page_field,
             of,
@@ -431,21 +616,12 @@ impl Viewer {
             status,
             saves,
             cancel,
-            rx,
-            view,
-            st: RefCell::new(St {
-                system: system.clone(),
-                options,
-                doc: Document::default(),
-                page: 0,
-                reading: None,
-                complete: false,
-                at: None,
-                title: title.to_owned(),
-            }),
-        })
+            drawn,
+        }
     }
+}
 
+impl Viewer {
     /// Shows `doc`, complete, on `page` (0-based) at `zoom`, finding
     /// `find` (screenshots).
     pub fn show_doc(&self, doc: Document, page: usize, zoom: Zoom, find: &str) {
@@ -455,18 +631,17 @@ impl Viewer {
             st.page = page;
             st.complete = true;
         }
-        self.zoom.clone().set_value(match zoom {
+        self.view.set_zoom(match zoom {
             Zoom::FitWidth => 0,
             Zoom::Actual => 1,
         });
-        self.find.clone().set_value(find);
+        self.view.set_find(find);
         self.show_page();
         if !find.is_empty() {
             self.find_next();
         }
         let n = self.st.borrow().doc.pages.len();
-        self.status
-            .clone()
+        self.view
             .set_message(&format!("{}: {n} pages.", self.st.borrow().title));
     }
 
@@ -476,11 +651,11 @@ impl Viewer {
 
     /// The scale for the page shown at the zoom chosen.
     fn scale(&self, page: &Page) -> f64 {
-        match self.zoom.value() {
+        match self.view.zoom() {
             1 => DPI / 1440.0,
             _ => {
-                // Room for the scroll bar and the shadow beside the page.
-                let avail = f64::from((self.scroll.w() - 17 - 2 * PAD - 4).max(100));
+                // Room for the shadow beside the page.
+                let avail = f64::from((self.view.area_width() - 2 * PAD - 4).max(100));
                 avail / f64::from(page.width.max(1))
             }
         }
@@ -498,46 +673,29 @@ impl Viewer {
             )
         };
         let i = self.st.borrow().page;
-        let needle = self.find.value();
-        {
-            let mut v = self.view.borrow_mut();
-            v.matches = page
+        let needle = self.view.find();
+        let drawn = Drawn {
+            matches: page
                 .as_ref()
                 .map(|p| PageText::of(p).find(&needle))
-                .unwrap_or_default();
-            v.current = at.filter(|(p, _)| *p == i).map(|(_, m)| m);
-            v.scale = page.as_ref().map_or(DPI / 1440.0, |p| self.scale(p));
-            v.page = page;
-        }
-        let (w, h) = {
-            let v = self.view.borrow();
-            v.page.as_ref().map_or((100, 100), |p| {
-                (
-                    (f64::from(p.width) * v.scale).round() as i32 + 2 * PAD + 3,
-                    (f64::from(p.height) * v.scale).round() as i32 + 2 * PAD + 3,
-                )
-            })
+                .unwrap_or_default(),
+            current: at.filter(|(p, _)| *p == i).map(|(_, m)| m),
+            scale: page.as_ref().map_or(DPI / 1440.0, |p| self.scale(p)),
+            page,
         };
-        let mut area = self.area.clone();
-        let mut scroll = self.scroll.clone();
-        let w = w.max(scroll.w() - 17);
-        area.resize(
-            scroll.x() - scroll.xposition(),
-            scroll.y() - scroll.yposition(),
-            w,
-            h,
+        self.view.set_page_field(
+            &if n == 0 {
+                String::new()
+            } else {
+                (i + 1).to_string()
+            },
+            &if complete {
+                format!("of {n}")
+            } else {
+                format!("of {n}...")
+            },
         );
-        self.page_field.clone().set_value(&if n == 0 {
-            String::new()
-        } else {
-            (i + 1).to_string()
-        });
-        self.of.clone().set_label(&if complete {
-            format!("of {n}")
-        } else {
-            format!("of {n}...")
-        });
-        scroll.redraw();
+        self.view.set_drawn(drawn);
     }
 
     fn go(&self, page: usize) {
@@ -548,15 +706,14 @@ impl Viewer {
         let p = page.min(n - 1);
         if p != self.st.borrow().page {
             self.st.borrow_mut().page = p;
-            let mut s = self.scroll.clone();
-            s.scroll_to(s.xposition(), 0);
+            self.view.scroll_top();
         }
         self.show_page();
     }
 
     /// The next match after the one Find is at, through the pages.
     fn find_next(&self) {
-        let needle = self.find.value();
+        let needle = self.view.find();
         if needle.trim().is_empty() {
             return;
         }
@@ -578,7 +735,7 @@ impl Viewer {
                 self.st.borrow_mut().at = Some((p, start));
                 self.st.borrow_mut().page = p;
                 self.show_page();
-                self.status.clone().set_message(&format!(
+                self.view.set_message(&format!(
                     "\"{needle}\" on page {}: match {} of {found}.",
                     p + 1,
                     start + 1
@@ -588,8 +745,7 @@ impl Viewer {
         }
         self.st.borrow_mut().at = None;
         self.show_page();
-        self.status
-            .clone()
+        self.view
             .set_message(&format!("\"{needle}\" not found in the pages read."));
     }
 
@@ -606,17 +762,6 @@ impl Viewer {
                 self.show_page();
             }
             Err(e) => crate::log!("viewer: {e}"),
-        }
-    }
-
-    fn set_saving(&self, on: bool) {
-        for b in &self.saves {
-            let mut b = b.clone();
-            if on {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
         }
     }
 
@@ -640,17 +785,17 @@ impl Viewer {
             self.reload();
             let line = self.st.borrow().reading.as_ref().map(Reading::line);
             if let Some(l) = line {
-                self.status.clone().set_message(&l);
+                self.view.set_message(&l);
             }
         }
         if let Some(r) = end {
             self.ended(r);
         }
-        self.window.shown()
+        self.view.shown()
     }
 
     fn ended(&self, r: Result<ReadEnd, qap_client::Error>) {
-        self.cancel.clone().hide();
+        self.view.set_cancel(false);
         let (name, sys) = {
             let st = self.st.borrow();
             (st.title.clone(), st.system.clone())
@@ -659,15 +804,13 @@ impl Viewer {
             Ok(ReadEnd::Done { pages, .. }) => {
                 self.st.borrow_mut().complete = true;
                 self.reload();
-                self.set_saving(true);
-                self.status
-                    .clone()
-                    .set_message(&format!("{name}: {pages} pages."));
+                self.view.set_saving(true);
+                self.view.set_message(&format!("{name}: {pages} pages."));
             }
             Ok(ReadEnd::Cancelled(_)) => {
                 let m = qsa_msg::message(id::SPOOL_READ_CANCELLED, &[&name]);
                 crate::log!("{m}");
-                self.status.clone().set_message(&m.to_string());
+                self.view.set_message(&m.to_string());
                 self.show_page();
             }
             Err(e) => {
@@ -677,8 +820,8 @@ impl Viewer {
                     (r.file.clone(), r.format)
                 };
                 let x = output::explain_read(&sys, &file, format, &e);
-                self.status.clone().set_message(&x.line());
-                crate::qap::show(Some(&self.window), &x);
+                self.view.set_message(&x.line());
+                crate::qap::show(Some(self.view.owner()), &x);
             }
         }
     }
@@ -691,11 +834,10 @@ impl Viewer {
             Cmd::Previous => self.go(page.saturating_sub(1)),
             Cmd::Next => self.go(page + 1),
             Cmd::Last => self.go(n.saturating_sub(1)),
-            Cmd::GoTo => match self.page_field.value().trim().parse::<usize>() {
+            Cmd::GoTo => match self.view.page_field().trim().parse::<usize>() {
                 Ok(p) if p >= 1 && p <= n => self.go(p - 1),
                 _ => {
-                    self.status
-                        .clone()
+                    self.view
                         .set_message(&format!("Type a page number from 1 to {n}."));
                     self.show_page();
                 }
@@ -716,8 +858,7 @@ impl Viewer {
                     .map(scs::text::page_text)
                     .unwrap_or_default();
                 app::copy(&text);
-                self.status
-                    .clone()
+                self.view
                     .set_message(&format!("The text of page {} was copied.", page + 1));
             }
             Cmd::SavePdf | Cmd::SaveText | Cmd::Print => self.output(c),
@@ -730,7 +871,7 @@ impl Viewer {
                 if let Some(r) = &self.st.borrow().reading {
                     r.cancel();
                 }
-                self.window.clone().hide();
+                self.view.hide();
             }
         }
     }
@@ -769,7 +910,7 @@ impl Viewer {
                     Ok(_) => (Vec::new(), None),
                     Err(why) => {
                         let m = qsa_msg::message(id::SYSTEM_PRINTING_UNAVAILABLE, &[&why]);
-                        msgdetails::show_message(Some(&self.window), &m);
+                        msgdetails::show_message(Some(self.view.owner()), &m);
                         return;
                     }
                 };
@@ -778,12 +919,15 @@ impl Viewer {
                         id::SYSTEM_PRINTING_UNAVAILABLE,
                         &["no printer is set up on this computer"],
                     );
-                    msgdetails::show_message(Some(&self.window), &m);
+                    msgdetails::show_message(Some(self.view.owner()), &m);
                     return;
                 }
-                let Some(p) =
-                    super::dialogs::ask_print(Some(&self.window), &file, &all, default.as_deref())
-                else {
+                let Some(p) = super::dialogs::ask_print(
+                    Some(self.view.owner()),
+                    &file,
+                    &all,
+                    default.as_deref(),
+                ) else {
                     return;
                 };
                 Purpose::Print(p)
@@ -797,7 +941,7 @@ impl Viewer {
         match r {
             Ok(Some(m)) => {
                 crate::log!("{m}");
-                self.status.clone().set_message(&m.to_string());
+                self.view.set_message(&m.to_string());
             }
             Ok(None) => {}
             Err(why) => {
@@ -805,8 +949,8 @@ impl Viewer {
                     Purpose::Print(p) => qsa_msg::message(id::PRINTER_ERROR, &[p, &why]),
                     _ => qsa_msg::message(id::OUTPUT_FOLDER_NOT_WRITABLE, &[&why]),
                 };
-                self.status.clone().set_message(&m.to_string());
-                msgdetails::show_message(Some(&self.window), &m);
+                self.view.set_message(&m.to_string());
+                msgdetails::show_message(Some(self.view.owner()), &m);
             }
         }
     }
@@ -817,18 +961,16 @@ impl Viewer {
 pub fn open(parent: Option<&dyn Owner>, system: &System, options: scs::Options, reading: Reading) {
     let title = reading.file.id.file.clone();
     let v = Viewer::build(system, &title, options);
-    v.set_saving(false);
-    v.cancel.clone().show();
-    v.status.clone().set_message(&reading.line());
-    v.status.clone().set_status(
+    v.view.set_saving(false);
+    v.view.set_cancel(true);
+    v.view.set_message(&reading.line());
+    v.view.set_status(
         &super::model::job_text(&reading.file.id.job),
         Status::Neutral,
     );
     v.st.borrow_mut().reading = Some(reading);
     v.show_page();
-    let mut win = v.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
+    v.view.show(parent);
     WINDOWS.with(|w| w.borrow_mut().push(v));
     super::tick();
 }
@@ -849,7 +991,7 @@ pub fn pump() {
 
 /// Whether any viewer is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.view.shown()))
 }
 
 #[cfg(test)]

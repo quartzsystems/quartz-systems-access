@@ -644,6 +644,57 @@ impl Hwnd {
         }
     }
 
+    /// Says how wide the contents of a panel made with
+    /// [`Window::panel_both_ways`] are: its bar across lets them all be
+    /// seen, and is off while they fit.
+    pub fn set_scroll_width(self, width: i32) {
+        use windows::Win32::UI::Controls::SetScrollInfo;
+        use windows::Win32::UI::WindowsAndMessaging::{SB_HORZ, SCROLLINFO, SIF_PAGE, SIF_RANGE};
+        let before = self.scroll_x();
+        let info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE,
+            nMin: 0,
+            nMax: (width - 1).max(0),
+            nPage: self.client_rect().width.max(0) as u32,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: `info` is a whole SCROLLINFO with its size filled in.
+        unsafe { SetScrollInfo(self.0, SB_HORZ, &info, true) };
+        let after = self.scroll_x();
+        if after != before {
+            self.scroll_children_by(before - after, 0);
+        }
+    }
+
+    /// How far a panel is scrolled across, in pixels.
+    pub fn scroll_x(self) -> i32 {
+        self.scroll_info_of(windows::Win32::UI::WindowsAndMessaging::SB_HORZ)
+            .nPos
+    }
+
+    /// Scrolls a panel across to `pos` pixels from the left of its
+    /// contents, or as near as they go.
+    pub fn scroll_x_to(self, pos: i32) {
+        use windows::Win32::UI::Controls::SetScrollInfo;
+        use windows::Win32::UI::WindowsAndMessaging::{SB_HORZ, SCROLLINFO, SIF_POS};
+        let info = self.scroll_info_of(SB_HORZ);
+        let last = (info.nMax - info.nPage as i32 + 1).max(0);
+        let pos = pos.clamp(0, last);
+        if pos == info.nPos {
+            return;
+        }
+        let set = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_POS,
+            nPos: pos,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: `set` is a whole SCROLLINFO with its size filled in.
+        unsafe { SetScrollInfo(self.0, SB_HORZ, &set, true) };
+        self.scroll_children_by(info.nPos - pos, 0);
+    }
+
     /// How far a panel is scrolled, in pixels.
     pub fn scroll_pos(self) -> i32 {
         self.scroll_info().nPos
@@ -687,9 +738,14 @@ impl Hwnd {
     }
 
     fn scroll_info(self) -> windows::Win32::UI::WindowsAndMessaging::SCROLLINFO {
-        use windows::Win32::UI::WindowsAndMessaging::{
-            GetScrollInfo, SB_VERT, SCROLLINFO, SIF_ALL,
-        };
+        self.scroll_info_of(windows::Win32::UI::WindowsAndMessaging::SB_VERT)
+    }
+
+    fn scroll_info_of(
+        self,
+        bar: windows::Win32::UI::WindowsAndMessaging::SCROLLBAR_CONSTANTS,
+    ) -> windows::Win32::UI::WindowsAndMessaging::SCROLLINFO {
+        use windows::Win32::UI::WindowsAndMessaging::{GetScrollInfo, SCROLLINFO, SIF_ALL};
         let mut info = SCROLLINFO {
             cbSize: size_of::<SCROLLINFO>() as u32,
             fMask: SIF_ALL,
@@ -697,13 +753,19 @@ impl Hwnd {
         };
         // SAFETY: `info` is a whole SCROLLINFO with its size filled in; a
         // window with no scroll bar leaves it as it is.
-        let _ = unsafe { GetScrollInfo(self.0, SB_VERT, &mut info) };
+        let _ = unsafe { GetScrollInfo(self.0, bar, &mut info) };
         info
     }
 
     /// Moves the controls in the window `dy` pixels down, and the picture
     /// with them.
     fn scroll_children(self, dy: i32) {
+        self.scroll_children_by(0, dy);
+    }
+
+    /// Moves the controls in the window `dx` pixels right and `dy` down,
+    /// and the picture with them.
+    fn scroll_children_by(self, dx: i32, dy: i32) {
         use windows::Win32::UI::WindowsAndMessaging::{
             SW_ERASE, SW_INVALIDATE, SW_SCROLLCHILDREN, ScrollWindowEx,
         };
@@ -711,7 +773,7 @@ impl Hwnd {
         unsafe {
             ScrollWindowEx(
                 self.0,
-                0,
+                dx,
                 dy,
                 None,
                 None,
@@ -1122,6 +1184,32 @@ impl Window {
         created.ok().map(Hwnd)
     }
 
+    /// A panel ([`Window::panel`]) that scrolls across too, for contents
+    /// wider than it is ([`Hwnd::set_scroll_width`]).
+    pub fn panel_both_ways(parent: Hwnd, id: u16, handler: Rc<dyn Handler>) -> Option<Hwnd> {
+        use windows::Win32::UI::WindowsAndMessaging::WS_HSCROLL;
+        let panel = Window::panel(parent, id, handler)?;
+        // SAFETY: changing a window's own style; the frame is redrawn with
+        // the bar below.
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::{
+                GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE,
+            };
+            let style = GetWindowLongPtrW(panel.0, GWL_STYLE);
+            SetWindowLongPtrW(panel.0, GWL_STYLE, style | WS_HSCROLL.0 as isize);
+            let _ = SetWindowPos(
+                panel.0,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        Some(panel)
+    }
+
     /// Makes a control: a child window of a system class.
     pub(crate) fn control(
         parent: Hwnd,
@@ -1237,6 +1325,30 @@ fn scroll_panel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> O
     /// EN_SETFOCUS and CBN_SETFOCUS: a field or a combo took the focus.
     const EDIT_FOCUS: u16 = 0x0100;
     const COMBO_FOCUS: u16 = 3;
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_HSCROLL && lparam.0 == 0 {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SB_LINELEFT, SB_LINERIGHT, SB_PAGELEFT, SB_PAGERIGHT, SB_THUMBTRACK,
+        };
+        let panel = Hwnd(window);
+        let line = crate::metrics::scale(20, panel.dpi());
+        let page = panel.client_rect().width;
+        let pos = panel.scroll_x();
+        let request = i32::from(loword(wparam.0));
+        let to = match request {
+            r if r == SB_LINELEFT.0 => pos - line,
+            r if r == SB_LINERIGHT.0 => pos + line,
+            r if r == SB_PAGELEFT.0 => pos - page,
+            r if r == SB_PAGERIGHT.0 => pos + page,
+            r if r == SB_THUMBTRACK.0 => {
+                panel
+                    .scroll_info_of(windows::Win32::UI::WindowsAndMessaging::SB_HORZ)
+                    .nTrackPos
+            }
+            _ => pos,
+        };
+        panel.scroll_x_to(to);
+        return Some(0);
+    }
     if !matches!(message, WM_VSCROLL | WM_MOUSEWHEEL | WM_COMMAND) {
         return None;
     }

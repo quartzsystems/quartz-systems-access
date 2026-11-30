@@ -125,6 +125,14 @@ pub fn rule(parent: Hwnd) -> Hwnd {
     Window::control(parent, w!("STATIC"), "", SS_ETCHEDHORZ, 0, id_none())
 }
 
+/// A control the program paints, with no edge: as [`canvas`], for a
+/// surface inside something that has one, as a page inside a panel.
+pub fn drawing(parent: Hwnd, id: u16) -> Hwnd {
+    /// SS_OWNERDRAW: the parent draws the control.
+    const SS_OWNERDRAW: u32 = 0x000D;
+    Window::control(parent, w!("STATIC"), "", SS_OWNERDRAW, 0, id)
+}
+
 /// A control the program paints, with a sunken edge: its window is sent
 /// [`crate::Event::Draw`] with the id whenever it is to be painted.
 pub fn canvas(parent: Hwnd, id: u16) -> Hwnd {
