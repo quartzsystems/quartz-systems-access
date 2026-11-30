@@ -51,7 +51,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   cannot do is dimmed, as before; the reason is no longer a tooltip on the
   link, and the task says it when chosen from the Actions menu.
 - Windows: System Configurations is a dialog of the common controls, with
-  the same list, buttons and status line, and so is Start 5250 Display.
+  the same list, buttons and status line, and so are Start 5250 Display and
+  Start 5250 Printer.
 - Windows: System Properties (and New System Configuration) is a property
   sheet of the common controls with the same four pages. A value OK cannot
   save opens the page it is on and says why in a message box; the Security

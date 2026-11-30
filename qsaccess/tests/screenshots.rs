@@ -1821,9 +1821,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "start-5250-printer".to_owned(),
-        qsaccess::printer::start::build(state, Some("sys1.example.net"))
-            .window
-            .into(),
+        qsaccess::printer::start::view(state, Some("sys1.example.net")),
     ));
     out.push(("printer-session".to_owned(), printer_session(state).into()));
     out.push((

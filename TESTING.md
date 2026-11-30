@@ -335,7 +335,7 @@ Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `main`, `main-messages-waiting`, `system-configurations`,
-  `start-5250`: windows of the common controls.
+  `start-5250`, `start-5250-printer`: windows of the common controls.
 - Windows only: `session-properties-general`,
   `session-properties-auto-sign-on`, `session-properties-auto-sign-on-disabled`,
   `ifs-properties`, `ifs-properties-link`: property sheets of the common
