@@ -600,7 +600,7 @@ impl MainView for NativeView {
         Menu::redraw_bar(self.hwnd());
     }
 
-    fn choose(&self, items: &[&str]) -> Option<usize> {
+    fn choose(&self, items: &[&'static str]) -> Option<usize> {
         let entries: Vec<MenuItem> = items
             .iter()
             .enumerate()

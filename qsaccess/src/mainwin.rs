@@ -199,7 +199,7 @@ pub trait MainView {
     /// The Recent Sessions submenu: the sessions, newest first.
     fn set_recent(&self, list: &[PathBuf]);
     /// A menu of `items` at the pointer; the index of the one chosen.
-    fn choose(&self, items: &[&str]) -> Option<usize>;
+    fn choose(&self, items: &[&'static str]) -> Option<usize>;
     /// The window as a screenshot view.
     fn view(&self) -> qsa_ui::goldens::View;
 }
@@ -963,7 +963,7 @@ impl MainView for FltkView {
         });
     }
 
-    fn choose(&self, items: &[&str]) -> Option<usize> {
+    fn choose(&self, items: &[&'static str]) -> Option<usize> {
         let menu = fltk::menu::MenuItem::new(items);
         let chosen = menu
             .popup(fltk::app::event_x(), fltk::app::event_y())
