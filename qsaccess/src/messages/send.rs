@@ -13,6 +13,10 @@
 //! `answers` is the key `SendMessage` returned, and nothing else. The
 //! dialog does not hold anything up: closing it leaves the reply to arrive
 //! in Messages as any message does.
+//!
+//! What the dialog does is [`SendDialog`]'s on every platform; what shows
+//! it is a [`View`]: on Windows a window of the common controls
+//! (`send_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -48,14 +52,46 @@ pub const H: i32 = 370;
 pub const MAX_TEXT: usize = 512;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act {
+pub(crate) enum Act {
     To,
     Send,
     Close,
 }
 
-/// The dialog.
+/// What the logic asks of the dialog.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self);
+    fn hide(&self);
+    fn centre(&self, parent: Option<&dyn Owner>);
+    /// Whether User profile is chosen (else Message queue).
+    fn to_user(&self) -> bool;
+    /// User profile's field on, Message queue's off, or the other way.
+    fn set_to_user_fields(&self, user: bool);
+    fn user(&self) -> String;
+    fn queue(&self) -> String;
+    fn text(&self) -> String;
+    fn set_text(&self, text: &str);
+    fn inquiry(&self) -> bool;
+    fn set_inquiry(&self, on: bool);
+    /// "Waiting for reply..." and then the reply.
+    fn set_waiting(&self, text: &str);
+    fn set_reply(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// A Send Message dialog.
 pub struct SendDialog {
+    view: Box<dyn View>,
+    rx: chan::Receiver<Act>,
+    st: RefCell<St>,
+}
+
+/// The dialog drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub struct FltkView {
     pub window: Window,
     pub to_user: RadioRoundButton,
     pub to_queue: RadioRoundButton,
@@ -63,13 +99,89 @@ pub struct SendDialog {
     pub queue: Input,
     pub text: MultilineInput,
     pub inquiry: CheckButton,
-    /// "Waiting for reply..." and then the reply.
     pub waiting: Frame,
     pub reply: Frame,
     pub status: StatusLine,
     pub send: Button,
-    rx: chan::Receiver<Act>,
-    st: RefCell<St>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        qsa_ui::propdialog::show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn centre(&self, parent: Option<&dyn Owner>) {
+        qsa_ui::propdialog::center_on(&mut self.window.clone(), parent);
+    }
+
+    fn to_user(&self) -> bool {
+        self.to_user.value()
+    }
+
+    fn set_to_user_fields(&self, user: bool) {
+        let (mut u, mut q) = (self.user.clone(), self.queue.clone());
+        if user {
+            u.activate();
+            q.deactivate();
+        } else {
+            q.activate();
+            u.deactivate();
+        }
+    }
+
+    fn user(&self) -> String {
+        self.user.value()
+    }
+
+    fn queue(&self) -> String {
+        self.queue.value()
+    }
+
+    fn text(&self) -> String {
+        self.text.value()
+    }
+
+    fn set_text(&self, text: &str) {
+        self.text.clone().set_value(text);
+    }
+
+    fn inquiry(&self) -> bool {
+        self.inquiry.value()
+    }
+
+    fn set_inquiry(&self, on: bool) {
+        self.inquiry.clone().set_value(on);
+    }
+
+    fn set_waiting(&self, text: &str) {
+        self.waiting.clone().set_label(text);
+        self.window.clone().redraw();
+    }
+
+    fn set_reply(&self, text: &str) {
+        self.reply.clone().set_label(text);
+        self.window.clone().redraw();
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 struct St {
@@ -88,6 +200,44 @@ impl SendDialog {
     /// connection (screenshots), until [`open`] gives it one.
     pub fn build(system: &System, to: Option<&str>) -> Rc<SendDialog> {
         let (tx, rx) = chan::channel::<Act>();
+        #[cfg(windows)]
+        let view: Box<dyn View> = super::send_win::build(&system.name, to, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(system, to, tx));
+        let d = Rc::new(SendDialog {
+            view,
+            rx,
+            st: RefCell::new(St {
+                system: system.clone(),
+                handle: None,
+                waiting_for: None,
+            }),
+        });
+        d.to_changed();
+        d
+    }
+
+    /// The dialog as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+
+    /// Puts `text` in the message (screenshots).
+    pub fn set_text(&self, text: &str) {
+        self.view.set_text(text);
+    }
+
+    /// Ticks Inquiry or not (screenshots).
+    pub fn set_inquiry(&self, on: bool) {
+        self.view.set_inquiry(on);
+    }
+}
+
+/// The FLTK dialog for `system`, to `to` when given; its controls send
+/// `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &System, to: Option<&str>, tx: chan::Sender<Act>) -> FltkView {
+    {
         let m = 12;
         let fh = theme::FIELD_H;
         let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
@@ -151,7 +301,7 @@ impl SendDialog {
         close.emit_to(tx, Act::Close);
         window.end();
         window.set_callback(move |_| tx.send(Act::Close));
-        let d = Rc::new(SendDialog {
+        FltkView {
             window,
             to_user,
             to_queue,
@@ -163,44 +313,31 @@ impl SendDialog {
             reply,
             status,
             send,
-            rx,
-            st: RefCell::new(St {
-                system: system.clone(),
-                handle: None,
-                waiting_for: None,
-            }),
-        });
-        d.to_changed();
-        d
+        }
     }
+}
 
+impl SendDialog {
     /// The system's name.
     pub fn system(&self) -> String {
         self.st.borrow().system.name.clone()
     }
 
     fn to_changed(&self) {
-        let (mut u, mut q) = (self.user.clone(), self.queue.clone());
-        if self.to_user.value() {
-            u.activate();
-            q.deactivate();
-        } else {
-            q.activate();
-            u.deactivate();
-        }
+        self.view.set_to_user_fields(self.view.to_user());
     }
 
     /// Where the message goes, and its name for messages: `None` with why
     /// when it is not filled in.
     fn recipient(&self) -> Result<(Recipient, String), String> {
-        if self.to_user.value() {
-            let p = self.user.value().trim().to_ascii_uppercase();
+        if self.view.to_user() {
+            let p = self.view.user().trim().to_ascii_uppercase();
             if p.is_empty() {
                 return Err("Type the user profile to send to.".into());
             }
             Ok((Recipient::User { profile: p.clone() }, p))
         } else {
-            let t = self.queue.value();
+            let t = self.view.queue();
             let q = model::named_queue(&t).ok_or("Type the message queue as LIBRARY/NAME.")?;
             let name = model::queue_name(&q, "");
             Ok((Recipient::Queue { queue: q }, name))
@@ -211,11 +348,9 @@ impl SendDialog {
     /// a send).
     pub fn show_waiting(&self, key: Key, to: &str) {
         self.st.borrow_mut().waiting_for = Some((key, to.to_owned()));
-        self.waiting
-            .clone()
-            .set_label(&format!("Inquiry sent to {to}. Waiting for reply..."));
-        self.reply.clone().set_label("");
-        self.window.clone().redraw();
+        self.view
+            .set_waiting(&format!("Inquiry sent to {to}. Waiting for reply..."));
+        self.view.set_reply("");
     }
 
     /// The reply to the inquiry this dialog waits for, if `m` is it.
@@ -230,12 +365,10 @@ impl SendDialog {
         let msg = qsa_msg::message(id::REPLY_RECEIVED, &[m.from_user.trim(), m.text.trim()]);
         crate::log!("{}: {msg}", self.system());
         // QAD9005 in full goes to the log; the dialog shows its parts.
-        self.waiting
-            .clone()
-            .set_label(&format!("Reply received from {}:", m.from_user.trim()));
-        self.reply.clone().set_label(m.text.trim());
-        self.status.clone().set("", Status::Neutral);
-        self.window.clone().redraw();
+        self.view
+            .set_waiting(&format!("Reply received from {}:", m.from_user.trim()));
+        self.view.set_reply(m.text.trim());
+        self.view.set_status("", Status::Neutral);
         true
     }
 
@@ -243,18 +376,17 @@ impl SendDialog {
         let (to, name) = match self.recipient() {
             Ok(r) => r,
             Err(why) => {
-                self.status.clone().set(&why, Status::Error);
+                self.view.set_status(&why, Status::Error);
                 return;
             }
         };
-        let text = self.text.value();
+        let text = self.view.text();
         if text.trim().is_empty() {
-            self.status
-                .clone()
-                .set("Type the message to send.", Status::Error);
+            self.view
+                .set_status("Type the message to send.", Status::Error);
             return;
         }
-        let inquiry = self.inquiry.value();
+        let inquiry = self.view.inquiry();
         let Some(h) = self.st.borrow().handle.clone() else {
             return;
         };
@@ -272,20 +404,20 @@ impl SendDialog {
             Ok(key) => {
                 let m = qsa_msg::message(id::MESSAGE_SENT, &[&name]);
                 crate::log!("{}: {m}", sys.name);
-                self.status.clone().set(&m.to_string(), Status::Neutral);
+                self.view.set_status(&m.to_string(), Status::Neutral);
                 match key {
                     Some(k) if inquiry => self.show_waiting(k, &name),
                     _ => {
-                        self.waiting.clone().set_label("");
-                        self.reply.clone().set_label("");
+                        self.view.set_waiting("");
+                        self.view.set_reply("");
                     }
                 }
-                self.text.clone().set_value("");
+                self.view.set_text("");
             }
             Err(e) => {
                 let x = qap::explain(&sys, &e);
-                self.status.clone().set(&x.line(), Status::Error);
-                qap::show(Some(&self.window), &x);
+                self.view.set_status(&x.line(), Status::Error);
+                qap::show(Some(self.view.owner()), &x);
             }
         }
     }
@@ -295,10 +427,10 @@ impl SendDialog {
             match a {
                 Act::To => self.to_changed(),
                 Act::Send => self.send(),
-                Act::Close => self.window.clone().hide(),
+                Act::Close => self.view.hide(),
             }
         }
-        self.window.shown()
+        self.view.shown()
     }
 }
 
@@ -324,9 +456,8 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, to: Option
     }
     let d = SendDialog::build(&sys, to);
     d.st.borrow_mut().handle = Some(h);
-    let mut win = d.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
+    d.view.centre(parent);
+    d.view.show();
     DIALOGS.with(|v| v.borrow_mut().push(d));
     super::tick();
 }
@@ -336,7 +467,7 @@ pub fn watch_events(system: &str, events: &[WatchEvent]) {
     let dialogs: Vec<Rc<SendDialog>> = DIALOGS.with(|v| {
         v.borrow()
             .iter()
-            .filter(|d| d.window.shown() && d.system().eq_ignore_ascii_case(system))
+            .filter(|d| d.view.shown() && d.system().eq_ignore_ascii_case(system))
             .cloned()
             .collect()
     });
@@ -372,5 +503,5 @@ pub fn pump() {
 
 /// Whether any Send Message dialog is open.
 pub fn any_open() -> bool {
-    DIALOGS.with(|v| v.borrow().iter().any(|d| d.window.shown()))
+    DIALOGS.with(|v| v.borrow().iter().any(|d| d.view.shown()))
 }

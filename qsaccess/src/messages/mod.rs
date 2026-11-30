@@ -35,6 +35,8 @@ pub mod arrived;
 pub mod model;
 pub mod options;
 pub mod send;
+#[cfg(windows)]
+mod send_win;
 pub mod watching;
 
 use qsa_ui::Owner;

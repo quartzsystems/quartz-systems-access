@@ -53,6 +53,8 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: Printer Output's Move, Delete, Properties, Print and summary
   dialogs are dialogs of the common controls, and Output Queues is a
   window of them.
+- Windows: Send Message is a window of the common controls, with the same
+  recipient choice, message, Inquiry and the reply it waits for.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.
@@ -112,6 +114,7 @@ each crate's name. Breaking changes are marked **Breaking**.
   `controls::link`, `controls::rule`, `controls::canvas`,
   `controls::status_text`; `Key::Up`, `Key::Down`; `Font::with_face`;
   `ListView::create_multi`, `selected_rows` and `select_rows`;
+  `controls::multiline_edit`;
   `Event::StatusClick`;
   `Canvas::text` and `Canvas::program_icon`; `Font::bold`; `Menu::choose`
   (a popup menu that returns the command); a page's Apply may

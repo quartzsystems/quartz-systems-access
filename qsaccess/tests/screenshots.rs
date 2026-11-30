@@ -687,14 +687,14 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
             "messages-remove-unanswered".to_owned(),
             qsaccess::messages::remove_waiting_box(1, 3).view(),
         ),
-        ("send-message".to_owned(), send_message(state, 0).into()),
+        ("send-message".to_owned(), send_message(state, 0)),
         (
             "send-message-waiting".to_owned(),
-            send_message(state, 1).into(),
+            send_message(state, 1),
         ),
         (
             "send-message-reply".to_owned(),
-            send_message(state, 2).into(),
+            send_message(state, 2),
         ),
         (
             "message-arrived".to_owned(),
@@ -778,19 +778,19 @@ fn main_messages_waiting(state: &Shared) -> View {
 
 /// Send Message on sys1.example.net to ANN: as opened (`stage` 0), after an
 /// inquiry was sent (1), and once ANN's reply came (2).
-fn send_message(state: &Shared, stage: u8) -> Window {
+fn send_message(state: &Shared, stage: u8) -> View {
     use qap_client::proto::ops::messages::{MessageType, QueuedMessage};
     use qsaccess::messages::send::SendDialog;
     let st = state.borrow();
     let sys = st.systems.get("sys1.example.net").expect("fixture system");
     let d = SendDialog::build(sys, Some("ANN"));
     let text = "Can you cover the help desk at noon?";
-    d.text.clone().set_value(text);
-    d.inquiry.clone().set_value(stage > 0);
+    d.set_text(text);
+    d.set_inquiry(stage > 0);
     let key = [0, 0, 0, 0x2A];
     if stage > 0 {
         d.show_waiting(key, "ANN");
-        d.text.clone().set_value("");
+        d.set_text("");
     }
     if stage > 1 {
         d.take_reply(&QueuedMessage {
@@ -801,9 +801,9 @@ fn send_message(state: &Shared, stage: u8) -> Window {
             ..QueuedMessage::default()
         });
     }
-    let w = d.window.clone();
+    let v = d.view();
     std::mem::forget(d);
-    w
+    v
 }
 
 /// Run Command after two runs of CRTLIB (created, then already there), a

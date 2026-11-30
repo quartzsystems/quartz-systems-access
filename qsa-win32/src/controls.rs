@@ -20,7 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, BS_GROUPBOX,
     BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCOUNT, CB_GETCURSEL, CB_GETLBTEXT, CB_GETLBTEXTLEN,
     CB_RESETCONTENT, CB_SETCURSEL, CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, ES_AUTOHSCROLL,
-    ES_NUMBER, WS_EX_CLIENTEDGE, WS_GROUP, WS_TABSTOP, WS_VSCROLL,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_NUMBER, ES_WANTRETURN, WS_EX_CLIENTEDGE, WS_GROUP, WS_TABSTOP,
+    WS_VSCROLL,
 };
 use windows::core::{PWSTR, w};
 
@@ -122,6 +123,23 @@ pub fn canvas(parent: Hwnd, id: u16) -> Hwnd {
 /// The id of a control nothing asks for by its id.
 fn id_none() -> u16 {
     0xFFFF
+}
+
+/// An edit control of several lines that wrap: Enter starts a new line.
+/// At most `limit` characters.
+pub fn multiline_edit(parent: Hwnd, id: u16, limit: usize) -> Hwnd {
+    /// EM_SETLIMITTEXT.
+    const SET_LIMIT: u32 = 0x00C5;
+    let e = Window::control(
+        parent,
+        w!("EDIT"),
+        "",
+        (ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN) as u32 | WS_VSCROLL.0 | WS_TABSTOP.0,
+        WS_EX_CLIENTEDGE.0,
+        id,
+    );
+    e.send(SET_LIMIT, limit, 0);
+    e
 }
 
 /// A push button. With `default` it is the one Enter presses.
