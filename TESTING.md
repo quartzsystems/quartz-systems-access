@@ -334,10 +334,7 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `session-manager`,
-  `printer-settings`, `messages-options`, `messages-options-not-authorized`,
-  `printer-output-move`, `printer-output-delete`, `printer-output-properties`,
-  `printer-output-summary`, `output-queues`, `send-message`,
+- Windows only: `session-manager`, `output-queues`, `send-message`,
   `send-message-waiting`, `send-message-reply`, `message-arrived`,
   `message-arrived-several`, `certificate`, `run-macro`,
   `transfer-progress`: windows of the common controls.
