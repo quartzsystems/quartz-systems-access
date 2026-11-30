@@ -96,6 +96,20 @@ pub fn edit(parent: Hwnd, id: u16, digits_only: bool) -> Hwnd {
     )
 }
 
+/// A single-line field to read, select and copy, not change.
+pub fn read_only_edit(parent: Hwnd, id: u16) -> Hwnd {
+    /// ES_READONLY.
+    const READ_ONLY: u32 = 0x0800;
+    Window::control(
+        parent,
+        w!("EDIT"),
+        "",
+        ES_AUTOHSCROLL as u32 | READ_ONLY | WS_TABSTOP.0,
+        WS_EX_CLIENTEDGE.0,
+        id,
+    )
+}
+
 /// A link: text that does something when clicked, or when it has the focus
 /// and Enter or Space is pressed, as a task pane's entries do. Its handler
 /// is sent [`crate::Event::Command`] with the id and [`crate::code::CLICKED`].

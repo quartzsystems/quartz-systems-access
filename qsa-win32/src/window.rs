@@ -604,6 +604,107 @@ impl Hwnd {
         Rect::from_rect(rect)
     }
 
+    /// Says how tall the contents of a panel ([`Window::panel`]) are: its
+    /// scroll bar lets them all be seen, and is off while they fit.
+    pub fn set_scroll_height(self, height: i32) {
+        use windows::Win32::UI::Controls::SetScrollInfo;
+        use windows::Win32::UI::WindowsAndMessaging::{SB_VERT, SCROLLINFO, SIF_PAGE, SIF_RANGE};
+        let before = self.scroll_pos();
+        let info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_RANGE | SIF_PAGE,
+            nMin: 0,
+            nMax: (height - 1).max(0),
+            nPage: self.client_rect().height.max(0) as u32,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: `info` is a whole SCROLLINFO with its size filled in.
+        unsafe { SetScrollInfo(self.0, SB_VERT, &info, true) };
+        // A shorter range can move the position: the controls follow it.
+        let after = self.scroll_pos();
+        if after != before {
+            self.scroll_children(before - after);
+        }
+    }
+
+    /// How far a panel is scrolled, in pixels.
+    pub fn scroll_pos(self) -> i32 {
+        self.scroll_info().nPos
+    }
+
+    /// Scrolls a panel to `pos` pixels from the top of its contents, or as
+    /// near as they go.
+    pub fn scroll_to(self, pos: i32) {
+        use windows::Win32::UI::Controls::SetScrollInfo;
+        use windows::Win32::UI::WindowsAndMessaging::{SB_VERT, SCROLLINFO, SIF_POS};
+        let info = self.scroll_info();
+        let last = (info.nMax - info.nPage as i32 + 1).max(0);
+        let pos = pos.clamp(0, last);
+        if pos == info.nPos {
+            return;
+        }
+        let set = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_POS,
+            nPos: pos,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: `set` is a whole SCROLLINFO with its size filled in.
+        unsafe { SetScrollInfo(self.0, SB_VERT, &set, true) };
+        self.scroll_children(info.nPos - pos);
+    }
+
+    /// Scrolls a panel so that `child`, a control in it, is all in view.
+    pub fn scroll_into_view(self, child: Hwnd) {
+        let (panel, at) = (self.screen_rect(), child.screen_rect());
+        let page = self.client_rect().height;
+        // The client area's top on the screen: the frame's border is above it.
+        let border = (panel.height - page) / 2;
+        let top = at.y - (panel.y + border);
+        let pos = self.scroll_pos();
+        if top < 0 {
+            self.scroll_to(pos + top);
+        } else if top + at.height > page {
+            self.scroll_to(pos + top + at.height - page);
+        }
+    }
+
+    fn scroll_info(self) -> windows::Win32::UI::WindowsAndMessaging::SCROLLINFO {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetScrollInfo, SB_VERT, SCROLLINFO, SIF_ALL,
+        };
+        let mut info = SCROLLINFO {
+            cbSize: size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..SCROLLINFO::default()
+        };
+        // SAFETY: `info` is a whole SCROLLINFO with its size filled in; a
+        // window with no scroll bar leaves it as it is.
+        let _ = unsafe { GetScrollInfo(self.0, SB_VERT, &mut info) };
+        info
+    }
+
+    /// Moves the controls in the window `dy` pixels down, and the picture
+    /// with them.
+    fn scroll_children(self, dy: i32) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            SW_ERASE, SW_INVALIDATE, SW_SCROLLCHILDREN, ScrollWindowEx,
+        };
+        // SAFETY: the call takes any handle and no rectangles.
+        unsafe {
+            ScrollWindowEx(
+                self.0,
+                0,
+                dy,
+                None,
+                None,
+                None,
+                None,
+                SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE,
+            );
+        }
+    }
+
     /// The DPI of the monitor the window is on.
     pub fn dpi(self) -> u32 {
         // SAFETY: the call takes any handle; for one that is not a window
@@ -969,6 +1070,41 @@ impl Window {
         }
     }
 
+    /// Makes a panel: a child window of `parent` that holds controls, made
+    /// as their parent, and scrolls them when they are taller than it is
+    /// ([`Hwnd::set_scroll_height`]). The wheel scrolls it, and so does
+    /// moving the focus to a field out of view. Tab goes through the
+    /// controls in it as through the window's own. Its events, and those of
+    /// the controls in it, go to `handler`, starting with [`Event::Create`].
+    pub fn panel(parent: Hwnd, id: u16, handler: Rc<dyn Handler>) -> Option<Hwnd> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            WS_EX_CLIENTEDGE, WS_EX_CONTROLPARENT, WS_VSCROLL,
+        };
+        register_class();
+        // The window procedure takes this over at WM_NCCREATE and frees it
+        // at WM_NCDESTROY.
+        let state = Box::into_raw(Box::new(handler));
+        // SAFETY: as in `create`; for a child window the menu parameter is
+        // its id.
+        let created = unsafe {
+            CreateWindowExW(
+                WS_EX_CONTROLPARENT | WS_EX_CLIENTEDGE,
+                CLASS_NAME,
+                PCWSTR::null(),
+                WS_CHILD | WS_VISIBLE | WS_VSCROLL,
+                0,
+                0,
+                0,
+                0,
+                Some(parent.0),
+                Some(HMENU(usize::from(id) as *mut _)),
+                Some(instance()),
+                Some(state.cast()),
+            )
+        };
+        created.ok().map(Hwnd)
+    }
+
     /// Makes a control: a child window of a system class.
     pub(crate) fn control(
         parent: Hwnd,
@@ -1057,6 +1193,9 @@ unsafe extern "system" fn window_proc(
         // SAFETY: this is the last message a window gets.
         unsafe { free_handler(window, GWLP_USERDATA) };
     }
+    if let Some(result) = scroll_panel(window, message, wparam, lparam) {
+        return LRESULT(result);
+    }
     // SAFETY: GWLP_USERDATA is where WM_NCCREATE put the handler.
     let handled = match unsafe { handler_of(window, GWLP_USERDATA) } {
         Some(handler) => dispatch(&*handler, window, message, wparam, lparam, false),
@@ -1066,6 +1205,63 @@ unsafe extern "system" fn window_proc(
         Some(result) => LRESULT(result),
         // SAFETY: the parameters are the ones this procedure was given.
         None => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+/// What a panel ([`Window::panel`]) does of itself: scrolls for its scroll
+/// bar and the wheel, and brings a field into view as it takes the focus.
+/// `Some` with the result for a message it took; the rest go on to the
+/// handler.
+fn scroll_panel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, SB_BOTTOM, SB_LINEDOWN, SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBTRACK,
+        SB_TOP, WM_COMMAND, WM_MOUSEWHEEL, WM_VSCROLL, WS_CHILD, WS_VSCROLL,
+    };
+    /// EN_SETFOCUS and CBN_SETFOCUS: a field or a combo took the focus.
+    const EDIT_FOCUS: u16 = 0x0100;
+    const COMBO_FOCUS: u16 = 3;
+    if !matches!(message, WM_VSCROLL | WM_MOUSEWHEEL | WM_COMMAND) {
+        return None;
+    }
+    // SAFETY: reading a window's own style is sound for any handle.
+    let style = unsafe { GetWindowLongPtrW(window, GWL_STYLE) } as u32;
+    if style & (WS_CHILD.0 | WS_VSCROLL.0) != WS_CHILD.0 | WS_VSCROLL.0 {
+        return None;
+    }
+    let panel = Hwnd(window);
+    let line = crate::metrics::scale(20, panel.dpi());
+    let page = panel.client_rect().height;
+    let pos = panel.scroll_pos();
+    match message {
+        WM_VSCROLL if lparam.0 == 0 => {
+            let request = i32::from(loword(wparam.0));
+            let to = match request {
+                r if r == SB_LINEUP.0 => pos - line,
+                r if r == SB_LINEDOWN.0 => pos + line,
+                r if r == SB_PAGEUP.0 => pos - page,
+                r if r == SB_PAGEDOWN.0 => pos + page,
+                r if r == SB_TOP.0 => 0,
+                r if r == SB_BOTTOM.0 => i32::MAX,
+                r if r == SB_THUMBTRACK.0 => panel.scroll_info().nTrackPos,
+                _ => pos,
+            };
+            panel.scroll_to(to);
+            Some(0)
+        }
+        WM_MOUSEWHEEL => {
+            let delta = i32::from(hiword(wparam.0) as i16);
+            panel.scroll_to(pos - delta * 3 * line / 120);
+            Some(0)
+        }
+        WM_COMMAND => {
+            let code = hiword(wparam.0);
+            if (code == EDIT_FOCUS || code == COMBO_FOCUS) && lparam.0 != 0 {
+                panel.scroll_into_view(Hwnd(HWND(lparam.0 as *mut _)));
+            }
+            // The handler hears of it too.
+            None
+        }
+        _ => None,
     }
 }
 

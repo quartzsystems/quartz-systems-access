@@ -24,8 +24,14 @@
 //! - The parameters scroll inside the dialog, which never grows past the
 //!   screen. Adding an entry or showing the additional parameters lays the
 //!   dialog out again where it is.
+//!
+//! What the dialog does is [`run`]'s on every platform; what shows it is a
+//! [`View`]: on Windows a window of the common controls (`win`), elsewhere
+//! FLTK's ([`FltkView`]).
 
 pub mod form;
+#[cfg(windows)]
+mod win;
 
 use fltk::app;
 use fltk::button::Button;
@@ -47,6 +53,7 @@ use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::listtable::ListTable;
 use qsa_ui::msgdetails;
+#[cfg_attr(windows, allow(unused_imports))]
 use qsa_ui::propdialog::{center_on, show_placed, work_area};
 use qsa_ui::statusbar::{Status, StatusLine};
 use qsa_ui::theme::{self, colors};
@@ -89,11 +96,13 @@ enum Request {
 }
 
 /// A value's field.
+#[cfg_attr(windows, allow(dead_code))]
 enum Widget {
     Field(Input),
     Combo(InputChoice),
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl Widget {
     fn value(&self) -> String {
         match self {
@@ -104,19 +113,92 @@ impl Widget {
 }
 
 /// A field and the node and entry it gives a value for.
+#[cfg_attr(windows, allow(dead_code))]
 struct Field {
     node: u16,
     entry: usize,
     widget: Widget,
 }
 
-/// The dialog's widgets.
-pub struct PromptDialog {
-    pub window: Window,
-    pub string: Output,
-    pub messages: ListTable,
-    pub status: StatusLine,
+/// What the logic asks of the dialog.
+trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self);
+    fn hide(&self);
+    /// Where it is, to make it again there.
+    fn position(&self) -> (i32, i32);
+    /// Each field's node, entry and value.
+    fn values(&self) -> Vec<(u16, usize, String)>;
+    fn string(&self) -> String;
+    fn set_string(&self, text: &str);
+    fn set_messages(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>);
+    fn selected_message(&self) -> Option<usize>;
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The dialog drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkView {
+    window: Window,
+    string: Output,
+    messages: ListTable,
+    status: StatusLine,
     fields: Vec<Field>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn position(&self) -> (i32, i32) {
+        (self.window.x(), self.window.y())
+    }
+
+    fn values(&self) -> Vec<(u16, usize, String)> {
+        self.fields
+            .iter()
+            .map(|f| (f.node, f.entry, f.widget.value()))
+            .collect()
+    }
+
+    fn string(&self) -> String {
+        self.string.value()
+    }
+
+    fn set_string(&self, text: &str) {
+        self.string.clone().set_value(text);
+    }
+
+    fn set_messages(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>) {
+        self.messages.clone().set_rows(rows);
+    }
+
+    fn selected_message(&self) -> Option<usize> {
+        self.messages.selected()
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// The dialog's title: the command's text and name.
@@ -354,14 +436,37 @@ impl Rows<'_> {
     }
 }
 
-/// Builds the dialog for `form` at `at` (centred when `None`), with the
-/// additional parameters shown when `additional`. It is not shown.
+/// Makes the dialog for `form` over `parent`, at `at` (centred when
+/// `None`), with the additional parameters shown when `additional`. It is
+/// not shown.
+fn make(
+    form: &Form,
+    additional: bool,
+    tx: chan::Sender<Request>,
+    at: Option<(i32, i32)>,
+    parent: Option<&dyn Owner>,
+) -> Box<dyn View> {
+    #[cfg(windows)]
+    return win::build(form, additional, tx, at, parent);
+    #[cfg(not(windows))]
+    {
+        let mut d = build_with(form, additional, tx, at);
+        if at.is_none() {
+            center_on(&mut d.window, parent);
+        }
+        Box::new(d)
+    }
+}
+
+/// Builds the FLTK dialog for `form` at `at` (at 0, 0 when `None`), with
+/// the additional parameters shown when `additional`. It is not shown.
+#[cfg_attr(windows, allow(dead_code))]
 fn build_with(
     form: &Form,
     additional: bool,
     tx: chan::Sender<Request>,
     at: Option<(i32, i32)>,
-) -> PromptDialog {
+) -> FltkView {
     let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
     let fh = theme::FIELD_H;
     let footer = 8 + fh + 6 + MESSAGES_H + 8 + bh + 6 + bh + M;
@@ -476,7 +581,7 @@ fn build_with(
         }
         true
     });
-    PromptDialog {
+    FltkView {
         window,
         string,
         messages,
@@ -485,20 +590,24 @@ fn build_with(
     }
 }
 
-/// Builds the dialog for `form` (for screenshots), with the additional
-/// parameters shown when `additional` and the command string written. It
-/// is not shown.
-pub fn build(form: &Form, additional: bool) -> PromptDialog {
+/// The dialog made for a screenshot: kept, since a view is captured later.
+fn kept(form: &Form, additional: bool) -> &'static dyn View {
     let (tx, _rx) = chan::channel::<Request>();
-    let mut d = build_with(form, additional, tx, None);
-    d.string.set_value(&form.command_string());
-    d
+    let d = make(form, additional, tx, None, None);
+    d.set_string(&form.command_string());
+    Box::leak(d)
+}
+
+/// The dialog for `form` (for screenshots), with the additional parameters
+/// shown when `additional` and the command string written.
+pub fn view(form: &Form, additional: bool) -> qsa_ui::goldens::View {
+    kept(form, additional).view()
 }
 
 /// The form's values from the fields.
-fn read(d: &PromptDialog, form: &mut Form) {
-    for f in &d.fields {
-        form.set(f.node, f.entry, &f.widget.value());
+fn read(d: &dyn View, form: &mut Form) {
+    for (node, entry, value) in d.values() {
+        form.set(node, entry, &value);
     }
 }
 
@@ -575,21 +684,20 @@ pub fn run(
     form.fill_from(typed);
     let mut additional = false;
     let (tx, rx) = chan::channel::<Request>();
-    let mut d = build_with(&form, additional, tx, None);
-    center_on(&mut d.window, parent);
-    show_placed(&mut d.window);
+    let mut d = make(&form, additional, tx, None, parent);
+    d.show();
     let mut checked: Vec<ServerMessage> = Vec::new();
     let mut status: Option<(String, Status)> = None;
-    while d.window.shown() {
+    while d.shown() {
         app::wait();
         let Some(r) = rx.recv() else { continue };
         match r {
             Request::Cancel => {
-                d.window.hide();
+                d.hide();
                 return Prompted::Cancelled;
             }
             Request::Additional | Request::Add(_) => {
-                read(&d, &mut form);
+                read(&*d, &mut form);
                 let changed = match r {
                     Request::Add(p) => form.add_entry(p),
                     _ if has_additional(&form) => {
@@ -600,25 +708,25 @@ pub fn run(
                 };
                 if changed {
                     // Laid out again where it is, with what it showed.
-                    let at = (d.window.x(), d.window.y());
-                    let string = d.string.value();
-                    d.window.hide();
-                    d = build_with(&form, additional, tx, Some(at));
-                    d.string.set_value(&string);
-                    d.messages.set_rows(message_rows(&checked));
+                    let at = d.position();
+                    let string = d.string();
+                    d.hide();
+                    d = make(&form, additional, tx, Some(at), parent);
+                    d.set_string(&string);
+                    d.set_messages(message_rows(&checked));
                     if let Some((t, s)) = &status {
-                        d.status.set(t, *s);
+                        d.set_status(t, *s);
                     }
-                    show_placed(&mut d.window);
+                    d.show();
                 }
             }
             Request::ShowString => {
-                read(&d, &mut form);
-                d.string.set_value(&form.command_string());
+                read(&*d, &mut form);
+                d.set_string(&form.command_string());
             }
             Request::Help => {
                 show_help(
-                    &d.window,
+                    d.owner(),
                     &format!("Help - {}", form.name()),
                     &command_help(&form.def),
                 );
@@ -628,18 +736,18 @@ pub fn run(
                     .node(form.top(i))
                     .map(|p| p.keyword.clone())
                     .unwrap_or_default();
-                show_help(&d.window, &format!("Help - {kwd}"), &node_help(&form, i));
+                show_help(d.owner(), &format!("Help - {kwd}"), &node_help(&form, i));
             }
             Request::Details => {
-                if let Some(m) = d.messages.selected().and_then(|i| checked.get(i)) {
-                    msgdetails::show_system_message(Some(&d.window), None, &qap::shown(m));
+                if let Some(m) = d.selected_message().and_then(|i| checked.get(i)) {
+                    msgdetails::show_system_message(Some(d.owner()), None, &qap::shown(m));
                 }
             }
             Request::Ok => {
-                read(&d, &mut form);
+                read(&*d, &mut form);
                 let command = form.command_string();
-                d.string.set_value(&command);
-                d.status.set(
+                d.set_string(&command);
+                d.set_status(
                     &format!("Checking {}...", command_name(&command)),
                     Status::Neutral,
                 );
@@ -648,12 +756,12 @@ pub fn run(
                         status: QapStatus::Ok,
                         ..
                     }) => {
-                        d.window.hide();
+                        d.hide();
                         return Prompted::Built(command);
                     }
                     Ok(o) => {
                         checked = o.messages;
-                        d.messages.set_rows(message_rows(&checked));
+                        d.set_messages(message_rows(&checked));
                         let mid = if o.status == QapStatus::NotFound {
                             id::COMMAND_NOT_FOUND
                         } else {
@@ -662,13 +770,13 @@ pub fn run(
                         let m = qsa_msg::message(mid, &[form.name()]);
                         crate::log!("{m}");
                         status = Some((m.to_string(), Status::Error));
-                        d.status.set(&m.to_string(), Status::Error);
+                        d.set_status(&m.to_string(), Status::Error);
                     }
                     Err(e) => {
                         let x = qap::explain(sys, &e);
                         crate::log!("{}", x.line());
                         status = Some((x.line(), Status::Error));
-                        d.status.set(&x.line(), Status::Error);
+                        d.set_status(&x.line(), Status::Error);
                     }
                 }
             }
@@ -683,14 +791,14 @@ fn message_rows(messages: &[ServerMessage]) -> Vec<Vec<qsa_ui::listtable::Cell>>
     runcmd::rows(&lines)
 }
 
-/// Builds the dialog for `form` showing `messages` from a check and its
-/// status (for screenshots). It is not shown.
-pub fn build_checked(form: &Form, messages: &[ServerMessage]) -> PromptDialog {
-    let mut d = build(form, false);
-    d.messages.set_rows(message_rows(messages));
+/// The dialog for `form` showing `messages` from a check and its status
+/// (for screenshots).
+pub fn checked_view(form: &Form, messages: &[ServerMessage]) -> qsa_ui::goldens::View {
+    let d = kept(form, false);
+    d.set_messages(message_rows(messages));
     let m = qsa_msg::message(id::COMMAND_HAS_ERRORS, &[form.name()]);
-    d.status.set(&m.to_string(), Status::Error);
-    d
+    d.set_status(&m.to_string(), Status::Error);
+    d.view()
 }
 
 #[cfg(test)]

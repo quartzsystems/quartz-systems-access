@@ -1570,53 +1570,36 @@ fn prompt_views() -> Vec<(String, View)> {
     use qsaccess::prompt;
     let mut out = Vec::new();
     let f = prompt_form("CRTLIB");
-    out.push((
-        "prompt-simple".to_owned(),
-        prompt::build(&f, false).window.into(),
-    ));
+    out.push(("prompt-simple".to_owned(), prompt::view(&f, false)));
 
     let mut f = prompt_form("DSPOBJD");
     f.set(node(&f, "OBJ", Some(0)), 0, "ORDERS");
     f.set(node(&f, "OBJ", Some(1)), 0, "QGPL");
-    out.push((
-        "prompt-qualifiers".to_owned(),
-        prompt::build(&f, false).window.into(),
-    ));
+    out.push(("prompt-qualifiers".to_owned(), prompt::view(&f, false)));
 
     let ty = node(&f, "OBJTYPE", None);
     f.set(ty, 0, "*FILE");
     f.add_entry(ty);
     f.set(ty, 1, "*PGM");
-    out.push((
-        "prompt-list".to_owned(),
-        prompt::build(&f, false).window.into(),
-    ));
+    out.push(("prompt-list".to_owned(), prompt::view(&f, false)));
 
     let mut f = prompt_form("CRTPF");
     f.set(node(&f, "FILE", Some(0)), 0, "ORDERS");
-    out.push((
-        "prompt-additional".to_owned(),
-        prompt::build(&f, true).window.into(),
-    ));
+    out.push(("prompt-additional".to_owned(), prompt::view(&f, true)));
     f.set(node(&f, "SIZE", Some(0)), 0, "20000");
     f.set(node(&f, "SIZE", Some(2)), 0, "10");
-    out.push((
-        "prompt-elements".to_owned(),
-        prompt::build(&f, true).window.into(),
-    ));
+    out.push(("prompt-elements".to_owned(), prompt::view(&f, true)));
 
     let f = prompt_form("DSPOBJD");
     out.push((
         "prompt-checked".to_owned(),
-        prompt::build_checked(
+        prompt::checked_view(
             &f,
             &[
                 sent("CPD0071", 30, "Value for parameter OBJ required."),
                 sent("CPF0006", 30, "Errors occurred in command."),
             ],
-        )
-        .window
-        .into(),
+        ),
     ));
     let lib = node(&f, "OBJ", Some(1));
     out.push((
