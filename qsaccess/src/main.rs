@@ -184,7 +184,11 @@ fn main() {
     }
     mainwin::report_startup_errors(&ui);
     serve(&ui, &state, &request, None, &mut main_shown);
-    while app.wait() {
+    // FLTK's wait says whether any of its own windows is shown, and the
+    // main window (on Windows) is not one: the loop ends by the check at
+    // its end, which knows every kind of window.
+    loop {
+        app.wait();
         while let Some(action) = rx.recv() {
             ui.handle(action);
         }

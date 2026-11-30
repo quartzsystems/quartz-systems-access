@@ -424,6 +424,15 @@ impl Hwnd {
         Hwnd(HWND(raw as *mut _))
     }
 
+    /// The top-level window this one is in (itself, for a top-level one).
+    pub fn root(self) -> Hwnd {
+        use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};
+        // SAFETY: the call takes any handle; for one that is not a window
+        // it gives none, and the handle itself is kept.
+        let root = unsafe { GetAncestor(self.0, GA_ROOT) };
+        if root.is_invalid() { self } else { Hwnd(root) }
+    }
+
     /// Whether the window still exists.
     pub fn exists(self) -> bool {
         // SAFETY: the call takes any value and says whether it is a

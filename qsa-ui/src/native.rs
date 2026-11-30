@@ -44,7 +44,34 @@ unsafe extern "C" fn handler(event: *mut c_void, _data: *mut c_void) -> i32 {
     // SAFETY: on Windows FLTK passes its `MSG` (Fl_win32.cxx, the wait
     // loop's `fl_send_system_handlers(&fl_msg)`), valid for this call.
     let message = unsafe { &*event.cast::<qsa_win32::Msg>() };
+    if blocked_by_fltk_modal(message) {
+        return 1;
+    }
     i32::from(qsa_win32::pre_translate(message))
+}
+
+/// Whether `message` is the user's input (a key or the mouse, in the
+/// window or on its frame) for a native window while FLTK has a modal
+/// window up. FLTK's modality holds back only its own windows; this does
+/// the same for the native ones, as Windows does for a modal dialog's
+/// owner.
+fn blocked_by_fltk_modal(message: &qsa_win32::Msg) -> bool {
+    /// WM_KEYFIRST to WM_KEYLAST, WM_MOUSEFIRST to WM_MOUSELAST, and the
+    /// frame's mouse messages, WM_NCMOUSEMOVE to WM_NCMBUTTONDBLCLK.
+    const KEYS: std::ops::RangeInclusive<u32> = 0x0100..=0x0109;
+    const MOUSE: std::ops::RangeInclusive<u32> = 0x0201..=0x020E;
+    const FRAME: std::ops::RangeInclusive<u32> = 0x00A1..=0x00A9;
+    let m = message.message;
+    if !(KEYS.contains(&m) || MOUSE.contains(&m) || FRAME.contains(&m)) {
+        return false;
+    }
+    if app::modal().is_none() {
+        return false;
+    }
+    let root = qsa_win32::Hwnd::from_raw(message.hwnd.0 as isize).root();
+    let class = root.class_name();
+    // This program's windows and dialogs; FLTK's own are FLTK's to judge.
+    class.starts_with("QuartzSystems.") || class == "#32770"
 }
 
 /// After a native modal loop returns: wakes FLTK, whose wake-ups posted
