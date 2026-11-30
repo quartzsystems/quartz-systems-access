@@ -157,7 +157,10 @@ fn session_manager(state: &Shared) -> View {
     let m = manager::build(state);
     let pick = [dir.join("Payroll.qsd"), dir.join("Office output.qsp")];
     m.show(entries, &pick, 1);
-    m.view()
+    // The capture is taken later: the window has to outlive this.
+    let v = m.view();
+    std::mem::forget(m);
+    v
 }
 
 /// Session Properties for a session of sys1.
@@ -432,7 +435,10 @@ fn output_queues(state: &Shared) -> View {
     let w = qsaccess::splf::queues::QueuesWindow::build(system, 25);
     let n = queues.len() as u32;
     w.show_queues("*ALL", queues, n);
-    w.view()
+    // The capture is taken later: the window has to outlive this.
+    let v = w.view();
+    std::mem::forget(w);
+    v
 }
 
 fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
