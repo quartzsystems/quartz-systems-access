@@ -337,7 +337,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 - Windows only: `session-manager`, `output-queues`, `send-message`,
   `send-message-waiting`, `send-message-reply`, `message-arrived`,
   `message-arrived-several`, `certificate`, `run-macro`,
-  `transfer-progress`: windows of the common controls.
+  `transfer-progress`, `macro-editor`, `macro-step`: windows of the common
+  controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

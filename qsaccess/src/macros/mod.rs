@@ -13,6 +13,8 @@
 //! dialog of the common controls (`native`), elsewhere FLTK's.
 
 pub mod editor;
+#[cfg(windows)]
+mod editor_win;
 pub mod player;
 pub mod recorder;
 

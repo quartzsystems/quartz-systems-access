@@ -6,6 +6,10 @@
 //! table of its steps with Add, Edit, Remove, Move Up and Move Down. A
 //! step that waits for text can take its row and column from a click on a
 //! live session's screen.
+//!
+//! What the editor does is [`Editor`]'s on every platform; what shows it
+//! is a [`View`], and the Step dialog is run by [`edit_step`]: on Windows
+//! with the common controls (`editor_win`), elsewhere with FLTK.
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
@@ -51,7 +55,7 @@ pub fn rows(m: &MacroFile) -> Vec<Vec<Cell>> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Req {
+pub(crate) enum Req {
     Add,
     Edit,
     Remove,
@@ -62,20 +66,109 @@ enum Req {
     Close,
 }
 
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn set_title(&self, text: &str);
+    fn name(&self) -> String;
+    fn set_name(&self, text: &str);
+    fn description(&self) -> String;
+    /// Whether 27 x 132 is chosen (else 24 x 80).
+    fn wide(&self) -> bool;
+    fn set_rows(&self, rows: Vec<Vec<Cell>>);
+    fn selected(&self) -> Option<usize>;
+    /// Selects `row`; the buttons for one step are on when there is one.
+    fn select(&self, row: Option<usize>);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
 /// One Macro editor window.
 pub struct Editor {
-    pub window: Window,
-    pub list: ListTable,
-    name: Input,
-    description: Input,
-    size: Choice,
-    status: StatusLine,
+    view: Box<dyn View>,
     rx: chan::Receiver<Req>,
     file: RefCell<Option<PathBuf>>,
     doc: RefCell<MacroFile>,
     /// The macro as it was opened or last saved: what Close compares with.
     saved: RefCell<MacroFile>,
+}
+
+/// The editor drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkView {
+    window: Window,
+    list: ListTable,
+    name: Input,
+    description: Input,
+    size: Choice,
+    status: StatusLine,
     one: Vec<Switch>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut w = self.window.clone();
+        center_on(&mut w, parent);
+        qsa_ui::propdialog::show_placed(&mut w);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_title(&self, text: &str) {
+        self.window.clone().set_label(text);
+    }
+
+    fn name(&self) -> String {
+        self.name.value()
+    }
+
+    fn set_name(&self, text: &str) {
+        self.name.clone().set_value(text);
+    }
+
+    fn description(&self) -> String {
+        self.description.value()
+    }
+
+    fn wide(&self) -> bool {
+        self.size.value() == 1
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<Cell>>) {
+        self.list.clone().set_rows(rows);
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.list.selected()
+    }
+
+    fn select(&self, row: Option<usize>) {
+        self.list.clone().select(row);
+        for s in &self.one {
+            s.set_enabled(row.is_some());
+        }
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 thread_local! {
@@ -89,13 +182,37 @@ fn title_for(m: &MacroFile, file: Option<&Path>) -> String {
 /// Builds an editor for `m` without showing it.
 pub fn build(m: MacroFile, file: Option<PathBuf>) -> Rc<Editor> {
     let (tx, rx) = chan::channel::<Req>();
+    let title = title_for(&m, file.as_deref());
+    #[cfg(windows)]
+    let view: Box<dyn View> = super::editor_win::build(&title, &m, tx);
+    #[cfg(not(windows))]
+    let view: Box<dyn View> = Box::new(build_fltk(&title, &m, tx));
+    view.set_rows(rows(&m));
+    view.select(if m.steps.is_empty() { None } else { Some(0) });
+    let editor = Rc::new(Editor {
+        view,
+        rx,
+        file: RefCell::new(file),
+        saved: RefCell::new(m.clone()),
+        doc: RefCell::new(m),
+    });
+    // As the fields give it back, so that an untouched macro compares equal.
+    let shown = editor.current();
+    *editor.saved.borrow_mut() = shown;
+    editor
+}
+
+/// The FLTK editor titled `title` with `m`'s name, description and size;
+/// its controls send `tx` their requests.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(title: &str, m: &MacroFile, tx: chan::Sender<Req>) -> FltkView {
     let mm = 10;
     let fh = theme::FIELD_H;
     let bw = theme::BUTTON_W + 10;
     let bh = theme::BUTTON_H;
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::DISPLAY_5250);
-    window.set_label(&title_for(&m, file.as_deref()));
+    window.set_label(title);
     window.set_color(colors::FACE);
     window.size_range(460, 320, 0, 0);
     let lw = 86;
@@ -166,28 +283,15 @@ pub fn build(m: MacroFile, file: Option<PathBuf>) -> Rc<Editor> {
             }
         });
     }
-    list.set_rows(rows(&m));
-    list.select(if m.steps.is_empty() { None } else { Some(0) });
-    for s in &one {
-        s.set_enabled(!m.steps.is_empty());
-    }
-    let editor = Rc::new(Editor {
+    FltkView {
         window,
         list,
         name,
         description,
         size,
         status,
-        rx,
-        file: RefCell::new(file),
-        saved: RefCell::new(m.clone()),
-        doc: RefCell::new(m),
         one,
-    });
-    // As the fields give it back, so that an untouched macro compares equal.
-    let shown = editor.current();
-    *editor.saved.borrow_mut() = shown;
-    editor
+    }
 }
 
 /// Opens a macro file in a new editor window.
@@ -205,9 +309,7 @@ pub fn open(path: &Path, parent: Option<&dyn Owner>) {
 /// Shows an editor for `m`.
 pub fn show(m: MacroFile, file: Option<PathBuf>, parent: Option<&dyn Owner>) {
     let e = build(m, file);
-    let mut w = e.window.clone();
-    center_on(&mut w, parent);
-    qsa_ui::propdialog::show_placed(&mut w);
+    e.view.show(parent);
     EDITORS.with(|v| v.borrow_mut().push(e));
 }
 
@@ -220,28 +322,28 @@ pub fn pump() {
             e.handle(r);
         }
     }
-    EDITORS.with(|v| v.borrow_mut().retain(|e| e.window.shown()));
+    EDITORS.with(|v| v.borrow_mut().retain(|e| e.view.shown()));
 }
 
 /// Closes every editor without asking: the program was told to quit.
 /// Unsaved changes are lost.
 pub fn close_all() {
     for e in EDITORS.with(|v| v.borrow_mut().drain(..).collect::<Vec<_>>()) {
-        e.window.clone().hide();
+        e.view.hide();
     }
 }
 
 /// Whether any editor is open.
 pub fn any_open() -> bool {
-    EDITORS.with(|v| v.borrow().iter().any(|e| e.window.shown()))
+    EDITORS.with(|v| v.borrow().iter().any(|e| e.view.shown()))
 }
 
 impl Editor {
     fn current(&self) -> MacroFile {
         let mut m = self.doc.borrow().clone();
-        m.info.name = self.name.value().trim().to_owned();
-        m.info.description = self.description.value().trim().to_owned();
-        m.info.screen_size = if self.size.value() == 1 {
+        m.info.name = self.view.name().trim().to_owned();
+        m.info.description = self.view.description().trim().to_owned();
+        m.info.screen_size = if self.view.wide() {
             ScreenSize::S27x132
         } else {
             ScreenSize::S24x80
@@ -251,24 +353,19 @@ impl Editor {
 
     fn refill(&self, select: Option<usize>) {
         let m = self.doc.borrow().clone();
-        let mut list = self.list.clone();
-        list.set_rows(rows(&m));
-        let sel = select.filter(|&i| i < m.steps.len());
-        list.select(sel);
-        for s in &self.one {
-            s.set_enabled(sel.is_some());
-        }
+        self.view.set_rows(rows(&m));
+        self.view.select(select.filter(|&i| i < m.steps.len()));
     }
 
     fn handle(&self, r: Req) {
-        let sel = self.list.selected();
+        let sel = self.view.selected();
         match r {
             Req::Add => {
                 let size = self.current().info.screen_size;
                 let blank = Step::new(Action::WaitUnlock {
                     timeout_ms: DEFAULT_TIMEOUT_MS,
                 });
-                if let Some(step) = edit_step(&self.window, "Add Step", &blank, size) {
+                if let Some(step) = edit_step(self.view.owner(), "Add Step", &blank, size) {
                     let at = sel.map_or(self.doc.borrow().steps.len(), |i| i + 1);
                     self.doc.borrow_mut().steps.insert(at, step);
                     self.refill(Some(at));
@@ -278,7 +375,7 @@ impl Editor {
                 let Some(i) = sel else { return };
                 let size = self.current().info.screen_size;
                 let old = self.doc.borrow().steps[i].clone();
-                if let Some(step) = edit_step(&self.window, "Edit Step", &old, size) {
+                if let Some(step) = edit_step(self.view.owner(), "Edit Step", &old, size) {
                     self.doc.borrow_mut().steps[i] = step;
                     self.refill(Some(i));
                 }
@@ -314,7 +411,17 @@ impl Editor {
 
     /// Types `name` into the Name field.
     pub fn set_name(&self, name: &str) {
-        self.name.clone().set_value(name);
+        self.view.set_name(name);
+    }
+
+    /// Selects step `i` (screenshots).
+    pub fn select(&self, i: usize) {
+        self.view.select(Some(i));
+    }
+
+    /// The editor as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
     }
 
     /// Whether the macro differs from what was opened or last saved. A
@@ -331,7 +438,7 @@ impl Editor {
     fn close(&self) {
         if self.changed() {
             let name = self.current().display_name(self.file.borrow().as_deref());
-            match unsaved_box(&name).run(Some(&self.window)) {
+            match unsaved_box(&name).run(Some(self.view.owner())) {
                 0 => {
                     if !self.save() {
                         return;
@@ -341,7 +448,7 @@ impl Editor {
                 _ => return,
             }
         }
-        self.window.clone().hide();
+        self.view.hide();
     }
 
     /// Save: to the macro's file, or Save As for one that has none. True
@@ -375,10 +482,9 @@ impl Editor {
         let m = self.current();
         for (i, s) in m.steps.iter().enumerate() {
             if let Err(e) = MacroFile::check_step(s, m.info.screen_size) {
-                self.status
-                    .clone()
-                    .set(&format!("Step {}: {e}.", i + 1), Status::Error);
-                self.list.clone().select(Some(i));
+                self.view
+                    .set_status(&format!("Step {}: {e}.", i + 1), Status::Error);
+                self.view.select(Some(i));
                 return false;
             }
         }
@@ -387,10 +493,9 @@ impl Editor {
                 *self.doc.borrow_mut() = m.clone();
                 *self.saved.borrow_mut() = m.clone();
                 *self.file.borrow_mut() = Some(path.to_owned());
-                self.window.clone().set_label(&title_for(&m, Some(path)));
-                self.status
-                    .clone()
-                    .set(&format!("Saved to {}.", path.display()), Status::Neutral);
+                self.view.set_title(&title_for(&m, Some(path)));
+                self.view
+                    .set_status(&format!("Saved to {}.", path.display()), Status::Neutral);
                 crate::log!("macro saved to {}", path.display());
                 true
             }
@@ -400,7 +505,7 @@ impl Editor {
                     &format!("{} could not be written: {e}", path.display()),
                 )
                 .glyph(Glyph::Cross)
-                .run(Some(&self.window));
+                .run(Some(self.view.owner()));
                 false
             }
         }
@@ -418,7 +523,7 @@ pub fn unsaved_box(name: &str) -> MessageBox {
 }
 
 /// The kinds of step, in the order the Step dialog lists them.
-const KINDS: [&str; 6] = [
+pub(crate) const KINDS: [&str; 6] = [
     "Type text",
     "Press a key",
     "Wait for the keyboard",
@@ -426,6 +531,14 @@ const KINDS: [&str; 6] = [
     "Pause",
     "Ask for a value",
 ];
+
+/// Which fields each kind of step uses, by the kind's place in [`KINDS`]:
+/// the text, the key, the row and column, the time and Hide.
+pub(crate) const TEXT_KINDS: &[usize] = &[0, 3, 5];
+pub(crate) const KEY_KINDS: &[usize] = &[1];
+pub(crate) const POSITION_KINDS: &[usize] = &[3];
+pub(crate) const TIME_KINDS: &[usize] = &[2, 3, 4];
+pub(crate) const HIDDEN_KINDS: &[usize] = &[5];
 
 fn kind_of(a: &Action) -> usize {
     match a {
@@ -438,9 +551,129 @@ fn kind_of(a: &Action) -> usize {
     }
 }
 
-/// The Step dialog's fields.
+/// What the Step dialog's fields hold, as typed.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Fields {
+    pub kind: usize,
+    pub text: String,
+    /// The key's place in [`FUNCTIONS`].
+    pub key: usize,
+    pub row: String,
+    pub col: String,
+    pub ms: String,
+    pub hidden: bool,
+}
+
+impl Fields {
+    /// The fields for `step`.
+    pub fn of(step: &Step) -> Fields {
+        let mut f = Fields {
+            kind: kind_of(&step.action),
+            hidden: true,
+            ..Fields::default()
+        };
+        match &step.action {
+            Action::Type { text } => f.text.clone_from(text),
+            Action::Key { key } => {
+                f.key = FUNCTIONS.iter().position(|(n, _)| n == key).unwrap_or(0);
+            }
+            Action::WaitUnlock { timeout_ms } => f.ms = timeout_ms.to_string(),
+            Action::WaitText {
+                row,
+                col,
+                text,
+                timeout_ms,
+            } => {
+                f.row = row.to_string();
+                f.col = col.to_string();
+                f.text.clone_from(text);
+                f.ms = timeout_ms.to_string();
+            }
+            Action::Pause { ms } => f.ms = ms.to_string(),
+            Action::Prompt { label, hidden } => {
+                f.text.clone_from(label);
+                f.hidden = *hidden;
+            }
+        }
+        if f.ms.is_empty() {
+            f.ms = DEFAULT_TIMEOUT_MS.to_string();
+        }
+        f
+    }
+
+    /// The step entered, or what is wrong with it.
+    pub fn read(&self, extra: &qsa_config::doc::Extra) -> Result<Step, String> {
+        let num = |v: &str, what: &str| -> Result<u32, String> {
+            v.trim()
+                .parse::<u32>()
+                .map_err(|_| format!("Enter a whole number for {what}."))
+        };
+        let action = match self.kind {
+            0 => Action::Type {
+                text: self.text.clone(),
+            },
+            1 => Action::Key {
+                key: FUNCTIONS
+                    .get(self.key)
+                    .map_or("Enter", |(n, _)| n)
+                    .to_owned(),
+            },
+            2 => Action::WaitUnlock {
+                timeout_ms: num(&self.ms, "the time")?,
+            },
+            3 => Action::WaitText {
+                row: num(&self.row, "the row")?.min(255) as u8,
+                col: num(&self.col, "the column")?.min(255) as u8,
+                text: self.text.clone(),
+                timeout_ms: num(&self.ms, "the time")?,
+            },
+            4 => Action::Pause {
+                ms: num(&self.ms, "the time")?,
+            },
+            _ => Action::Prompt {
+                label: self.text.trim().to_owned(),
+                hidden: self.hidden,
+            },
+        };
+        Ok(Step {
+            action,
+            extra: extra.clone(),
+        })
+    }
+
+    /// The step entered, checked for a screen of `size`; what is wrong with
+    /// it as a sentence otherwise.
+    pub fn checked(
+        &self,
+        extra: &qsa_config::doc::Extra,
+        size: ScreenSize,
+    ) -> Result<Step, String> {
+        self.read(extra).and_then(|s| {
+            MacroFile::check_step(&s, size).map(|()| s).map_err(|e| {
+                let mut e = e;
+                if let Some(c) = e.get_mut(0..1) {
+                    c.make_ascii_uppercase();
+                }
+                format!("{e}.")
+            })
+        })
+    }
+
+    /// A position picked from a session's screen, and the word there when
+    /// the text is empty.
+    pub fn picked(&mut self, row: usize, col: usize, word: &str) {
+        self.row = row.to_string();
+        self.col = col.to_string();
+        if self.text.is_empty() {
+            word.clone_into(&mut self.text);
+        }
+    }
+}
+
+/// The FLTK Step dialog's fields.
 #[derive(Clone)]
-pub struct StepForm {
+#[cfg_attr(windows, allow(dead_code))]
+struct StepForm {
     kind: Choice,
     text: Input,
     key: Choice,
@@ -452,6 +685,7 @@ pub struct StepForm {
     pick: Switch,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn int_field(x: i32, y: i32, w: i32) -> IntInput {
     let mut i = IntInput::new(x, y, w, theme::FIELD_H, None);
     i.set_frame(fltk::enums::FrameType::DownBox);
@@ -461,65 +695,45 @@ fn int_field(x: i32, y: i32, w: i32) -> IntInput {
     i
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl StepForm {
     fn show_kind(&self) {
         let k = self.kind.value().max(0) as usize;
         for (s, kinds) in &self.switches {
             s.set_enabled(kinds.contains(&k));
         }
-        self.pick.set_enabled(k == 3);
+        self.pick.set_enabled(POSITION_KINDS.contains(&k));
     }
 
-    /// The step entered, or what is wrong with it.
-    pub fn read(&self, extra: &qsa_config::doc::Extra) -> Result<Step, String> {
-        let num = |i: &IntInput, what: &str| -> Result<u32, String> {
-            i.value()
-                .trim()
-                .parse::<u32>()
-                .map_err(|_| format!("Enter a whole number for {what}."))
-        };
-        let action = match self.kind.value() {
-            0 => Action::Type {
-                text: self.text.value(),
-            },
-            1 => Action::Key {
-                key: FUNCTIONS
-                    .get(self.key.value().max(0) as usize)
-                    .map_or("Enter", |(n, _)| n)
-                    .to_owned(),
-            },
-            2 => Action::WaitUnlock {
-                timeout_ms: num(&self.ms, "the time")?,
-            },
-            3 => Action::WaitText {
-                row: num(&self.row, "the row")?.min(255) as u8,
-                col: num(&self.col, "the column")?.min(255) as u8,
-                text: self.text.value(),
-                timeout_ms: num(&self.ms, "the time")?,
-            },
-            4 => Action::Pause {
-                ms: num(&self.ms, "the time")?,
-            },
-            _ => Action::Prompt {
-                label: self.text.value().trim().to_owned(),
-                hidden: self.hidden.is_checked(),
-            },
-        };
-        Ok(Step {
-            action,
-            extra: extra.clone(),
-        })
+    fn fields(&self) -> Fields {
+        Fields {
+            kind: self.kind.value().max(0) as usize,
+            text: self.text.value(),
+            key: self.key.value().max(0) as usize,
+            row: self.row.value(),
+            col: self.col.value(),
+            ms: self.ms.value(),
+            hidden: self.hidden.is_checked(),
+        }
+    }
+
+    fn set_position(&self, f: &Fields) {
+        self.row.clone().set_value(&f.row);
+        self.col.clone().set_value(&f.col);
+        self.text.clone().set_value(&f.text);
     }
 }
 
-/// Builds the Step dialog for `step` without showing it.
-pub fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver<u8>) {
+/// Builds the FLTK Step dialog for `step` without showing it.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver<u8>) {
     let (tx, rx) = chan::channel::<u8>();
     let (w, h) = (430, 270);
     let m = 12;
     let fh = theme::FIELD_H;
     let lw = 104;
     let fw = w - 2 * m - lw;
+    let f = Fields::of(step);
     let mut win = Window::new(0, 0, w, h, None);
     crate::help::attach(&mut win, crate::help::topic::DISPLAY_5250);
     win.set_label(title);
@@ -537,52 +751,29 @@ pub fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver
     for k in KINDS {
         kind.add_choice(k);
     }
-    kind.set_value(kind_of(&step.action) as i32);
+    kind.set_value(f.kind as i32);
     let at = row("Text or label:");
     let mut text = controls::field(m + lw, at, fw, fh);
+    text.set_value(&f.text);
     let at = row("Key:");
     let mut key = controls::combo(m + lw, at, fw, fh);
     for (_, label) in FUNCTIONS {
         key.add_choice(&label.replace('/', "\\/"));
     }
-    key.set_value(0);
+    key.set_value(f.key as i32);
     let at = row("Row, column:");
     let mut r = int_field(m + lw, at, 50);
+    r.set_value(&f.row);
     let mut c = int_field(m + lw + 56, at, 50);
+    c.set_value(&f.col);
     let mut pick = controls::button(m + lw + 116, at, fw - 116, fh, "Pick from Screen...");
     pick.emit_to(tx, 2);
     let at = row("Time (ms):");
     let mut ms = int_field(m + lw, at, 90);
+    ms.set_value(&f.ms);
     let at = row("");
     let mut hidden = controls::check(m + lw, at, fw, fh, "Hide what is typed");
-    hidden.set_checked(true);
-    match &step.action {
-        Action::Type { text: t } => text.set_value(t),
-        Action::Key { key: k } => {
-            let i = FUNCTIONS.iter().position(|(n, _)| n == k).unwrap_or(0);
-            key.set_value(i as i32);
-        }
-        Action::WaitUnlock { timeout_ms } => ms.set_value(&timeout_ms.to_string()),
-        Action::WaitText {
-            row: rr,
-            col: cc,
-            text: t,
-            timeout_ms,
-        } => {
-            r.set_value(&rr.to_string());
-            c.set_value(&cc.to_string());
-            text.set_value(t);
-            ms.set_value(&timeout_ms.to_string());
-        }
-        Action::Pause { ms: p } => ms.set_value(&p.to_string()),
-        Action::Prompt { label, hidden: hd } => {
-            text.set_value(label);
-            hidden.set_checked(*hd);
-        }
-    }
-    if ms.value().is_empty() {
-        ms.set_value(&DEFAULT_TIMEOUT_MS.to_string());
-    }
+    hidden.set_checked(f.hidden);
     let bw = theme::BUTTON_W;
     let bh = theme::BUTTON_H;
     let mut ok = controls::default_button(w - m - 2 * bw - 6, h - m - bh, bw, bh, "OK");
@@ -593,12 +784,12 @@ pub fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver
     win.set_callback(move |_| tx.send(0));
     let form = StepForm {
         switches: vec![
-            (Switch::for_input(&mut text), &[0, 3, 5]),
-            (Switch::for_choice(&mut key), &[1]),
-            (Switch::for_input(&mut r), &[3]),
-            (Switch::for_input(&mut c), &[3]),
-            (Switch::for_input(&mut ms), &[2, 3, 4]),
-            (Switch::for_button(&mut hidden), &[5]),
+            (Switch::for_input(&mut text), TEXT_KINDS),
+            (Switch::for_choice(&mut key), KEY_KINDS),
+            (Switch::for_input(&mut r), POSITION_KINDS),
+            (Switch::for_input(&mut c), POSITION_KINDS),
+            (Switch::for_input(&mut ms), TIME_KINDS),
+            (Switch::for_button(&mut hidden), HIDDEN_KINDS),
         ],
         pick: Switch::for_button(&mut pick),
         kind: kind.clone(),
@@ -617,23 +808,31 @@ pub fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver
     (win, form, rx)
 }
 
+/// The Step dialog for `step` titled `title`, as a screenshot view.
+pub fn step_view(title: &str, step: &Step) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    return super::editor_win::step_view(title, step);
+    #[cfg(not(windows))]
+    build_step(title, step).0.into()
+}
+
 /// Runs the Step dialog over `parent`. `Some` with the step on OK.
-fn edit_step(parent: &Window, title: &str, step: &Step, size: ScreenSize) -> Option<Step> {
+fn edit_step(parent: &dyn Owner, title: &str, step: &Step, size: ScreenSize) -> Option<Step> {
+    #[cfg(windows)]
+    return super::editor_win::edit_step(parent, title, step, size);
+    #[cfg(not(windows))]
+    edit_step_fltk(parent, title, step, size)
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn edit_step_fltk(parent: &dyn Owner, title: &str, step: &Step, size: ScreenSize) -> Option<Step> {
     let (mut win, form, rx) = build_step(title, step);
     center_on(&mut win, Some(parent));
     win.show();
     while win.shown() {
         app::wait();
         match rx.recv() {
-            Some(1) => match form.read(&step.extra).and_then(|s| {
-                MacroFile::check_step(&s, size).map(|()| s).map_err(|e| {
-                    let mut e = e;
-                    if let Some(c) = e.get_mut(0..1) {
-                        c.make_ascii_uppercase();
-                    }
-                    format!("{e}.")
-                })
-            }) {
+            Some(1) => match form.fields().checked(&step.extra, size) {
                 Ok(s) => {
                     win.hide();
                     return Some(s);
@@ -647,12 +846,9 @@ fn edit_step(parent: &Window, title: &str, step: &Step, size: ScreenSize) -> Opt
             Some(2) => {
                 win.hide();
                 if let Some((r, c, word)) = crate::session::pick_position(Some(parent)) {
-                    let mut f = form.clone();
-                    f.row.set_value(&r.to_string());
-                    f.col.set_value(&c.to_string());
-                    if f.text.value().is_empty() {
-                        f.text.set_value(&word);
-                    }
+                    let mut f = form.fields();
+                    f.picked(r, c, &word);
+                    form.set_position(&f);
                 }
                 win.show();
             }

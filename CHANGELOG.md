@@ -61,6 +61,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   controls.
 - Windows: Data Transfer's progress dialog and table picker are dialogs
   of the common controls.
+- Windows: the Macro editor is a window of the common controls, and its
+  Step dialog a dialog of them; Pick from Screen still fills in the row
+  and column.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

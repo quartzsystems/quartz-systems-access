@@ -198,18 +198,20 @@ fn loaded_keymap() -> KeyMap {
 }
 
 /// The Macro editor with the sign-on and WRKACTJOB macro.
-fn macro_editor() -> Window {
+fn macro_editor() -> View {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../fixtures/macros/sign-on-wrkactjob-f3.qsm");
     let m = qsa_config::qsm::MacroFile::load(&path).expect("fixture macro");
     let e = qsaccess::macros::editor::build(m, None);
-    let mut list = e.list.clone();
-    list.select(Some(3));
-    e.window.clone()
+    e.select(3);
+    // The capture is taken later: the window has to outlive this.
+    let v = e.view();
+    std::mem::forget(e);
+    v
 }
 
 /// The Step dialog for a step that waits for text.
-fn macro_step() -> Window {
+fn macro_step() -> View {
     use qsa_config::qsm::{Action, Step};
     let step = Step::new(Action::WaitText {
         row: 1,
@@ -217,7 +219,7 @@ fn macro_step() -> Window {
         text: "Sign On".into(),
         timeout_ms: 15000,
     });
-    qsaccess::macros::editor::build_step("Edit Step", &step).0
+    qsaccess::macros::editor::step_view("Edit Step", &step)
 }
 
 /// QAD0030 for a settings file with a long path, which must wrap.
@@ -1810,8 +1812,8 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         "printer-settings".to_owned(),
         qsaccess::printer::settings::view(&printer_file(state)),
     ));
-    out.push(("macro-editor".to_owned(), macro_editor().into()));
-    out.push(("macro-step".to_owned(), macro_step().into()));
+    out.push(("macro-editor".to_owned(), macro_editor()));
+    out.push(("macro-step".to_owned(), macro_step()));
     out.push((
         "macro-unsaved".to_owned(),
         qsaccess::macros::editor::unsaved_box("Sign on and WRKACTJOB").view(),
