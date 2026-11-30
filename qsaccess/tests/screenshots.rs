@@ -1289,7 +1289,8 @@ fn schemas_views() -> Vec<(String, View)> {
     .iter()
     .map(|(a, b)| ((*a).to_owned(), (*b).to_owned()))
     .collect();
-    let tree = Schemas::build(&sys, &schemas, None);
+    // Captures are taken later: the windows have to outlive this.
+    let tree = std::mem::ManuallyDrop::new(Schemas::build(&sys, &schemas, None));
     let assets = Table {
         schema: "HLINV".into(),
         name: "ASSETS".into(),
@@ -1297,13 +1298,11 @@ fn schemas_views() -> Vec<(String, View)> {
         text: "Hardware assets".into(),
     };
     let cols = asset_columns();
-    let columns = Schemas::build(&sys, &schemas, Some((&assets, &cols)));
+    let columns =
+        std::mem::ManuallyDrop::new(Schemas::build(&sys, &schemas, Some((&assets, &cols))));
     vec![
-        ("schemas".to_owned(), tree.w.window.clone().into()),
-        (
-            "schemas-columns".to_owned(),
-            columns.w.window.clone().into(),
-        ),
+        ("schemas".to_owned(), tree.view()),
+        ("schemas-columns".to_owned(), columns.view()),
     ]
 }
 

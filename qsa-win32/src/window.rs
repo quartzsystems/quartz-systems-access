@@ -291,6 +291,27 @@ pub enum Event<'a> {
         /// What to fill in.
         colour: &'a mut Option<Colour>,
     },
+    /// The selection of a tree view changed.
+    TreeSelection {
+        /// The id of the tree view.
+        id: u16,
+        /// The item selected now.
+        item: crate::TreeItem,
+    },
+    /// An item of a tree view is about to open: what goes under it can be
+    /// read now.
+    TreeExpanding {
+        /// The id of the tree view.
+        id: u16,
+        /// The item opening.
+        item: crate::TreeItem,
+    },
+    /// An item of a tree view was double-clicked, or Enter was pressed on
+    /// it.
+    TreeActivate {
+        /// The id of the tree view.
+        id: u16,
+    },
     /// A list view asks whether a row is drawn in bold. Left as it is, it
     /// is not.
     ListRowBold {
@@ -1876,6 +1897,25 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
             Some(0)
         }
         TCN_SELCHANGE => reply(handler.event(hwnd, Event::TabChanged { id }), 0),
+        code if code == windows::Win32::UI::Controls::TVN_SELCHANGEDW => {
+            // SAFETY: the code says the structure is an NMTREEVIEWW.
+            let info = unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::NMTREEVIEWW) };
+            let item = crate::TreeItem(info.itemNew.hItem.0);
+            reply(handler.event(hwnd, Event::TreeSelection { id, item }), 0)
+        }
+        code if code == windows::Win32::UI::Controls::TVN_ITEMEXPANDINGW => {
+            // SAFETY: the code says the structure is an NMTREEVIEWW.
+            let info = unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::NMTREEVIEWW) };
+            if info.action != windows::Win32::UI::Controls::TVE_EXPAND {
+                return None;
+            }
+            let item = crate::TreeItem(info.itemNew.hItem.0);
+            // Zero lets it open.
+            reply(handler.event(hwnd, Event::TreeExpanding { id, item }), 0).map(|_| 0)
+        }
+        NM_DBLCLK | NM_RETURN if Hwnd(header.hwndFrom).class_name() == "SysTreeView32" => {
+            reply(handler.event(hwnd, Event::TreeActivate { id }), 0)
+        }
         PSN_APPLY => match handler.event(hwnd, Event::Apply) {
             Reply::Value(2) => Some(PSNRET_INVALID_NOCHANGEPAGE as isize),
             Reply::Value(value) if value != 0 => Some(PSNRET_INVALID as isize),

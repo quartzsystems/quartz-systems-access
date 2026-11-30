@@ -79,6 +79,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   ways.
 - Windows: Data Transfer from and to the system are windows of the common
   controls, with the same tabs and fields.
+- Windows: Schemas is a window of the common controls, its catalog in a
+  tree view read a level at a time as before.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

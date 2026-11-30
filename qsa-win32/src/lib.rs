@@ -77,6 +77,7 @@ mod statusbar;
 mod taskdialog;
 pub mod time;
 mod toolbar;
+mod treeview;
 mod util;
 mod window;
 
@@ -105,6 +106,7 @@ pub use taskdialog::{
     TaskButtons, TaskDialog, TaskIcon, TaskWatcher, task_dialog, task_dialog_watched,
 };
 pub use toolbar::{ToolButton, Toolbar};
+pub use treeview::{TreeItem, TreeView};
 pub use window::{
     Colour, Event, Handler, Hwnd, MenuHighlight, Rect, Reply, Window, WindowOptions, code, focused,
     id,

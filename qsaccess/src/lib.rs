@@ -35,6 +35,8 @@ pub mod runcmd;
 mod runcmd_win;
 pub mod runsql;
 pub mod schemas;
+#[cfg(windows)]
+mod schemas_win;
 pub mod session;
 pub mod shell;
 pub mod signon;

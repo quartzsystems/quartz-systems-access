@@ -19,6 +19,11 @@
 //! - An object the profile may not read shows the system's message, as it
 //!   sent it, when opened (`NotAuthorized`, `SQL0551`).
 //! - Before QAP version 4 the window does not open: `QAD5001`.
+//!
+//! What the window does is [`Schemas`]'s on every platform; what shows it
+//! is a [`View`], its tree's items named by key (their path from the
+//! system, as [`part`]s): on Windows a window of the common controls
+//! (`schemas_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -28,7 +33,7 @@ use std::rc::Rc;
 use fltk::app;
 use fltk::enums::{Align, Key, Shortcut};
 use fltk::input::Input;
-use fltk::menu::{MenuBar, MenuFlag, MenuItem};
+use fltk::menu::{MenuFlag, MenuItem};
 use fltk::prelude::*;
 use fltk::tree::{Tree, TreeItem, TreeReason, TreeSelect};
 use fltk::window::Window;
@@ -96,6 +101,59 @@ pub enum Node {
     Placeholder,
 }
 
+/// What happened in the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TreeEvent {
+    Opened,
+    Selected,
+}
+
+/// What the logic asks of the window. The tree's items are named by key:
+/// the system's is empty, another's is its parent's, a `/` and its label
+/// as a [`part`].
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn pattern(&self) -> String;
+    /// Adds the item `key` labelled `label` at the end of `parent`'s.
+    fn tree_add(&self, parent: &str, key: &str, label: &str);
+    fn tree_clear_children(&self, key: &str);
+    fn tree_remove(&self, key: &str);
+    /// Opens or closes an item, without telling the logic.
+    fn tree_set_open(&self, key: &str, open: bool);
+    /// Selects an item, without telling the logic.
+    fn tree_select(&self, key: &str);
+    fn tree_selected(&self) -> Option<String>;
+    /// The keys of an item's children, in order.
+    fn tree_children(&self, key: &str) -> Vec<String>;
+    /// What happened in the tree, for [`Act::Tree`].
+    fn tree_event(&self) -> Option<(TreeEvent, String)>;
+    fn set_title(&self, text: &str);
+    fn set_grid(&self, columns: &[(&str, i32)], rows: Vec<Vec<Cell>>);
+    /// View Data and the transfers on for an object; Copy Name always.
+    fn set_buttons(&self, object: bool);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The key of the item `key` is under: `key` up to its last `/` that is
+/// not escaped.
+fn parent_key(key: &str) -> String {
+    let mut last = None;
+    let mut escaped = false;
+    for (i, c) in key.char_indices() {
+        match c {
+            '\\' if !escaped => escaped = true,
+            '/' if !escaped => last = Some(i),
+            _ => escaped = false,
+        }
+    }
+    last.map_or_else(String::new, |i| key[..i].to_owned())
+}
+
 /// What the controls ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Act {
@@ -109,19 +167,162 @@ pub enum Act {
     Close,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub menu: MenuBar,
-    pub pattern: Input,
-    pub tree: Tree,
-    pub grid: ListTable,
-    pub title: fltk::frame::Frame,
-    pub status: StatusBar,
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    pattern: Input,
+    tree: Tree,
+    grid: ListTable,
+    title: fltk::frame::Frame,
+    status: StatusBar,
     view: fltk::button::Button,
     copy: fltk::button::Button,
     from: fltk::button::Button,
     to: fltk::button::Button,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkView {
+    fn item(&self, key: &str) -> Option<TreeItem> {
+        if key.is_empty() {
+            self.tree.root()
+        } else {
+            self.tree.find_item(key)
+        }
+    }
+
+    /// An item's key: its path from the root, the root left out.
+    fn key(&self, item: &TreeItem) -> String {
+        let p = self.tree.item_pathname(item).unwrap_or_default();
+        let root = self
+            .tree
+            .root()
+            .and_then(|r| r.label())
+            .map(|l| part(&l))
+            .unwrap_or_default();
+        if p == root {
+            String::new()
+        } else {
+            p.strip_prefix(&format!("{root}/"))
+                .map_or(p.clone(), str::to_owned)
+        }
+    }
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn pattern(&self) -> String {
+        self.pattern.value()
+    }
+
+    fn tree_add(&self, _parent: &str, key: &str, _label: &str) {
+        let _ = self.tree.clone().add(key);
+    }
+
+    fn tree_clear_children(&self, key: &str) {
+        if let Some(item) = self.item(key) {
+            self.tree.clone().clear_children(&item);
+        }
+    }
+
+    fn tree_remove(&self, key: &str) {
+        if let Some(item) = self.item(key) {
+            let _ = self.tree.clone().remove(&item);
+        }
+    }
+
+    fn tree_set_open(&self, key: &str, open: bool) {
+        if let Some(mut item) = self.item(key) {
+            if open {
+                item.open();
+            } else {
+                item.close();
+            }
+        }
+        self.tree.clone().redraw();
+    }
+
+    fn tree_select(&self, key: &str) {
+        if let Some(item) = self.item(key) {
+            let _ = self.tree.clone().select_only(&item, false);
+        }
+    }
+
+    fn tree_selected(&self) -> Option<String> {
+        self.tree.first_selected_item().map(|i| self.key(&i))
+    }
+
+    fn tree_children(&self, key: &str) -> Vec<String> {
+        let Some(item) = self.item(key) else {
+            return Vec::new();
+        };
+        (0..item.children())
+            .filter_map(|i| item.child(i))
+            .map(|c| self.key(&c))
+            .collect()
+    }
+
+    fn tree_event(&self) -> Option<(TreeEvent, String)> {
+        let item = self.tree.callback_item()?;
+        let e = match self.tree.callback_reason() {
+            TreeReason::Opened => TreeEvent::Opened,
+            TreeReason::Selected => TreeEvent::Selected,
+            _ => return None,
+        };
+        Some((e, self.key(&item)))
+    }
+
+    fn set_title(&self, text: &str) {
+        self.title.clone().set_label(text);
+    }
+
+    fn set_grid(&self, columns: &[(&str, i32)], rows: Vec<Vec<Cell>>) {
+        let mut grid = self.grid.clone();
+        grid.set_columns(columns);
+        grid.set_rows(rows);
+    }
+
+    fn set_buttons(&self, object: bool) {
+        self.copy.clone().activate();
+        for b in [&self.view, &self.from, &self.to] {
+            let mut b = b.clone();
+            if object {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set_status(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// A label as a tree path part: its `/` and `\` kept.
@@ -133,8 +334,9 @@ fn kind_name(k: TableKind) -> &'static str {
     crate::transfer::kind_name(k)
 }
 
-fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
-    let (tx, rx) = chan::channel::<Act>();
+/// The FLTK window for `system`; its controls send `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::SCHEMAS);
     window.set_label(&format!("Schemas - {system}"));
@@ -256,9 +458,9 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
         });
     }
     let mut it = buttons.into_iter();
-    let w = Widgets {
+    let _ = menu;
+    FltkView {
         window,
-        menu,
         pattern,
         tree,
         grid,
@@ -268,8 +470,15 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
         copy: it.next().expect("four"),
         from: it.next().expect("four"),
         to: it.next().expect("four"),
-    };
-    (w, rx)
+    }
+}
+
+/// The window for `system`; its controls send `tx` their actions.
+fn make(system: &str, tx: chan::Sender<Act>) -> Box<dyn View> {
+    #[cfg(windows)]
+    return crate::schemas_win::build(system, tx);
+    #[cfg(not(windows))]
+    Box::new(build_fltk(system, tx))
 }
 
 /// A column's row in the grid.
@@ -292,7 +501,7 @@ pub fn column_row(c: &Column) -> Vec<Cell> {
 
 /// The Schemas window.
 pub struct Schemas {
-    pub w: Widgets,
+    w: Box<dyn View>,
     rx: chan::Receiver<Act>,
     nodes: RefCell<HashMap<String, Node>>,
     sys: System,
@@ -309,9 +518,9 @@ impl Schemas {
         schemas: &[(String, String)],
         shown: Option<(&Table, &[Column])>,
     ) -> Schemas {
-        let (w, rx) = build_widgets(&system.name);
+        let (tx, rx) = chan::channel::<Act>();
         let s = Schemas {
-            w,
+            w: make(&system.name, tx),
             rx,
             nodes: RefCell::default(),
             sys: system.clone(),
@@ -324,100 +533,76 @@ impl Schemas {
                 .iter()
                 .find(|(k, _)| *k == t.kind)
                 .map_or("Tables", |(_, n)| n);
-            let mut tree = s.w.tree.clone();
-            if let Some(folder) = tree.find_item(&format!("{}/{}", part(&t.schema), kind)) {
+            let folder = format!("{}/{}", part(&t.schema), kind);
+            if self_has(&s, &folder) {
                 s.clear(&folder);
                 s.fill_objects(&folder, std::slice::from_ref(t), 1, 1);
-                let _ = tree.open(&format!("{}/{}", part(&t.schema), kind), false);
-                let _ = tree.open(&part(&t.schema), false);
+                s.w.tree_set_open(&folder, true);
+                s.w.tree_set_open(&part(&t.schema), true);
             }
-            if let Some(item) =
-                tree.find_item(&format!("{}/{}/{}", part(&t.schema), kind, part(&t.name)))
-            {
+            let item = format!("{folder}/{}", part(&t.name));
+            if self_has(&s, &item) {
                 s.fill_columns(&item, t, cols);
-                let _ = tree.select_only(&item, false);
+                s.w.tree_select(&item);
             }
             s.show_object(t, cols);
         }
         s
     }
 
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.w.view()
+    }
+
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.w.owner())
     }
 
     fn report(&self, text: &str) {
-        self.w.status.clone().set_message(text);
+        self.w.set_message(text);
     }
 
-    /// An item's path from the root, the root itself left out (as
-    /// [`Tree::add`] takes paths); the root's is empty.
-    fn key(&self, item: &TreeItem) -> String {
-        let p = self.w.tree.item_pathname(item).unwrap_or_default();
-        let root = self
-            .w
-            .tree
-            .root()
-            .and_then(|r| r.label())
-            .map(|l| part(&l))
-            .unwrap_or_default();
-        if p == root {
-            String::new()
+    fn node(&self, key: &str) -> Option<Node> {
+        self.nodes.borrow().get(key).cloned()
+    }
+
+    fn add_child(&self, parent: &str, label: &str, node: Node) -> Option<String> {
+        let key = if parent.is_empty() {
+            part(label)
         } else {
-            p.strip_prefix(&format!("{root}/"))
-                .map_or(p.clone(), str::to_owned)
-        }
-    }
-
-    fn node(&self, item: &TreeItem) -> Option<Node> {
-        self.nodes.borrow().get(&self.key(item)).cloned()
-    }
-
-    fn add_child(&self, parent: &TreeItem, label: &str, node: Node) -> Option<TreeItem> {
-        let mut tree = self.w.tree.clone();
-        let path = match self.key(parent) {
-            p if p.is_empty() => part(label),
-            p => format!("{p}/{}", part(label)),
+            format!("{parent}/{}", part(label))
         };
-        let item = tree.add(&path)?;
+        self.w.tree_add(parent, &key, label);
         let closed = matches!(
             node,
             Node::Schema { .. } | Node::Kind { .. } | Node::Object(_)
         );
-        self.nodes.borrow_mut().insert(self.key(&item), node);
+        self.nodes.borrow_mut().insert(key.clone(), node);
         if closed {
             // Something to open: read when it is.
-            let mut c = item.clone();
-            let ph = tree.add(&format!("{path}/..."));
-            if let Some(ph) = ph {
-                self.nodes
-                    .borrow_mut()
-                    .insert(self.key(&ph), Node::Placeholder);
-            }
-            c.close();
+            let ph = format!("{key}/...");
+            self.w.tree_add(&key, &ph, "...");
+            self.nodes.borrow_mut().insert(ph, Node::Placeholder);
+            self.w.tree_set_open(&key, false);
         }
-        Some(item)
+        Some(key)
     }
 
-    fn clear(&self, item: &TreeItem) {
-        let prefix = format!("{}/", self.key(item));
+    fn clear(&self, key: &str) {
+        let prefix = format!("{key}/");
         self.nodes
             .borrow_mut()
             .retain(|k, _| !k.starts_with(&prefix));
-        self.w.tree.clone().clear_children(item);
+        self.w.tree_clear_children(key);
     }
 
     /// Schemas under the root, a "more" entry when there are more.
     fn add_schemas(&self, schemas: &[(String, String)], total: u32) {
-        let Some(root) = self.w.tree.root() else {
-            return;
-        };
-        self.nodes
-            .borrow_mut()
-            .insert(self.key(&root), Node::System);
+        self.nodes.borrow_mut().insert(String::new(), Node::System);
         for (name, text) in schemas {
             if let Some(item) = self.add_child(
-                &root,
+                "",
                 name,
                 Node::Schema {
                     name: name.clone(),
@@ -438,7 +623,7 @@ impl Schemas {
                         },
                     );
                 }
-                item.clone().close();
+                self.w.tree_set_open(&item, false);
             }
         }
         let shown = self
@@ -449,21 +634,20 @@ impl Schemas {
             .count() as u32;
         if shown < total {
             self.add_child(
-                &root,
+                "",
                 &format!("More schemas ({shown} of {total})..."),
                 Node::More,
             );
         }
-        self.w.tree.clone().redraw();
     }
 
-    fn fill_objects(&self, folder: &TreeItem, tables: &[Table], loaded: u32, total: u32) {
+    fn fill_objects(&self, folder: &str, tables: &[Table], loaded: u32, total: u32) {
         for t in tables {
             self.add_child(folder, &t.name, Node::Object(t.clone()));
         }
         if let Some(Node::Kind { schema, kind, .. }) = self.node(folder) {
             self.nodes.borrow_mut().insert(
-                self.key(folder),
+                folder.to_owned(),
                 Node::Kind {
                     schema,
                     kind,
@@ -481,7 +665,7 @@ impl Schemas {
         }
     }
 
-    fn fill_columns(&self, item: &TreeItem, table: &Table, cols: &[Column]) {
+    fn fill_columns(&self, item: &str, table: &Table, cols: &[Column]) {
         self.clear(item);
         for c in cols {
             self.add_child(
@@ -499,12 +683,12 @@ impl Schemas {
         while let Some(a) = self.rx.recv() {
             self.act(a);
         }
-        self.w.window.shown()
+        self.w.shown()
     }
 
     fn act(&self, a: Act) {
         match a {
-            Act::Close => self.w.window.clone().hide(),
+            Act::Close => self.w.hide(),
             Act::Filter | Act::Refresh => self.load_schemas(0),
             Act::Tree => self.tree_event(),
             Act::CopyName => {
@@ -561,7 +745,7 @@ impl Schemas {
     /// The table, view, alias or file selected, or the one of the column
     /// selected.
     fn selected_table(&self) -> Option<Table> {
-        let item = self.w.tree.first_selected_item()?;
+        let item = self.w.tree_selected()?;
         match self.node(&item)? {
             Node::Object(t) | Node::Column { table: t, .. } => Some(t),
             _ => {
@@ -573,7 +757,7 @@ impl Schemas {
 
     /// The selected entry's name, qualified for SQL.
     fn selected_name(&self) -> Option<String> {
-        let item = self.w.tree.first_selected_item()?;
+        let item = self.w.tree_selected()?;
         Some(match self.node(&item)? {
             Node::Schema { name, .. } => qsa_transfer::download::sql_name(&name),
             Node::Object(t) => qsa_transfer::download::qualified(&t.schema, &t.name),
@@ -582,40 +766,26 @@ impl Schemas {
         })
     }
 
-    /// View Data and the transfers for an object; Copy Name for anything
-    /// with a name.
-    fn buttons(&self, object: bool) {
-        self.w.copy.clone().activate();
-        for b in [&self.w.view, &self.w.from, &self.w.to] {
-            let mut b = b.clone();
-            if object {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
-        }
-    }
-
     fn tree_event(&self) {
-        let tree = &self.w.tree;
-        let Some(item) = tree.callback_item() else {
+        let Some((reason, item)) = self.w.tree_event() else {
             return;
         };
         let node = self.node(&item);
-        match (tree.callback_reason(), node) {
-            (TreeReason::Opened, Some(Node::Kind { schema, kind, .. })) => {
+        match (reason, node) {
+            (TreeEvent::Opened, Some(Node::Kind { schema, kind, .. })) => {
                 if self.children_unread(&item) {
                     self.load_objects(&item, &schema, kind, 0);
                 }
             }
-            (TreeReason::Opened, Some(Node::Object(t))) => {
+            (TreeEvent::Opened, Some(Node::Object(t))) => {
                 if self.children_unread(&item) {
                     self.load_columns(&item, &t);
                 }
             }
-            (TreeReason::Selected, Some(Node::More)) => {
-                let Some(parent) = item.parent() else { return };
-                let _ = self.w.tree.clone().remove(&item);
+            (TreeEvent::Selected, Some(Node::More)) => {
+                let parent = parent_key(&item);
+                self.w.tree_remove(&item);
+                self.nodes.borrow_mut().remove(&item);
                 match self.node(&parent) {
                     Some(Node::Kind {
                         schema,
@@ -635,87 +805,80 @@ impl Schemas {
                     _ => {}
                 }
             }
-            (TreeReason::Selected, Some(n)) => self.show(&item, n),
+            (TreeEvent::Selected, Some(n)) => self.show(&item, n),
             _ => {}
         }
     }
 
-    fn children_unread(&self, item: &TreeItem) -> bool {
-        let first = item.child(0);
-        first.is_some_and(|c| self.node(&c) == Some(Node::Placeholder))
+    fn children_unread(&self, item: &str) -> bool {
+        self.w
+            .tree_children(item)
+            .first()
+            .is_some_and(|c| self.node(c) == Some(Node::Placeholder))
     }
 
-    fn show(&self, item: &TreeItem, n: Node) {
-        let mut grid = self.w.grid.clone();
-        let mut title = self.w.title.clone();
+    fn show(&self, item: &str, n: Node) {
         let props = |rows: Vec<(&str, String)>| -> Vec<Vec<Cell>> {
             rows.into_iter()
                 .map(|(k, v)| vec![Cell::from(k), Cell::from(v)])
                 .collect()
         };
+        const PROPERTIES: [(&str, i32); 2] = [("Property", 120), ("Value", 400)];
         match n {
             Node::Object(t) => {
                 // Its columns, read when first shown.
                 if self.children_unread(item) {
                     self.load_columns(item, &t);
                 }
+                // In their order in the tree.
                 let cols: Vec<Column> = self
-                    .nodes
-                    .borrow()
+                    .w
+                    .tree_children(item)
                     .iter()
-                    .filter(|(k, _)| k.starts_with(&format!("{}/", self.key(item))))
-                    .filter_map(|(_, n)| match n {
-                        Node::Column { column, .. } => Some(column.clone()),
+                    .filter_map(|k| match self.node(k) {
+                        Some(Node::Column { column, .. }) => Some(column),
                         _ => None,
                     })
                     .collect();
-                // In their order in the tree.
-                let order: Vec<String> = (0..item.children())
-                    .filter_map(|i| item.child(i))
-                    .filter_map(|c| c.label())
-                    .collect();
-                let mut cols = cols;
-                cols.sort_by_key(|c| {
-                    order
-                        .iter()
-                        .position(|o| *o == c.name)
-                        .unwrap_or(usize::MAX)
-                });
                 self.show_object(&t, &cols);
-                self.buttons(true);
+                self.w.set_buttons(true);
                 return;
             }
             Node::Schema { name, text } => {
-                title.set_label(&format!("Schema {name}"));
-                grid.set_columns(&[("Property", 120), ("Value", 400)]);
-                grid.set_rows(props(vec![("Name", name), ("Description", text)]));
+                self.w.set_title(&format!("Schema {name}"));
+                self.w.set_grid(
+                    &PROPERTIES,
+                    props(vec![("Name", name), ("Description", text)]),
+                );
             }
             Node::Column { table, column } => {
-                title.set_label(&format!(
+                self.w.set_title(&format!(
                     "Column {} of {}.{}",
                     column.name, table.schema, table.name
                 ));
-                grid.set_columns(&[("Property", 120), ("Value", 400)]);
-                grid.set_rows(props(vec![
-                    ("Name", column.name.clone()),
-                    (
-                        "Label",
-                        column
-                            .label
-                            .split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" "),
-                    ),
-                    ("Type", qsa_sql::value::type_name(&column)),
-                    ("Length", column.length.to_string()),
-                    ("Scale", column.scale.to_string()),
-                    (
-                        "Nullable",
-                        if column.nullable { "Yes" } else { "No" }.into(),
-                    ),
-                    ("CCSID", column.ccsid.to_string()),
-                ]));
-                self.buttons(true);
+                self.w.set_grid(
+                    &PROPERTIES,
+                    props(vec![
+                        ("Name", column.name.clone()),
+                        (
+                            "Label",
+                            column
+                                .label
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" "),
+                        ),
+                        ("Type", qsa_sql::value::type_name(&column)),
+                        ("Length", column.length.to_string()),
+                        ("Scale", column.scale.to_string()),
+                        (
+                            "Nullable",
+                            if column.nullable { "Yes" } else { "No" }.into(),
+                        ),
+                        ("CCSID", column.ccsid.to_string()),
+                    ]),
+                );
+                self.w.set_buttons(true);
                 return;
             }
             Node::Kind {
@@ -724,24 +887,25 @@ impl Schemas {
                 loaded,
                 total,
             } => {
-                title.set_label(&format!(
+                self.w.set_title(&format!(
                     "{} in {schema}",
                     KINDS
                         .iter()
                         .find(|(k, _)| *k == kind)
                         .map_or("", |(_, n)| n)
                 ));
-                grid.set_columns(&[("Property", 120), ("Value", 400)]);
-                grid.set_rows(props(vec![("Shown", format!("{loaded} of {total}"))]));
+                self.w.set_grid(
+                    &PROPERTIES,
+                    props(vec![("Shown", format!("{loaded} of {total}"))]),
+                );
             }
             Node::System => {
-                title.set_label(&format!("System {}", self.sys.name));
-                grid.set_columns(&[("Property", 120), ("Value", 400)]);
-                grid.set_rows(Vec::new());
+                self.w.set_title(&format!("System {}", self.sys.name));
+                self.w.set_grid(&PROPERTIES, Vec::new());
             }
             Node::More | Node::Placeholder => return,
         }
-        self.buttons(false);
+        self.w.set_buttons(false);
     }
 
     /// The object's properties in the title, its columns in the grid.
@@ -751,20 +915,19 @@ impl Schemas {
         } else {
             format!(": {}", t.text)
         };
-        self.w.title.clone().set_label(&format!(
+        self.w.set_title(&format!(
             "{} {}.{}{text}",
             kind_name(t.kind),
             t.schema,
             t.name
         ));
-        let mut grid = self.w.grid.clone();
-        grid.set_columns(&COLUMNS);
-        grid.set_rows(cols.iter().map(column_row).collect());
+        self.w
+            .set_grid(&COLUMNS, cols.iter().map(column_row).collect());
     }
 
     fn load_schemas(&self, start: u32) {
         let Some(h) = &self.h else { return };
-        let pattern = match self.w.pattern.value().trim() {
+        let pattern = match self.w.pattern().trim() {
             "" => "%".to_owned(),
             p => p.to_ascii_uppercase(),
         };
@@ -776,10 +939,7 @@ impl Schemas {
         match qap::busy(|| qap::lock(h).list_schemas(&req)) {
             Ok(page) => {
                 if start == 0 {
-                    let mut tree = self.w.tree.clone();
-                    if let Some(root) = tree.root() {
-                        tree.clear_children(&root);
-                    }
+                    self.w.tree_clear_children("");
                     self.nodes.borrow_mut().clear();
                 }
                 let list: Vec<(String, String)> =
@@ -794,7 +954,7 @@ impl Schemas {
         }
     }
 
-    fn load_objects(&self, folder: &TreeItem, schema: &str, kind: TableKind, start: u32) {
+    fn load_objects(&self, folder: &str, schema: &str, kind: TableKind, start: u32) {
         let Some(h) = &self.h else { return };
         let req = ListTables {
             schema: schema.to_owned(),
@@ -810,19 +970,17 @@ impl Schemas {
                 }
                 let loaded = start + page.tables.len() as u32;
                 self.fill_objects(folder, &page.tables, loaded, page.total);
-                self.w.tree.clone().redraw();
             }
             Err(e) => self.failed(&e),
         }
     }
 
-    fn load_columns(&self, item: &TreeItem, t: &Table) {
+    fn load_columns(&self, item: &str, t: &Table) {
         let Some(h) = &self.h else { return };
         let (s, n) = (t.schema.clone(), t.name.clone());
         match qap::busy(|| qap::lock(h).list_columns(&s, &n)) {
             Ok(cols) => {
                 self.fill_columns(item, t, &cols);
-                self.w.tree.clone().redraw();
             }
             Err(e) => {
                 // Not authorized: the system's message as it sent it; the
@@ -838,6 +996,11 @@ impl Schemas {
         self.report(&x.line());
         qap::show(self.parent(), &x);
     }
+}
+
+/// Whether the window's tree has the item `key`.
+fn self_has(s: &Schemas, key: &str) -> bool {
+    s.nodes.borrow().contains_key(key)
 }
 
 thread_local! {
@@ -870,23 +1033,19 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
         qsa_ui::msgdetails::show_message(parent, &m);
         return;
     }
-    let (w, rx) = build_widgets(&sys.name);
+    let (tx, rx) = chan::channel::<Act>();
     let s = Rc::new(Schemas {
-        w,
+        w: make(&sys.name, tx),
         rx,
         nodes: RefCell::default(),
         sys: sys.clone(),
         h: Some(h),
         state: Some(state.clone()),
     });
-    let mut win = s.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
+    s.w.show(parent);
     let profile = qap::signed_on(state, &sys.name).unwrap_or_default();
-    s.w.status
-        .clone()
-        .set_status(&format!("{}: {profile}", sys.name), Status::Active);
-    s.buttons(false);
+    s.w.set_status(&format!("{}: {profile}", sys.name), Status::Active);
+    s.w.set_buttons(false);
     s.load_schemas(0);
     WINDOWS.with(|v| v.borrow_mut().push(s));
     tick();
@@ -918,7 +1077,7 @@ fn tick() {
 
 /// Whether any of these windows is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.shown()))
 }
 
 #[cfg(test)]
