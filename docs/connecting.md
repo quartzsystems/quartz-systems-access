@@ -260,11 +260,15 @@ query in one window holds up no other window, Run Command, or Printer
 Output.
 
 - **The script.** Statements in the system-output font, separated by `;`
-  (a `;` in a string, a delimited identifier or a comment does not count).
-  The status bar shows the cursor's line and column. **Run Statement**
-  (Ctrl+Enter, and the Run button) runs the statement at the cursor, **Run
-  Selected** (Ctrl+Shift+Enter) the selection's, **Run All** (F5) every
-  one, stopping at the first that fails when **Stop at First Error** is on.
+  (a `;` in a string, a delimited identifier, a comment or a `BEGIN … END`
+  block does not count, so a procedure, function or trigger with its body
+  is one statement). The status bar shows the cursor's line and column.
+  **Run Statement** (Ctrl+Enter, and the Run button) runs the selection's
+  statements, or the one at the cursor when nothing is selected, **Run
+  Selected** (Ctrl+Shift+Enter) the selection's, **Run All** (F5, and its
+  button) every one, stopping at the first that fails when **Stop at First
+  Error** is on. Each run first clears the last run's results and
+  messages.
   **File** opens and saves `.sql` files and lists the recent ones; **Run >
   History** lists the last 100 statements run on the system (kept in
   `settings.toml`, never one that names a password).

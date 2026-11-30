@@ -9,12 +9,14 @@
 //! - The script editor is in the system-output font; the status bar shows
 //!   the cursor's line and column. Statements are split on `;` outside
 //!   strings, delimited identifiers and comments ([`script`]). Run
-//!   Statement runs the one at the cursor (Ctrl+Enter), Run Selected the
-//!   selection's, Run All every one (F5), stopping at the first failure
-//!   when Stop at First Error is on.
+//!   Statement and the Run button run the selection's statements, or the
+//!   one at the cursor when nothing is selected (Ctrl+Enter); Run Selected
+//!   runs the selection's, and Run All every one (F5, and its button),
+//!   stopping at the first failure when Stop at First Error is on. Each run
+//!   starts by clearing the previous run's results and messages.
 //! - The options row: the default schema (from `ListSchemas`, or typed),
 //!   SQL or System naming, the commit level (None by default), Commit and
-//!   Rollback (only under a commit level), Run, Cancel and Clear Results.
+//!   Rollback (only under a commit level), Run, Run All and Cancel.
 //!   While changes are uncommitted the level, naming and schema cannot
 //!   change (the system says `InUse`): changing them first asks Commit,
 //!   Roll Back or Cancel, as closing the window does (`QAD7021`).
@@ -174,7 +176,7 @@ pub struct Widgets {
     rollback: Button,
     run: Button,
     cancel: Button,
-    clear: Button,
+    run_all: Button,
     pub tabs: Tabs,
     pub messages: ListTable,
     pub message: Panel,
@@ -315,11 +317,14 @@ fn build_widgets(
     let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
     let oy = MENU_H + 6;
     let mut run = controls::default_button(m, oy - 1, bw, bh, "Run");
-    run.set_tooltip("Ctrl+Enter runs the statement at the cursor; F5 runs them all.");
+    run.set_tooltip("Runs the selected statements, or the statement at the cursor (Ctrl+Enter).");
     run.emit_to(tx, Act::RunStatement);
-    let mut cancel = controls::button(m + bw + 4, oy - 1, bw, bh, "Cancel");
+    let mut run_all = controls::button(m + bw + 4, oy - 1, bw, bh, "Run All");
+    run_all.set_tooltip("Runs every statement of the script (F5).");
+    run_all.emit_to(tx, Act::RunAll);
+    let mut cancel = controls::button(m + 2 * (bw + 4), oy - 1, bw, bh, "Cancel");
     cancel.emit_to(tx, Act::Cancel);
-    let mut x = m + 2 * bw + 18;
+    let mut x = m + 3 * bw + 26;
     let label = |x: &mut i32, w: i32, t: &str| {
         let mut f = controls::label(*x, oy, w, fh, t);
         f.set_align(Align::Left | Align::Inside);
@@ -360,8 +365,6 @@ fn build_widgets(
     x += bw + 4;
     let mut rollback = controls::button(x, oy - 1, bw, bh, "Rollback");
     rollback.emit_to(tx, Act::Rollback);
-    let mut clear = controls::button(W - m - bw - 16, oy - 1, bw + 16, bh, "Clear Results");
-    clear.emit_to(tx, Act::Clear);
 
     // The editor.
     let ey = oy + bh + 6;
@@ -418,8 +421,8 @@ fn build_widgets(
         commit,
         rollback,
         run,
+        run_all,
         cancel,
-        clear,
         tabs,
         messages,
         message,
@@ -651,7 +654,7 @@ impl RunSql {
         );
         set(&self.w.run, (connected || preview) && idle);
         set(&self.w.cancel, st.running);
-        set(&self.w.clear, idle);
+        set(&self.w.run_all, (connected || preview) && idle);
         for r in &st.results {
             let more = idle && r.standing == Standing::More;
             set(&r.more, more);
@@ -1236,10 +1239,17 @@ impl RunSql {
         }
         let text = self.w.buffer.text();
         let statements = match which {
-            Which::AtCursor => {
-                let at = usize::try_from(self.w.editor.insert_position()).unwrap_or(0);
-                script::at(&text, at).into_iter().collect()
-            }
+            Which::AtCursor => match self.w.buffer.selection_position() {
+                Some((a, b)) if a != b => script::selected(
+                    &text,
+                    usize::try_from(a).unwrap_or(0),
+                    usize::try_from(b).unwrap_or(0),
+                ),
+                _ => {
+                    let at = usize::try_from(self.w.editor.insert_position()).unwrap_or(0);
+                    script::at(&text, at).into_iter().collect()
+                }
+            },
             Which::Selected => match self.w.buffer.selection_position() {
                 Some((a, b)) if a != b => script::selected(
                     &text,
@@ -1261,6 +1271,16 @@ impl RunSql {
         if statements.is_empty() {
             self.report("There is no statement to run.", Status::Error);
             return;
+        }
+        // Each run starts with no results or messages, so a message or a
+        // result tab is always this run's.
+        {
+            let st = self.st.borrow();
+            if !st.lines.is_empty() || !st.results.is_empty() {
+                drop(st);
+                self.send(Cmd::ClearResults);
+                self.clear_results();
+            }
         }
         let (sys, ended) = {
             let st = self.st.borrow();
@@ -1661,6 +1681,8 @@ impl RunSql {
 /// Which statements a run takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Which {
+    /// The selection's statements when there is a selection, else the
+    /// statement at the cursor.
     AtCursor,
     Selected,
     All,

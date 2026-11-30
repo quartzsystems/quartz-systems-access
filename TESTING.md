@@ -334,9 +334,12 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-None: every view is blessed on CI's runners. The main window and the
-installer's pages show the release, so they wait for a bless again after
-each `ci/version.sh prepare` (docs/releasing.md).
+- `run-sql`, `run-sql-results`, `run-sql-error`, `run-sql-commit`,
+  `run-sql-uncommitted`, `run-sql-incomplete`: the options row has Run All
+  beside Run, and no Clear Results button.
+
+The main window and the installer's pages show the release, so they wait for
+a bless again after each `ci/version.sh prepare` (docs/releasing.md).
 
 ## PDF goldens
 

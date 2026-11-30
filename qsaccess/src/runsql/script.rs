@@ -4,9 +4,12 @@
 
 //! A script's statements: split on `;` outside string constants (`'...'`,
 //! `''` inside one), delimited identifiers (`"..."`, `""` inside one), line
-//! comments (`--` to the end of the line) and bracketed comments (`/* */`,
-//! which nest). A statement keeps where it is in the script, so Run
-//! Statement finds the one at the cursor and a failure names its line.
+//! comments (`--` to the end of the line), bracketed comments (`/* */`,
+//! which nest) and blocks: `BEGIN … END` (so a procedure's, function's or
+//! trigger's body, and a compound statement, stay one statement) and
+//! `CASE … END`. `END IF`, `END LOOP`, `END WHILE`, `END FOR` and `END
+//! REPEAT` close no block. A statement keeps where it is in the script, so
+//! Run Statement finds the one at the cursor and a failure names its line.
 
 /// One statement of a script.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,6 +28,7 @@ pub struct Statement {
 fn spans(script: &str) -> Vec<(usize, usize)> {
     let b = script.as_bytes();
     let mut out = Vec::new();
+    let mut blocks: Vec<Block> = Vec::new();
     let (mut i, mut from) = (0, 0);
     while i < b.len() {
         match b[i] {
@@ -65,16 +69,70 @@ fn spans(script: &str) -> Vec<(usize, usize)> {
                     }
                 }
             }
-            b';' => {
+            b';' if blocks.is_empty() => {
                 out.push((from, i));
                 i += 1;
                 from = i;
+            }
+            c if is_word(c) && (i == 0 || !is_word(b[i - 1]) && b[i - 1] != b'.') => {
+                let w = word_at(b, i);
+                i += w.len();
+                if w.eq_ignore_ascii_case(b"BEGIN") {
+                    blocks.push(Block::Begin);
+                } else if w.eq_ignore_ascii_case(b"CASE") {
+                    blocks.push(Block::Case);
+                } else if w.eq_ignore_ascii_case(b"END") {
+                    let mut j = i;
+                    while j < b.len() && b[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let next = word_at(b, j).to_ascii_uppercase();
+                    match next.as_slice() {
+                        // These close a statement that opened no block.
+                        b"IF" | b"LOOP" | b"WHILE" | b"FOR" | b"REPEAT" => {}
+                        // END CASE closes a CASE statement.
+                        b"CASE" => {
+                            if blocks.last() == Some(&Block::Case) {
+                                blocks.pop();
+                            }
+                            i = j + next.len();
+                        }
+                        // END, or END and a label: the innermost block.
+                        _ => {
+                            blocks.pop();
+                        }
+                    }
+                }
             }
             _ => i += 1,
         }
     }
     out.push((from, b.len().max(from)));
     out
+}
+
+/// A block a `;` inside does not end: a compound statement's `BEGIN … END`
+/// (a procedure's, function's or trigger's body, or one on its own), or a
+/// `CASE … END`, which may hold `;`s as a statement and closes with the
+/// same `END` as a `BEGIN` would.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Block {
+    Begin,
+    Case,
+}
+
+/// A byte of an ordinary identifier (the system's names allow `$ # @`).
+fn is_word(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'$' | b'#' | b'@')
+}
+
+/// The word starting at `i`: empty when none does.
+fn word_at(b: &[u8], i: usize) -> &[u8] {
+    let mut e = i;
+    while e < b.len() && is_word(b[e]) {
+        e += 1;
+    }
+    &b[i..e]
 }
 
 /// The part of `script[from..to]` that is a statement: without leading and
@@ -242,6 +300,49 @@ mod tests {
         assert_eq!(&script[all[1].start..all[1].end], "VALUES 1");
         assert!(split("  -- only a comment\n").is_empty());
         assert_eq!(texts("VALUES 1"), ["VALUES 1"]);
+    }
+
+    #[test]
+    fn blocks_keep_their_semicolons() {
+        let proc = "CREATE OR REPLACE PROCEDURE P1 (IN N INT)\n\
+                    LANGUAGE SQL\n\
+                    L1: BEGIN\n\
+                    \x20 DECLARE X INT DEFAULT 0;\n\
+                    \x20 SET X = CASE WHEN N > 0 THEN 1 ELSE 2 END;\n\
+                    \x20 IF X = 1 THEN SET X = 2; ELSE SET X = 3; END IF;\n\
+                    \x20 WHILE X < 9 DO SET X = X + 1; END WHILE;\n\
+                    \x20 CASE X WHEN 9 THEN SET X = 0; ELSE SET X = 1; END CASE;\n\
+                    \x20 BEGIN ATOMIC SET X = 5; END;\n\
+                    END L1";
+        let script = format!("{proc};\nCALL P1(1);\n");
+        assert_eq!(texts(&script), [proc, "CALL P1(1)"]);
+
+        let trigger = "CREATE TRIGGER T1 AFTER INSERT ON T FOR EACH ROW\n\
+                       BEGIN ATOMIC\n  INSERT INTO LOG VALUES(1);\nEND";
+        assert_eq!(
+            texts(&format!("{trigger};VALUES 1;")),
+            [trigger, "VALUES 1"]
+        );
+        // A compound statement on its own, and a CASE expression outside one.
+        assert_eq!(
+            texts(
+                "BEGIN DECLARE X INT; SET X = 1; END; SELECT CASE WHEN 1=1 THEN 'END' END FROM T;"
+            ),
+            [
+                "BEGIN DECLARE X INT; SET X = 1; END",
+                "SELECT CASE WHEN 1=1 THEN 'END' END FROM T",
+            ]
+        );
+        // Words only: BEGINS, a qualified END and quoted ones open nothing.
+        assert_eq!(
+            texts("SELECT BEGINS, T.BEGIN, \"BEGIN\" FROM T; VALUES 2"),
+            ["SELECT BEGINS, T.BEGIN, \"BEGIN\" FROM T", "VALUES 2"]
+        );
+        assert_eq!(
+            at(&script, script.find("SET X = 2").unwrap()).unwrap().text,
+            proc,
+            "the cursor in a body runs the whole procedure"
+        );
     }
 
     #[test]

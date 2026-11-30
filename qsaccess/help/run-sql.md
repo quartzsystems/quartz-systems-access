@@ -9,7 +9,7 @@ Run SQL needs QAP version 4. On a system with an older version the window does n
 From top to bottom the window has:
 
 - The menu bar: **File**, **Edit**, **Run**, **Results** and **Options**.
-- The options row: **Run**, **Cancel**, **Schema**, **Naming**, **Commit level**, **Commit**, **Rollback** and **Clear Results**.
+- The options row: **Run**, **Run All**, **Cancel**, **Schema**, **Naming**, **Commit level**, **Commit** and **Rollback**.
 - The script editor.
 - The tabs: **Messages**, and one tab for each result.
 - The status bar: a message, the cursor's line and column in the script, and the system with the profile signed on.
@@ -17,6 +17,8 @@ From top to bottom the window has:
 ## Writing a script
 
 Type one or more statements in the editor and end each with `;`. A `;` inside a string, a quoted name or a comment does not end a statement. Comments are `--` to the end of the line, or `/*` to `*/`.
+
+A `;` inside a `BEGIN` ... `END` block does not end a statement either, so a `CREATE PROCEDURE`, `CREATE FUNCTION` or `CREATE TRIGGER` with its body, or a compound statement, runs as one statement. End it with `;` after its last `END`.
 
 The options row sets how statements run:
 
@@ -28,11 +30,11 @@ The options row sets how statements run:
 
 | To run | Do this |
 | --- | --- |
-| The statement the cursor is in | Select **Run**, choose **Run > Run Statement**, or press `Ctrl+Enter` |
+| The statements in the selected text, or the statement the cursor is in when nothing is selected | Select **Run**, choose **Run > Run Statement**, or press `Ctrl+Enter` |
 | The statements in the selected text | Choose **Run > Run Selected** or press `Ctrl+Shift+Enter` |
-| Every statement in the script | Choose **Run > Run All** or press `F5` |
+| Every statement in the script | Select **Run All**, choose **Run > Run All**, or press `F5` |
 
-Statements run one after another, and the status bar says which one is running and its line in the script. When **Run > Stop at First Error** is ticked, the run ends at the first statement that fails; otherwise it carries on with the next.
+Each run starts by clearing the previous run's result tabs and messages, so everything shown is from the last run. Statements run one after another, and the status bar says which one is running and its line in the script. When **Run > Stop at First Error** is ticked, the run ends at the first statement that fails; otherwise it carries on with the next.
 
 **Run > History...** lists the last 100 statements run on the system, newest first. Select one and choose **Insert**, or double-click it, to put it into the script at the cursor. A statement that contains a password is not kept.
 
@@ -45,7 +47,7 @@ Each query gets a tab of its own, named **Result 1**, **Result 2** and so on.
 - Rows arrive 500 at a time. The line under the grid says how many rows are in and whether there are more. **Fetch More** gets the next 500 and **Fetch All** gets the rest.
 - **Options > Show CCSID 65535 Data as Text** shows such data as text in the job's CCSID instead of hexadecimal. The choice is kept for each system.
 
-**Results > Clear Results**, or **Clear Results** in the options row, removes every result tab and the messages.
+**Results > Clear Results** removes every result tab and the messages.
 
 ### Copying and exporting
 

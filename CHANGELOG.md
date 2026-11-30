@@ -12,6 +12,23 @@ each crate's name. Breaking changes are marked **Breaking**.
 
 ## Unreleased
 
+### QS/400 Access for Desktop
+
+- Run SQL: Run (the button and Ctrl+Enter) runs the selected statements
+  when there is a selection, and only otherwise the statement at the
+  cursor; Run All has a button beside it. Clear Results is in the Results
+  menu only.
+- Run SQL: a `;` inside `BEGIN … END` no longer ends a statement, so
+  `CREATE PROCEDURE`, `CREATE FUNCTION` and `CREATE TRIGGER` with SQL
+  bodies, and compound statements, run as one statement. `CASE … END` is
+  followed too, and `END IF`, `END LOOP`, `END WHILE`, `END FOR` and `END
+  REPEAT` close nothing.
+- Run SQL: each run starts by clearing the previous run's result tabs and
+  messages. Messages from earlier runs were left in the list with their
+  statement numbers starting again at 1, a failure in an earlier run made a
+  later one say it ended with an error, and an earlier query's result tab
+  and "rows fetched" line looked like the next statement's.
+
 ## 1.2.0 (2026-11-11)
 
 ### QS/400 Access for Desktop
