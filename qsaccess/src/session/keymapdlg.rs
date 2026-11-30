@@ -4,7 +4,11 @@
 
 //! The Keyboard Map dialog: every key and the 5250 function it performs,
 //! with Change... and Reset to defaults. Functions without a key are listed
-//! too, as `(none)`, so they can be given one.
+//! too, as `(none)`, so they can be given one. On Windows the dialog is one
+//! of the common controls ([`native`]); elsewhere it is drawn with FLTK
+//! ([`build`]). Change... asks for the key with [`capture`], which names
+//! keys as the 5250 window does, and is FLTK's on every platform until that
+//! window is.
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
@@ -59,6 +63,37 @@ pub fn rows(map: &KeyMap) -> Vec<Row> {
     out
 }
 
+/// What a row shows: its key, or `(none)`, and its function's label.
+pub fn row_text(r: &Row) -> [String; 2] {
+    [
+        r.key.as_deref().unwrap_or("(none)").to_owned(),
+        function_label(&r.function).to_owned(),
+    ]
+}
+
+/// `map` with `row`'s key changed as `captured` says; `None` when it was
+/// cancelled. The row to select after it comes with it.
+fn change(map: &KeyMap, row: &Row, captured: Captured) -> Option<(KeyMap, Option<usize>)> {
+    let mut map = map.clone();
+    match captured {
+        Captured::Key(k) => {
+            if let Some(old) = &row.key {
+                map.keys.remove(old);
+            }
+            map.assign(&k, &row.function);
+        }
+        Captured::Clear => {
+            if let Some(old) = &row.key {
+                map.keys.remove(old);
+            }
+        }
+        Captured::Cancel => return None,
+    }
+    let at = rows(&map).iter().position(|r| r.function == row.function);
+    Some((map, at))
+}
+
+#[cfg_attr(windows, allow(dead_code))]
 fn cells(rows: &[Row]) -> Vec<Vec<Cell>> {
     rows.iter()
         .map(|r| {
@@ -70,6 +105,7 @@ fn cells(rows: &[Row]) -> Vec<Vec<Cell>> {
         .collect()
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Req {
     Change,
@@ -79,6 +115,7 @@ enum Req {
 }
 
 /// The dialog's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct KeymapDialog {
     pub window: Window,
     pub list: ListTable,
@@ -87,6 +124,7 @@ pub struct KeymapDialog {
     change: Switch,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl KeymapDialog {
     fn fill(&mut self, select: Option<usize>) {
         self.rows = rows(&self.map.borrow());
@@ -160,6 +198,27 @@ pub fn build(title: &str, map: &KeyMap) -> KeymapDialog {
 
 /// Runs the dialog over `parent`. `Some` with the new map on OK.
 pub fn run(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<KeyMap> {
+    #[cfg(windows)]
+    return native::run(parent, title, map);
+    #[cfg(not(windows))]
+    run_fltk(parent, title, map)
+}
+
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(title: &str, map: &KeyMap) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(title, map)
+    }
+    #[cfg(not(windows))]
+    {
+        build(title, map).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn run_fltk(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<KeyMap> {
     let (mut d, rx) = build_with(title, map);
     center_on(&mut d.window, parent);
     d.window.show();
@@ -181,25 +240,12 @@ pub fn run(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<KeyM
                 let Some(i) = d.list.selected() else { continue };
                 let row = d.rows[i].clone();
                 let label = function_label(&row.function).to_owned();
-                match capture(&d.window, &label) {
-                    Captured::Key(k) => {
-                        let mut map = d.map.borrow_mut();
-                        if let Some(old) = &row.key {
-                            map.keys.remove(old);
-                        }
-                        map.assign(&k, &row.function);
-                    }
-                    Captured::Clear => {
-                        if let Some(old) = &row.key {
-                            d.map.borrow_mut().keys.remove(old);
-                        }
-                    }
-                    Captured::Cancel => continue,
+                let captured = capture(&d.window, &label);
+                let changed = change(&d.map.borrow(), &row, captured);
+                if let Some((map, at)) = changed {
+                    *d.map.borrow_mut() = map;
+                    d.fill(at);
                 }
-                let at = rows(&d.map.borrow())
-                    .iter()
-                    .position(|r| r.function == row.function);
-                d.fill(at);
             }
         }
     }
@@ -214,7 +260,7 @@ enum Captured {
 
 /// Asks for a key: the next key pressed (Right Ctrl on release) is shown;
 /// OK takes it.
-fn capture(parent: &Window, function: &str) -> Captured {
+fn capture(parent: &dyn Owner, function: &str) -> Captured {
     let (w, h) = (340, 150);
     let m = 10;
     let bh = theme::BUTTON_H;
@@ -321,5 +367,171 @@ mod tests {
             r.iter().filter(|row| row.key.is_some()).count(),
             map.keys.len()
         );
+    }
+}
+
+/// The dialog on Windows: a dialog of the common controls with the same
+/// list and buttons.
+#[cfg(windows)]
+mod native {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use qsa_config::KeyMap;
+    use qsa_config::keymap::function_label;
+    use qsa_ui::Owner;
+    use qsa_ui::native::Native;
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN};
+    use qsa_win32::{
+        Align, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code, id,
+    };
+
+    use super::{Row, capture, change, row_text, rows};
+
+    const LIST: u16 = 100;
+    const CHANGE: u16 = 101;
+    const RESET: u16 = 102;
+
+    fn template(title: &str) -> DialogTemplate {
+        let (w, h) = (270, 210);
+        let bw = BUTTON_WIDTH + 20;
+        let bx = w - MARGIN - bw;
+        let lw = bx - 6 - MARGIN;
+        let lh = h - 2 * MARGIN - BUTTON_HEIGHT - 6;
+        DialogTemplate::new(title, w, h)
+            .list_view(LIST, MARGIN, MARGIN, lw, lh)
+            .button(CHANGE, bx, MARGIN, bw, BUTTON_HEIGHT, "&Change...")
+            .button(
+                RESET,
+                bx,
+                MARGIN + 18,
+                bw,
+                BUTTON_HEIGHT,
+                "&Reset to defaults",
+            )
+            .ok_cancel()
+    }
+
+    struct Dialog {
+        map: RefCell<KeyMap>,
+        rows: RefCell<Vec<Row>>,
+        chosen: RefCell<Option<KeyMap>>,
+    }
+
+    impl Dialog {
+        fn fill(&self, d: Hwnd, select: Option<usize>) {
+            let r = rows(&self.map.borrow());
+            let n = r.len();
+            *self.rows.borrow_mut() = r;
+            let list = ListView::of(d.item(LIST));
+            list.set_row_count(n);
+            let sel = select.filter(|&i| i < n).or(Some(0));
+            list.select(sel);
+            list.redraw_visible();
+            d.item(CHANGE).set_enabled(sel.is_some());
+        }
+
+        fn change(&self, d: Hwnd) {
+            let list = ListView::of(d.item(LIST));
+            let Some(row) = list
+                .selected()
+                .and_then(|i| self.rows.borrow().get(i).cloned())
+            else {
+                return;
+            };
+            let label = function_label(&row.function).to_owned();
+            let captured = capture(&Native(d), &label);
+            qsa_ui::native::after_modal();
+            let changed = change(&self.map.borrow(), &row, captured);
+            if let Some((map, at)) = changed {
+                *self.map.borrow_mut() = map;
+                self.fill(d, at);
+            }
+        }
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    let list = ListView::of(d.item(LIST));
+                    let px = |w: i32| d.dialog_units(Rect::new(0, 0, w, 8)).width;
+                    list.set_columns(&[
+                        Column::new("Key", px(86), Align::Left),
+                        Column::new("5250 function", px(98), Align::Left),
+                    ]);
+                    self.fill(d, None);
+                    Reply::Default
+                }
+                Event::ListCell {
+                    id: LIST,
+                    row,
+                    column,
+                    cell,
+                } => {
+                    if let Some(r) = self.rows.borrow().get(row) {
+                        cell.text = row_text(r)[column.min(1)].clone();
+                    }
+                    Reply::Handled
+                }
+                Event::ListSelection { id: LIST } => {
+                    let one = ListView::of(d.item(LIST)).selected().is_some();
+                    d.item(CHANGE).set_enabled(one);
+                    Reply::Handled
+                }
+                Event::ListActivate { id: LIST, .. } => {
+                    self.change(d);
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: CHANGE,
+                    code: code::CLICKED,
+                } => {
+                    self.change(d);
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: RESET,
+                    code: code::CLICKED,
+                } => {
+                    *self.map.borrow_mut() = KeyMap::defaults();
+                    self.fill(d, ListView::of(d.item(LIST)).selected());
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    *self.chosen.borrow_mut() = Some(self.map.borrow().clone());
+                    d.end_dialog(id::OK);
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::KEYBOARD_REFERENCE);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn dialog(map: &KeyMap) -> Rc<Dialog> {
+        Rc::new(Dialog {
+            map: RefCell::new(map.clone()),
+            rows: RefCell::new(Vec::new()),
+            chosen: RefCell::new(None),
+        })
+    }
+
+    pub fn run(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<KeyMap> {
+        let d = dialog(map);
+        qsa_ui::native::modal(&template(title), parent, d.clone());
+        d.chosen.borrow_mut().take()
+    }
+
+    pub fn view(title: &str, map: &KeyMap) -> qsa_ui::goldens::View {
+        let d = dialog(map);
+        let title = title.to_owned();
+        qsa_ui::goldens::View::image(move || qsa_ui::native::capture_modal(&template(&title), d))
     }
 }

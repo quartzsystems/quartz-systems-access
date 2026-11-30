@@ -1778,9 +1778,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "keyboard-map".to_owned(),
-        keymapdlg::build("Keyboard Map - sys1.example.net", &KeyMap::defaults())
-            .window
-            .into(),
+        keymapdlg::view("Keyboard Map - sys1.example.net", &KeyMap::defaults()),
     ));
     out.push(("certificate".to_owned(), certificate().into()));
     out.push(("message-long-path".to_owned(), long_path_message()));
@@ -1803,9 +1801,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "keyboard-map-loaded".to_owned(),
-        keymapdlg::build("Keyboard Map - sys1.example.net", &loaded_keymap())
-            .window
-            .into(),
+        keymapdlg::view("Keyboard Map - sys1.example.net", &loaded_keymap()),
     ));
     out.push((
         "load-keyboard-map".to_owned(),
