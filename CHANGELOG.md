@@ -50,6 +50,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   Messages) and the system's status. A task the system's QAP version
   cannot do is dimmed, as before; the reason is no longer a tooltip on the
   link, and the task says it when chosen from the Actions menu.
+- Windows: System Configurations is a dialog of the common controls, with
+  the same list, buttons and status line.
 - Windows: System Properties (and New System Configuration) is a property
   sheet of the common controls with the same four pages. A value OK cannot
   save opens the page it is on and says why in a message box; the Security

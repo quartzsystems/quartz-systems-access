@@ -1751,10 +1751,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     let mut out = Vec::new();
     let (ui, _rx) = mainwin::build(state.clone());
     out.push(("main".to_owned(), ui.view()));
-    out.push((
-        "system-configurations".to_owned(),
-        sysconfig::build(state).window.into(),
-    ));
+    out.push(("system-configurations".to_owned(), sysconfig::view(state)));
     let sys = state
         .borrow()
         .systems

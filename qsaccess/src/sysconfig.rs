@@ -3,11 +3,15 @@
 // root directory of this project.
 
 //! The System Configurations dialog: the list of systems, with New, Edit,
-//! Delete, Verify, Import, Export and Close.
+//! Delete, Verify, Import, Export and Close. On Windows it is a dialog of
+//! the common controls (`sysconfig_win`); elsewhere it is drawn with FLTK
+//! ([`build`]). What each button does is the same ([`Form`]).
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::path::Path;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::button::Button;
 use fltk::prelude::*;
@@ -16,6 +20,7 @@ use qsa_config::{System, qsc};
 use qsa_msg::{Message, id};
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 use qsa_ui::statusbar::{Status, StatusLine};
 use qsa_ui::theme::{self, colors};
@@ -41,7 +46,7 @@ pub const COLUMNS: [(&str, i32); 4] = [
 
 /// What the dialog's buttons ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Request {
+pub(crate) enum Request {
     New,
     Edit,
     Delete,
@@ -139,7 +144,7 @@ fn build_with(state: &Shared) -> (ListDialog, chan::Receiver<Request>) {
         }
     });
 
-    let mut d = ListDialog {
+    let d = ListDialog {
         window,
         list,
         status,
@@ -157,19 +162,60 @@ pub fn build(state: &Shared) -> ListDialog {
     build_with(state).0
 }
 
-impl ListDialog {
+/// The row `select` (a system's name) or the first, for the systems now.
+pub(crate) fn chosen_row(state: &Shared, select: Option<&str>) -> Option<usize> {
+    let st = state.borrow();
+    let index = select.and_then(|n| {
+        st.systems
+            .iter()
+            .position(|s| s.name.eq_ignore_ascii_case(n))
+    });
+    index.or(if st.systems.is_empty() { None } else { Some(0) })
+}
+
+/// What the buttons do to the dialog, whichever kind it is.
+pub(crate) trait Form {
     /// Refills the list, selecting `select` (by name) if given.
-    fn fill(&mut self, state: &Shared, select: Option<&str>) {
-        let st = state.borrow();
-        self.list.set_rows(rows(st.systems.as_slice()));
-        let index = select.and_then(|n| {
-            st.systems
-                .iter()
-                .position(|s| s.name.eq_ignore_ascii_case(n))
-        });
-        let index = index.or(if st.systems.is_empty() { None } else { Some(0) });
-        drop(st);
-        self.list.select(index);
+    fn fill(&self, state: &Shared, select: Option<&str>);
+    /// The row selected.
+    fn selected_row(&self) -> Option<usize>;
+    /// Shows a line in the dialog's status line.
+    fn set_status(&self, text: &str, status: Status);
+    /// The dialog, as the owner of what it opens.
+    fn owner(&self) -> &dyn Owner;
+
+    fn selected(&self, state: &Shared) -> Option<System> {
+        let i = self.selected_row()?;
+        state.borrow().systems.as_slice().get(i).cloned()
+    }
+
+    /// Shows a message in the dialog's status line and the main window's.
+    fn report(&self, ui: &Ui, m: &Message) {
+        let status = if m.kind() == qsa_msg::Kind::Error {
+            Status::Error
+        } else {
+            Status::Neutral
+        };
+        self.set_status(&m.to_string(), status);
+        ui.report(m);
+    }
+
+    /// Shows an error that has no catalogue message.
+    fn error(&self, text: &str) {
+        self.set_status(text, Status::Error);
+        MessageBox::new("System Configurations", text)
+            .glyph(Glyph::Cross)
+            .run(Some(self.owner()));
+    }
+}
+
+impl Form for ListDialog {
+    fn fill(&self, state: &Shared, select: Option<&str>) {
+        self.list
+            .clone()
+            .set_rows(rows(state.borrow().systems.as_slice()));
+        let index = chosen_row(state, select);
+        self.list.clone().select(index);
         self.edit.set_enabled(index.is_some());
         self.delete.set_enabled(index.is_some());
         self.verify.set_enabled(index.is_some());
@@ -178,33 +224,21 @@ impl ListDialog {
         crate::certs::changed(state);
     }
 
-    fn selected(&self, state: &Shared) -> Option<System> {
-        let i = self.list.selected()?;
-        state.borrow().systems.as_slice().get(i).cloned()
+    fn selected_row(&self) -> Option<usize> {
+        self.list.selected()
     }
 
-    /// Shows a message in the dialog's status line and the main window's.
-    fn report(&mut self, ui: &Ui, m: &Message) {
-        let status = if m.kind() == qsa_msg::Kind::Error {
-            Status::Error
-        } else {
-            Status::Neutral
-        };
-        self.status.set(&m.to_string(), status);
-        ui.report(m);
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
     }
 
-    /// Shows an error that has no catalogue message.
-    fn error(&mut self, text: &str) {
-        self.status.set(text, Status::Error);
-        MessageBox::new("System Configurations", text)
-            .glyph(Glyph::Cross)
-            .run(Some(&self.window));
+    fn owner(&self) -> &dyn Owner {
+        &self.window
     }
 }
 
 /// Saves `systems.toml`, reporting a failure in the dialog.
-fn save(d: &mut ListDialog, state: &Shared) -> bool {
+fn save(d: &dyn Form, state: &Shared) -> bool {
     let result = state.borrow().save_systems();
     match result {
         Ok(()) => true,
@@ -220,6 +254,46 @@ fn save(d: &mut ListDialog, state: &Shared) -> bool {
 
 /// Opens System Configurations over the main window and runs it until closed.
 pub fn open(ui: &Ui) {
+    #[cfg(windows)]
+    crate::sysconfig_win::run(ui);
+    #[cfg(not(windows))]
+    open_fltk(ui);
+    ui.refresh_systems();
+}
+
+/// Does what a button asked, `d` the dialog.
+pub(crate) fn act(d: &dyn Form, ui: &Ui, request: Request) {
+    let state = &ui.state;
+    match request {
+        Request::Close => {}
+        Request::New => new_system(d, ui),
+        Request::Edit => edit_system(d, ui),
+        Request::Delete => delete_system(d, ui),
+        Request::Verify => {
+            if let Some(sys) = d.selected(state) {
+                crate::verify::open(Some(d.owner()), state, &sys.name);
+            }
+        }
+        Request::Import => import(d, ui),
+        Request::Export => export(d, ui),
+    }
+}
+
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(state: &Shared) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        crate::sysconfig_win::view(state)
+    }
+    #[cfg(not(windows))]
+    {
+        build(state).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn open_fltk(ui: &Ui) {
     let state = ui.state.clone();
     let (mut d, rx) = build_with(&state);
     center_on(&mut d.window, Some(ui.owner()));
@@ -229,27 +303,17 @@ pub fn open(ui: &Ui) {
         let Some(request) = rx.recv() else { continue };
         match request {
             Request::Close => d.window.hide(),
-            Request::New => new_system(&mut d, ui),
-            Request::Edit => edit_system(&mut d, ui),
-            Request::Delete => delete_system(&mut d, ui),
-            Request::Verify => {
-                if let Some(sys) = d.selected(&state) {
-                    crate::verify::open(Some(&d.window), &state, &sys.name);
-                }
-            }
-            Request::Import => import(&mut d, ui),
-            Request::Export => export(&mut d, ui),
+            r => act(&d, ui, r),
         }
     }
-    ui.refresh_systems();
 }
 
-fn new_system(d: &mut ListDialog, ui: &Ui) {
+fn new_system(d: &dyn Form, ui: &Ui) {
     let state = &ui.state;
     let edited = {
         // A copy: the state is not held borrowed while the dialog runs.
         let systems = state.borrow().systems.clone();
-        properties::edit(Some(&d.window), &systems, None)
+        properties::edit(Some(d.owner()), &systems, None)
     };
     let Some(sys) = edited else { return };
     let name = sys.name.clone();
@@ -264,12 +328,12 @@ fn new_system(d: &mut ListDialog, ui: &Ui) {
     ui.refresh_systems();
 }
 
-fn edit_system(d: &mut ListDialog, ui: &Ui) {
+fn edit_system(d: &dyn Form, ui: &Ui) {
     let state = &ui.state;
     let Some(original) = d.selected(state) else {
         return;
     };
-    let edited = properties::edit_shared(Some(&d.window), state, &original);
+    let edited = properties::edit_shared(Some(d.owner()), state, &original);
     let Some(sys) = edited else { return };
     let name = sys.name.clone();
     if let Err(e) = state.borrow_mut().systems.change(&original.name, sys) {
@@ -283,7 +347,7 @@ fn edit_system(d: &mut ListDialog, ui: &Ui) {
     ui.refresh_systems();
 }
 
-fn delete_system(d: &mut ListDialog, ui: &Ui) {
+fn delete_system(d: &dyn Form, ui: &Ui) {
     let state = &ui.state;
     let Some(sys) = d.selected(state) else { return };
     let answer = MessageBox::new(
@@ -291,7 +355,7 @@ fn delete_system(d: &mut ListDialog, ui: &Ui) {
         &format!("Delete the system configuration {}?", sys.name),
     )
     .buttons(&["Delete", "Cancel"], 1, 1)
-    .run(Some(&d.window));
+    .run(Some(d.owner()));
     if answer != 0 {
         return;
     }
@@ -305,7 +369,7 @@ fn delete_system(d: &mut ListDialog, ui: &Ui) {
 
 const QSC_PATTERN: &str = "System configurations (*.qsc)\tAll Files (*)";
 
-fn import(d: &mut ListDialog, ui: &Ui) {
+fn import(d: &dyn Form, ui: &Ui) {
     let Some(path) = files::choose_open("Import System Configurations", QSC_PATTERN) else {
         return;
     };
@@ -316,7 +380,6 @@ fn import(d: &mut ListDialog, ui: &Ui) {
             return;
         }
     };
-    let window = d.window.clone();
     let report = {
         let mut st = ui.state.borrow_mut();
         qsc::merge(&mut st.systems, incoming, |existing, _| {
@@ -329,7 +392,7 @@ fn import(d: &mut ListDialog, ui: &Ui) {
                 ),
             )
             .buttons(&["Replace", "Keep"], 1, 1)
-            .run(Some(&window))
+            .run(Some(d.owner()))
                 == 0
         })
     };
@@ -342,7 +405,7 @@ fn import(d: &mut ListDialog, ui: &Ui) {
     ui.refresh_systems();
 }
 
-fn export(d: &mut ListDialog, ui: &Ui) {
+fn export(d: &dyn Form, ui: &Ui) {
     let Some(mut path) =
         files::choose_save("Export System Configurations", QSC_PATTERN, "systems.qsc")
     else {
@@ -364,12 +427,12 @@ fn export(d: &mut ListDialog, ui: &Ui) {
     }
 }
 
-fn confirm_replace(d: &ListDialog, path: &Path) -> bool {
+fn confirm_replace(d: &dyn Form, path: &Path) -> bool {
     MessageBox::new(
         "Export System Configurations",
         &format!("{} already exists.\n\nReplace it?", path.display()),
     )
     .buttons(&["Replace", "Cancel"], 1, 1)
-    .run(Some(&d.window))
+    .run(Some(d.owner()))
         == 0
 }

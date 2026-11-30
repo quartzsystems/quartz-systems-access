@@ -278,11 +278,7 @@ fn snapshot(state: &Shared, ui: &mainwin::Ui, view: Option<&str>, path: &Path) {
     use qsa_ui::goldens::View;
     let v: View = match view {
         Some("about") => about::view(),
-        Some("sysconfig") => {
-            let mut d = qsaccess::sysconfig::build(state);
-            qsa_ui::propdialog::center_on(&mut d.window, Some(ui.owner()));
-            d.window.into()
-        }
+        Some("sysconfig") => qsaccess::sysconfig::view(state),
         Some(v) if v.starts_with("properties") => {
             let tab = v
                 .rsplit(':')
