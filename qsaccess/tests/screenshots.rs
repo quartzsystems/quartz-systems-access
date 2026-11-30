@@ -688,21 +688,12 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
             qsaccess::messages::remove_waiting_box(1, 3).view(),
         ),
         ("send-message".to_owned(), send_message(state, 0)),
-        (
-            "send-message-waiting".to_owned(),
-            send_message(state, 1),
-        ),
-        (
-            "send-message-reply".to_owned(),
-            send_message(state, 2),
-        ),
-        (
-            "message-arrived".to_owned(),
-            message_arrived(&operator, 1).into(),
-        ),
+        ("send-message-waiting".to_owned(), send_message(state, 1)),
+        ("send-message-reply".to_owned(), send_message(state, 2)),
+        ("message-arrived".to_owned(), message_arrived(&operator, 1)),
         (
             "message-arrived-several".to_owned(),
-            message_arrived(&operator, 3).into(),
+            message_arrived(&operator, 3),
         ),
         (
             "messages-options".to_owned(),
@@ -735,10 +726,7 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
 /// Message Arrived with the first `n` of QSYSOPR's inquiries and the
 /// informational message before them queued, on the second when there are
 /// several.
-fn message_arrived(
-    operator: &[qap_client::proto::ops::messages::QueuedMessage],
-    n: usize,
-) -> Window {
+fn message_arrived(operator: &[qap_client::proto::ops::messages::QueuedMessage], n: usize) -> View {
     use qap_client::proto::ops::messages::{MessageType, Queue};
     use qsaccess::messages::arrived::{ArrivedWindow, Item};
     use qsaccess::splf::model::utc_time;
@@ -764,7 +752,7 @@ fn message_arrived(
     if n > 1 {
         w.go(1, &utc_time);
     }
-    let win = w.window.clone();
+    let win = w.view();
     std::mem::forget(w);
     win
 }

@@ -424,6 +424,35 @@ impl Hwnd {
         Hwnd(HWND(raw as *mut _))
     }
 
+    /// Shows the window without taking the focus from the one that has
+    /// it.
+    pub fn show_no_activate(self) {
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
+        // SAFETY: the call takes any handle.
+        unsafe {
+            let _ = ShowWindow(self.0, SW_SHOWNOACTIVATE);
+        }
+    }
+
+    /// Asks for the window to be looked at without bringing it forward:
+    /// its taskbar button flashes until it is.
+    pub fn flash(self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx,
+        };
+        let info = FLASHWINFO {
+            cbSize: size_of::<FLASHWINFO>() as u32,
+            hwnd: self.0,
+            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
+            uCount: 0,
+            dwTimeout: 0,
+        };
+        // SAFETY: `info` is a whole FLASHWINFO with its size filled in.
+        unsafe {
+            let _ = FlashWindowEx(&info);
+        }
+    }
+
     /// The top-level window this one is in (itself, for a top-level one).
     pub fn root(self) -> Hwnd {
         use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor};

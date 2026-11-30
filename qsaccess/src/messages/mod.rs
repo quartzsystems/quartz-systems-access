@@ -32,6 +32,8 @@
 //! which holds the shared client only to send.
 
 pub mod arrived;
+#[cfg(windows)]
+mod arrived_win;
 pub mod model;
 pub mod options;
 pub mod send;

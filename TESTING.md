@@ -338,8 +338,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `printer-settings`, `messages-options`, `messages-options-not-authorized`,
   `printer-output-move`, `printer-output-delete`, `printer-output-properties`,
   `printer-output-summary`, `output-queues`, `send-message`,
-  `send-message-waiting`, `send-message-reply`: windows of the common
-  controls.
+  `send-message-waiting`, `send-message-reply`, `message-arrived`,
+  `message-arrived-several`: windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

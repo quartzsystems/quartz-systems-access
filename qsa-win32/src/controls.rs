@@ -77,6 +77,12 @@ pub fn status_text(parent: Hwnd, id: u16, text: &str) -> Hwnd {
     )
 }
 
+/// Text that wraps at word breaks, taken as written (`&` underlines
+/// nothing).
+pub fn wrapped_text(parent: Hwnd, id: u16) -> Hwnd {
+    Window::control(parent, w!("STATIC"), "", SS_LEFT | SS_NOPREFIX, 0, id)
+}
+
 /// A single-line edit control. With `digits_only` it takes digits only.
 pub fn edit(parent: Hwnd, id: u16, digits_only: bool) -> Hwnd {
     let digits = if digits_only { ES_NUMBER as u32 } else { 0 };
@@ -140,6 +146,21 @@ pub fn multiline_edit(parent: Hwnd, id: u16, limit: usize) -> Hwnd {
     );
     e.send(SET_LIMIT, limit, 0);
     e
+}
+
+/// Text of several lines to read, select and copy, not change: wrapped,
+/// with a scroll bar when it is long.
+pub fn text_view(parent: Hwnd, id: u16) -> Hwnd {
+    /// ES_READONLY.
+    const READ_ONLY: u32 = 0x0800;
+    Window::control(
+        parent,
+        w!("EDIT"),
+        "",
+        (ES_MULTILINE | ES_AUTOVSCROLL) as u32 | READ_ONLY | WS_VSCROLL.0 | WS_TABSTOP.0,
+        WS_EX_CLIENTEDGE.0,
+        id,
+    )
 }
 
 /// A push button. With `default` it is the one Enter presses.
