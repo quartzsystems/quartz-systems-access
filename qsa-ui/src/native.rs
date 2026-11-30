@@ -279,3 +279,46 @@ pub fn capture_sheet(title: &str, mut pages: Vec<Page>, start: usize) -> Rgb {
         px: vec![0, 0, 0],
     })
 }
+
+/// Places `w` (a top-level window of the common controls) in the middle of
+/// `parent`, or of the main monitor's work area without one.
+pub fn centre(w: qsa_win32::Hwnd, parent: Option<&dyn Owner>) {
+    let r = w.screen_rect();
+    let (x, y) = match owner(parent) {
+        Some(o) => {
+            let o = o.screen_rect();
+            (
+                o.x + (o.width - r.width) / 2,
+                o.y + (o.height - r.height) / 2,
+            )
+        }
+        None => {
+            let (sx, sy, sw, sh) = crate::propdialog::work_area();
+            let f = f64::from(app::screen_scale(0));
+            let p = |v: i32| (f64::from(v) * f).round() as i32;
+            (
+                p(sx) + (p(sw) - r.width) / 2,
+                p(sy) + (p(sh) - r.height) / 2,
+            )
+        }
+    };
+    w.set_rect(qsa_win32::Rect::new(x.max(0), y.max(0), r.width, r.height));
+}
+
+/// A top-level window of the common controls as a screenshot view: shown,
+/// let draw, captured with its frame and hidden again.
+pub fn window_view(w: qsa_win32::Hwnd) -> crate::goldens::View {
+    crate::goldens::View::image(move || {
+        w.set_visible(true);
+        for _ in 0..10 {
+            let _ = app::wait_for(0.03);
+        }
+        let picture = qsa_win32::capture(w);
+        w.set_visible(false);
+        picture.map(|p| to_rgb(&p)).unwrap_or(Rgb {
+            w: 1,
+            h: 1,
+            px: vec![0, 0, 0],
+        })
+    })
+}

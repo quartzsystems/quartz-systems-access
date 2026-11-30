@@ -50,6 +50,8 @@ mod dialogs_win;
 pub mod model;
 pub mod output;
 pub mod queues;
+#[cfg(windows)]
+mod queues_win;
 pub mod viewer;
 
 use qsa_ui::Owner;

@@ -412,7 +412,7 @@ fn viewer(state: &Shared, name: &str, page: usize, find: &str) -> Window {
 }
 
 /// Output Queues on sys1.example.net: the test system's queues.
-fn output_queues(state: &Shared) -> Window {
+fn output_queues(state: &Shared) -> View {
     let sys = qapd::testing::System::new();
     let queues: Vec<_> = {
         let sp = sys.spool.lock().unwrap();
@@ -432,7 +432,7 @@ fn output_queues(state: &Shared) -> Window {
     let w = qsaccess::splf::queues::QueuesWindow::build(system, 25);
     let n = queues.len() as u32;
     w.show_queues("*ALL", queues, n);
-    w.window.clone()
+    w.view()
 }
 
 fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
@@ -552,7 +552,7 @@ fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
             "printer-output-summary".to_owned(),
             dialogs::summary_view(&done),
         ),
-        ("output-queues".to_owned(), output_queues(state).into()),
+        ("output-queues".to_owned(), output_queues(state)),
         ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "").into()),
         (
             "viewer-landscape".to_owned(),

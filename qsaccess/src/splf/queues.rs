@@ -5,6 +5,10 @@
 //! Output Queues: a system's output queues from `ListOutputQueues`, by
 //! library (`*ALL`, `*LIBL` or a name), paged as the file list is. A
 //! double-click opens Printer Output on that queue.
+//!
+//! What the window does is [`QueuesWindow`]'s on every platform; what shows
+//! it is a [`View`]: on Windows a window of the common controls
+//! (`queues_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -74,8 +78,9 @@ pub fn line(total: u32, library: &str, system: &str) -> String {
     format!("{total} {what} in {library} on {system}.")
 }
 
+/// What the window's controls ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cmd {
+pub(crate) enum Cmd {
     Go,
     Previous,
     Next,
@@ -83,15 +88,29 @@ enum Cmd {
     Close,
 }
 
-/// The window's widgets.
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    /// Puts it on the screen and raises it.
+    fn show(&self);
+    fn hide(&self);
+    fn centre(&self, parent: Option<&dyn Owner>);
+    /// The library typed or picked.
+    fn library(&self) -> String;
+    fn set_library(&self, text: &str);
+    fn set_rows(&self, rows: Vec<Vec<Cell>>);
+    fn selected(&self) -> Option<usize>;
+    /// The paging line, and whether Previous and Next are on.
+    fn set_paging(&self, text: &str, previous: bool, next: bool);
+    fn set_message(&self, text: &str);
+    /// The window as a screenshot view.
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// An Output Queues window.
 pub struct QueuesWindow {
-    pub window: Window,
-    pub library: InputChoice,
-    pub list: ListTable,
-    pub paging: Frame,
-    previous: Button,
-    next: Button,
-    pub status: StatusBar,
+    view: Box<dyn View>,
     rx: chan::Receiver<Cmd>,
     st: RefCell<St>,
 }
@@ -110,60 +129,143 @@ thread_local! {
     static WINDOWS: RefCell<Vec<Rc<QueuesWindow>>> = const { RefCell::new(Vec::new()) };
 }
 
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub struct FltkView {
+    pub window: Window,
+    pub library: InputChoice,
+    pub list: ListTable,
+    pub paging: Frame,
+    previous: Button,
+    next: Button,
+    pub status: StatusBar,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        qsa_ui::propdialog::show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn centre(&self, parent: Option<&dyn Owner>) {
+        qsa_ui::propdialog::center_on(&mut self.window.clone(), parent);
+    }
+
+    fn library(&self) -> String {
+        self.library.value().unwrap_or_default()
+    }
+
+    fn set_library(&self, text: &str) {
+        self.library.clone().set_value(text);
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<Cell>>) {
+        self.list.clone().set_rows(rows);
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.list.selected()
+    }
+
+    fn set_paging(&self, text: &str, previous: bool, next: bool) {
+        self.paging.clone().set_label(text);
+        for (b, on) in [(&self.previous, previous), (&self.next, next)] {
+            let mut b = b.clone();
+            if on {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+        self.window.clone().redraw();
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+}
+
+/// The FLTK window for `system`; its controls send `tx` their commands.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &System, tx: chan::Sender<Cmd>) -> FltkView {
+    let mut window = Window::new(0, 0, W, H, None);
+    crate::help::attach(&mut window, crate::help::topic::PRINTER_OUTPUT);
+    window.set_label(&format!("Output Queues - {}", system.name));
+    window.set_icon(Some(qsa_ui::glyph::app_icon()));
+    window.set_color(colors::FACE);
+    window.size_range(420, 260, 0, 0);
+    let (m, fh) = (8, theme::FIELD_H);
+    let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
+    let mut l = controls::label(m, m, 50, fh, "Library:");
+    l.set_align(Align::Left | Align::Inside);
+    let mut library = controls::editable_combo(m + 50, m, 160, fh);
+    for v in ["*ALL", "*LIBL"] {
+        library.add(v);
+    }
+    library.set_value("*ALL");
+    library.input().set_trigger(CallbackTrigger::EnterKeyAlways);
+    library.input().set_callback(move |_| tx.send(Cmd::Go));
+    let mut go = controls::default_button(m + 50 + 170, m - 1, bw, bh, "Go");
+    go.emit_to(tx, Cmd::Go);
+    let ly = m + fh + 8;
+    let lh = H - ly - bh - 8 - StatusBar::HEIGHT - 4;
+    let mut list = ListTable::new(m - 2, ly, W - 2 * m + 4, lh, &COLUMNS);
+    list.on_activate(move |r| {
+        if r.is_some() {
+            tx.send(Cmd::Open);
+        }
+    });
+    list.table()
+        .clone()
+        .set_tooltip("Double-click a queue for its spooled files.");
+    let py = ly + lh + 4;
+    let mut previous = controls::button(m, py, bw, bh, "Previous");
+    previous.emit_to(tx, Cmd::Previous);
+    let mut next = controls::button(m + bw + 6, py, bw, bh, "Next");
+    next.emit_to(tx, Cmd::Next);
+    let mut paging = Frame::new(m + 2 * bw + 18, py, 300, bh, None);
+    paging.set_align(Align::Left | Align::Inside);
+    paging.set_label_size(theme::UI_SIZE);
+    let status = StatusBar::new(0, H - StatusBar::HEIGHT, W);
+    window.resizable(list.table());
+    window.end();
+    window.set_callback(move |_| tx.send(Cmd::Close));
+    FltkView {
+        window,
+        library,
+        list,
+        paging,
+        previous,
+        next,
+        status,
+    }
+}
+
 impl QueuesWindow {
     /// The window for `system`, not shown and not listing (screenshots).
     pub fn build(system: &System, rows: u32) -> Rc<QueuesWindow> {
         let (tx, rx) = chan::channel::<Cmd>();
-        let mut window = Window::new(0, 0, W, H, None);
-        crate::help::attach(&mut window, crate::help::topic::PRINTER_OUTPUT);
-        window.set_label(&format!("Output Queues - {}", system.name));
-        window.set_icon(Some(qsa_ui::glyph::app_icon()));
-        window.set_color(colors::FACE);
-        window.size_range(420, 260, 0, 0);
-        let (m, fh) = (8, theme::FIELD_H);
-        let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
-        let mut l = controls::label(m, m, 50, fh, "Library:");
-        l.set_align(Align::Left | Align::Inside);
-        let mut library = controls::editable_combo(m + 50, m, 160, fh);
-        for v in ["*ALL", "*LIBL"] {
-            library.add(v);
-        }
-        library.set_value("*ALL");
-        library.input().set_trigger(CallbackTrigger::EnterKeyAlways);
-        library.input().set_callback(move |_| tx.send(Cmd::Go));
-        let mut go = controls::default_button(m + 50 + 170, m - 1, bw, bh, "Go");
-        go.emit_to(tx, Cmd::Go);
-        let ly = m + fh + 8;
-        let lh = H - ly - bh - 8 - StatusBar::HEIGHT - 4;
-        let mut list = ListTable::new(m - 2, ly, W - 2 * m + 4, lh, &COLUMNS);
-        list.on_activate(move |r| {
-            if r.is_some() {
-                tx.send(Cmd::Open);
-            }
-        });
-        list.table()
-            .clone()
-            .set_tooltip("Double-click a queue for its spooled files.");
-        let py = ly + lh + 4;
-        let mut previous = controls::button(m, py, bw, bh, "Previous");
-        previous.emit_to(tx, Cmd::Previous);
-        let mut next = controls::button(m + bw + 6, py, bw, bh, "Next");
-        next.emit_to(tx, Cmd::Next);
-        let mut paging = Frame::new(m + 2 * bw + 18, py, 300, bh, None);
-        paging.set_align(Align::Left | Align::Inside);
-        paging.set_label_size(theme::UI_SIZE);
-        let status = StatusBar::new(0, H - StatusBar::HEIGHT, W);
-        window.resizable(list.table());
-        window.end();
-        window.set_callback(move |_| tx.send(Cmd::Close));
+        #[cfg(windows)]
+        let view: Box<dyn View> = super::queues_win::build(&system.name, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(system, tx));
         Rc::new(QueuesWindow {
-            window,
-            library,
-            list,
-            paging,
-            previous,
-            next,
-            status,
+            view,
             rx,
             st: RefCell::new(St {
                 system: system.clone(),
@@ -177,9 +279,14 @@ impl QueuesWindow {
         })
     }
 
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+
     /// Shows `queues` as page one of `total` in `library` (screenshots).
     pub fn show_queues(&self, library: &str, queues: Vec<OutputQueue>, total: u32) {
-        self.library.clone().set_value(library);
+        self.view.set_library(library);
         {
             let mut st = self.st.borrow_mut();
             st.library = library.to_owned();
@@ -191,9 +298,7 @@ impl QueuesWindow {
 
     fn fill(&self) {
         let st = self.st.borrow();
-        self.list
-            .clone()
-            .set_rows(st.queues.iter().map(row).collect());
+        self.view.set_rows(st.queues.iter().map(row).collect());
         let (page, pages) = st.paging.page();
         let text = match st.paging.shown(st.queues.len()) {
             Some((a, b)) => format!(
@@ -202,22 +307,11 @@ impl QueuesWindow {
             ),
             None => "No output queues".into(),
         };
-        self.paging.clone().set_label(&text);
-        for (b, on) in [
-            (&self.previous, st.paging.has_previous()),
-            (&self.next, st.paging.has_next()),
-        ] {
-            let mut b = b.clone();
-            if on {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
-        }
+        self.view
+            .set_paging(&text, st.paging.has_previous(), st.paging.has_next());
         let l = line(st.paging.total, &st.library, &st.system.name);
         drop(st);
-        self.status.clone().set_message(&l);
-        self.window.clone().redraw();
+        self.view.set_message(&l);
     }
 
     fn list_page(&self) {
@@ -251,12 +345,7 @@ impl QueuesWindow {
         while let Some(c) = self.rx.recv() {
             match c {
                 Cmd::Go => {
-                    let lib = self
-                        .library
-                        .value()
-                        .unwrap_or_default()
-                        .trim()
-                        .to_ascii_uppercase();
+                    let lib = self.view.library().trim().to_ascii_uppercase();
                     {
                         let mut st = self.st.borrow_mut();
                         st.library = if lib.is_empty() { "*ALL".into() } else { lib };
@@ -280,15 +369,14 @@ impl QueuesWindow {
                 Cmd::Open => {
                     let (state, system, q) = {
                         let st = self.st.borrow();
-                        let q = self.list.selected().and_then(|i| st.queues.get(i).cloned());
+                        let q = self.view.selected().and_then(|i| st.queues.get(i).cloned());
                         (st.state.clone(), st.system.name.clone(), q)
                     };
                     if let (Some(state), Some(q)) = (state, q) {
-                        let parent = Some(&self.window as &dyn Owner);
-                        super::open(parent, &state, &system, Some(&q.outq));
+                        super::open(Some(self.view.owner()), &state, &system, Some(&q.outq));
                     }
                 }
-                Cmd::Close => self.window.clone().hide(),
+                Cmd::Close => self.view.hide(),
             }
         }
         let r = {
@@ -317,14 +405,14 @@ impl QueuesWindow {
                     let sys = self.st.borrow().system.clone();
                     let x = qap::explain(&sys, &e);
                     crate::log!("{}", x.line());
-                    self.status.clone().set_message(&x.line());
+                    self.view.set_message(&x.line());
                     if x.server.is_some() {
-                        qap::show(Some(&self.window), &x);
+                        qap::show(Some(self.view.owner()), &x);
                     }
                 }
             }
         }
-        self.window.shown()
+        self.view.shown()
     }
 }
 
@@ -334,11 +422,11 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let existing = WINDOWS.with(|v| {
         v.borrow()
             .iter()
-            .find(|q| q.window.shown() && q.st.borrow().system.name.eq_ignore_ascii_case(system))
+            .find(|q| q.view.shown() && q.st.borrow().system.name.eq_ignore_ascii_case(system))
             .cloned()
     });
     if let Some(q) = existing {
-        q.window.clone().show();
+        q.view.show();
         return;
     }
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
@@ -354,9 +442,8 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
         st.state = Some(state.clone());
         st.handle = Some(h);
     }
-    let mut win = q.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
+    q.view.centre(parent);
+    q.view.show();
     q.list_page();
     WINDOWS.with(|v| v.borrow_mut().push(q));
     super::tick();
@@ -378,7 +465,7 @@ pub fn pump() {
 
 /// Whether any Output Queues window is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|q| q.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|q| q.view.shown()))
 }
 
 #[cfg(test)]
