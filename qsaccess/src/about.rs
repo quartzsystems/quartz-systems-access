@@ -3,8 +3,10 @@
 // root directory of this project.
 
 //! The About box. It carries the single use of the Quartz accent: a thin
-//! rule under the product name.
+//! rule under the product name. On Windows it is a dialog of the common
+//! controls ([`native`]); elsewhere it is drawn with FLTK ([`build`]).
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::draw;
 use fltk::enums::Align;
@@ -15,6 +17,7 @@ use fltk::window::Window;
 use qsa_ui::Owner;
 use qsa_ui::controls;
 use qsa_ui::glyph::{self, Glyph, Size};
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 use qsa_ui::theme::{self, colors};
 
@@ -46,13 +49,8 @@ pub fn build() -> Window {
     let mut rule = Widget::new(x, 40, W - x - 16, 2, None);
     rule.draw(|r| draw::draw_rect_fill(r.x(), r.y(), r.w(), r.h(), colors::QUARTZ_ACCENT));
 
-    let lines = [
-        format!("Version {VERSION}"),
-        "Quartz Systems".to_owned(),
-        "Copyright (C) 2026 Quartz Systems. Some rights reserved.".to_owned(),
-    ];
     let mut y = 50;
-    for l in lines {
+    for l in lines() {
         let mut f = controls::label(x, y, W - x - 16, 18, &l);
         f.set_label_size(theme::UI_SIZE);
         y += 18;
@@ -71,12 +69,123 @@ pub fn build() -> Window {
     win
 }
 
+/// The lines under the product name.
+fn lines() -> [String; 3] {
+    [
+        format!("Version {VERSION}"),
+        "Quartz Systems".to_owned(),
+        "Copyright (C) 2026 Quartz Systems. Some rights reserved.".to_owned(),
+    ]
+}
+
+/// The About box as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view() -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view()
+    }
+    #[cfg(not(windows))]
+    {
+        build().into()
+    }
+}
+
 /// Shows the About box and waits until it is closed.
+#[cfg(windows)]
+pub fn show(parent: Option<&dyn Owner>) {
+    native::show(parent);
+}
+
+/// Shows the About box and waits until it is closed.
+#[cfg(not(windows))]
 pub fn show(parent: Option<&dyn Owner>) {
     let mut win = build();
     center_on(&mut win, parent);
     win.show();
     while win.shown() {
         app::wait();
+    }
+}
+
+/// The About box on Windows: the program's icon, the product name in the
+/// heading font over the accent rule, the lines, and OK.
+#[cfg(windows)]
+mod native {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use qsa_ui::Owner;
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{Colour, DialogTemplate, Event, Font, Handler, Hwnd, Reply, id, metrics};
+
+    use crate::PRODUCT;
+
+    const ICON: u16 = 100;
+    const TITLE: u16 = 101;
+    const RULE: u16 = 102;
+
+    fn template() -> DialogTemplate {
+        let (w, h) = (240, 100);
+        let x = 38;
+        let tw = w - x - MARGIN;
+        let mut t = DialogTemplate::new(&format!("About {PRODUCT}"), w, h)
+            .icon(ICON, 9, 9)
+            .value(TITLE, x, 9, tw, 12, &qsa_ui::native::literal(PRODUCT))
+            .rule(RULE, x, 23, tw, 1);
+        let mut y = 29;
+        for l in super::lines() {
+            t = t.value(0xFFFF, x, y, tw, TEXT_HEIGHT, &qsa_ui::native::literal(&l));
+            y += TEXT_HEIGHT + 2;
+        }
+        t.default_button(
+            id::OK,
+            w - MARGIN - BUTTON_WIDTH,
+            h - MARGIN - BUTTON_HEIGHT,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+            "OK",
+        )
+    }
+
+    /// The dialog's handler; it keeps the heading font while the dialog
+    /// is open.
+    #[derive(Default)]
+    struct About {
+        heading: RefCell<Option<Font>>,
+    }
+
+    impl Handler for About {
+        fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    dialog.item(ICON).show_program_icon();
+                    let font = Font::heading(dialog.dpi());
+                    dialog.item(TITLE).set_font(&font);
+                    *self.heading.borrow_mut() = Some(font);
+                    Reply::Default
+                }
+                Event::Draw { id: RULE, canvas } => {
+                    let (r, g, b) = qsa_ui::theme::colors::QUARTZ_ACCENT.to_rgb();
+                    canvas.fill(metrics::chosen(Colour::rgb(r, g, b)));
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::GETTING_STARTED);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    pub fn show(parent: Option<&dyn Owner>) {
+        qsa_ui::native::modal(&template(), parent, Rc::new(About::default()));
+    }
+
+    pub fn view() -> qsa_ui::goldens::View {
+        qsa_ui::goldens::View::image(|| {
+            qsa_ui::native::capture_modal(&template(), Rc::new(About::default()))
+        })
     }
 }

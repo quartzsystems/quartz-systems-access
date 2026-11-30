@@ -464,6 +464,20 @@ impl DialogTemplate {
         )
     }
 
+    /// A control the program paints, with no edge: a rule or a band of
+    /// colour. Its handler is sent [`crate::Event::Draw`] as for
+    /// [`DialogTemplate::canvas`].
+    pub fn rule(self, id: u16, x: i16, y: i16, w: i16, h: i16) -> DialogTemplate {
+        self.item(
+            Class::System(CLASS_STATIC),
+            id,
+            (x, y, w, h),
+            "",
+            SS_OWNERDRAW,
+            0,
+        )
+    }
+
     /// A progress bar.
     pub fn progress(self, id: u16, x: i16, y: i16, w: i16, h: i16) -> DialogTemplate {
         self.item(

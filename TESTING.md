@@ -346,7 +346,7 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   its frame (`qsa_ui::goldens::View::Image`).
 - Windows only: `sign-on`, `change-password`: dialogs of the common controls.
 - New, on every platform: `message-details`, `message-details-system`,
-  `input-box` (on Windows the dialogs of the common controls, with their
+  `input-box`, `about` (on Windows the dialogs of the common controls, with their
   frames; elsewhere FLTK's).
 
 The main window and the installer's pages show the release, so they wait for

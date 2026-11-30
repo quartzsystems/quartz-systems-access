@@ -4,10 +4,11 @@
 
 //! The fonts, from the system.
 //!
-//! There are two. The message font is the one Windows uses for the text
-//! of dialogs and controls, at the size the user has set, for the DPI of
-//! the window. The log font is the one exception to never naming a font:
-//! log panes are in Consolas, at the message font's size.
+//! The message font is the one Windows uses for the text of dialogs and
+//! controls, at the size the user has set, for the DPI of the window. The
+//! heading font is the message font, bold and larger. The log font is the
+//! one exception to never naming a font: log panes are in Consolas, at the
+//! message font's size.
 
 use windows::Win32::Graphics::Gdi::{
     CreateFontIndirectW, DeleteObject, FIXED_PITCH, FONT_PITCH, HFONT, LOGFONTW,
@@ -71,6 +72,15 @@ impl Font {
     /// The message font for a window at `dpi`.
     pub fn message(dpi: u32) -> Font {
         Font::create(&message_logfont(dpi))
+    }
+
+    /// The heading font for a window at `dpi`: the message font, bold and
+    /// a third as large again, for a product's name or a page's title.
+    pub fn heading(dpi: u32) -> Font {
+        let mut description = message_logfont(dpi);
+        description.lfHeight = description.lfHeight * 4 / 3;
+        description.lfWeight = 700;
+        Font::create(&description)
     }
 
     /// The font of log panes for a window at `dpi`: Consolas at the

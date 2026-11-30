@@ -1853,6 +1853,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         qsaccess::chgpwd::view("sys1.example.net", "QSECOFR", true),
     ));
     out.push(("message-system".to_owned(), system_message()));
+    out.push(("about".to_owned(), qsaccess::about::view()));
     out.push((
         "message-details".to_owned(),
         qsa_ui::msgdetails::details_view(&qsa_msg::message(

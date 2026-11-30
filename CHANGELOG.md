@@ -43,6 +43,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   program's own messages Help opens the message's topic.
 - Windows: Sign On and Change Password are dialogs of the common controls,
   with the same fields, checks and messages; F1 opens Signing On in Help.
+- Windows: the About box is a dialog of the common controls, with the
+  program's icon and the product name in the heading font over the accent
+  rule.
 - Windows: a dialog opened with no window to centre on opens in the middle
   of the main monitor.
 
@@ -56,8 +59,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   in another message loop (FLTK's, while both kinds are open).
 - Besides RustModem's: `RichEdit::set_document` (text in pieces, each bold
   or not); `Event::StaticColour` (a static control's text colour, given up
-  under a high-contrast theme); `Event::Help` (F1); a dialog with no owner
-  opens centred on the main monitor (`DS_CENTER`).
+  under a high-contrast theme); `Event::Help` (F1); `Font::heading`;
+  `DialogTemplate::rule` (an owner-drawn control with no edge); a dialog
+  with no owner opens centred on the main monitor (`DS_CENTER`).
 
 ### qsa-ui
 
