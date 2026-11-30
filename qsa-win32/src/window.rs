@@ -434,6 +434,13 @@ impl Hwnd {
         Hwnd(HWND(raw as *mut _))
     }
 
+    /// Whether the window is minimised.
+    pub fn minimised(self) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::IsIconic;
+        // SAFETY: the call takes any handle.
+        unsafe { IsIconic(self.0) }.as_bool()
+    }
+
     /// Shows the window without taking the focus from the one that has
     /// it.
     pub fn show_no_activate(self) {

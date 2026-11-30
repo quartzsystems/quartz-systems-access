@@ -71,6 +71,9 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: Messages is a window of the common controls, with the same
   menus, list (inquiries waiting in bold, a click on a heading sorting),
   detail, reply and status bar.
+- Windows: Printer Output is a window of the common controls, with the
+  same menus, toolbar, filter row, list (a right-click offers the actions)
+  and status bar.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

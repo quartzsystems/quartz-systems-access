@@ -43,6 +43,10 @@
 //! The network never runs on the GUI thread, which never waits for the
 //! shared client either: workers lock it only to send. A repeating timeout
 //! polls them, so progress shows also while another window's dialog runs.
+//!
+//! What the window does is [`PrinterOutput`]'s on every platform; what
+//! shows it is a [`View`]: on Windows a window of the common controls
+//! (`window_win`), elsewhere FLTK's ([`FltkView`]).
 
 pub mod dialogs;
 #[cfg(windows)]
@@ -53,6 +57,8 @@ pub mod queues;
 #[cfg(windows)]
 mod queues_win;
 pub mod viewer;
+#[cfg(windows)]
+mod window_win;
 
 use qsa_ui::Owner;
 use std::cell::{Cell as StdCell, RefCell};
@@ -65,7 +71,7 @@ use fltk::button::Button;
 use fltk::enums::{Align, Key, Shortcut};
 use fltk::frame::Frame;
 use fltk::input::Input;
-use fltk::menu::{Choice, MenuBar, MenuFlag, MenuItem};
+use fltk::menu::{Choice, MenuFlag, MenuItem};
 use fltk::misc::InputChoice;
 use fltk::prelude::*;
 use fltk::window::Window;
@@ -127,24 +133,184 @@ pub enum Cmd {
     HelpTopics,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub menu: MenuBar,
-    pub user: InputChoice,
-    pub outq: InputChoice,
-    pub status_filter: Choice,
-    pub form_type: Input,
-    pub user_data: Input,
-    pub list: ListTable,
-    pub paging: Frame,
-    pub previous: Button,
-    pub next: Button,
-    pub auto_refresh: Choice,
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    /// Shown and not minimised.
+    fn in_view(&self) -> bool;
+    /// Shows it over `parent`, where it was made.
+    fn show(&self, parent: Option<&dyn Owner>);
+    /// Brings it forward.
+    fn raise(&self);
+    fn hide(&self);
+    fn set_filter(&self, f: &Filter);
+    fn filter(&self) -> Filter;
+    /// The output queues offered, after `*ALL`; what is typed stays.
+    fn set_queue_choices(&self, queues: &[String]);
+    fn set_rows(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>);
+    fn select_rows(&self, rows: &[usize]);
+    fn selected_rows(&self) -> Vec<usize>;
+    /// The row at the top of the list, and scrolling to one.
+    fn top_row(&self) -> usize;
+    fn set_top_row(&self, row: usize);
+    fn set_sort(&self, sort: Option<(usize, bool)>);
+    fn set_paging(&self, text: &str, previous: bool, next: bool);
+    /// Auto-refresh's choice: its place in `AUTO_REFRESH`.
+    fn auto_refresh_index(&self) -> usize;
+    /// Auto-refresh set aside while a watch keeps the list up, and what it
+    /// says of how the list keeps up.
+    fn set_auto_refresh(&self, on: bool, tip: &str);
+    fn set_cancel_read(&self, shown: bool);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    user: InputChoice,
+    outq: InputChoice,
+    status_filter: Choice,
+    form_type: Input,
+    user_data: Input,
+    list: ListTable,
+    paging: Frame,
+    previous: Button,
+    next: Button,
+    auto_refresh: Choice,
     /// Sets Auto-refresh aside while a spool watch keeps the list up.
-    pub auto_refresh_switch: controls::Switch,
-    pub cancel_read: Button,
-    pub status: StatusBar,
+    auto_refresh_switch: controls::Switch,
+    cancel_read: Button,
+    status: StatusBar,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn in_view(&self) -> bool {
+        self.window.shown() && self.window.visible()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn raise(&self) {
+        self.window.clone().show();
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_filter(&self, f: &Filter) {
+        self.user.clone().set_value(&f.user);
+        self.outq.clone().set_value(&f.outq);
+        self.status_filter
+            .clone()
+            .set_value(model::status_index(f.status) as i32);
+        self.form_type.clone().set_value(&f.form_type);
+        self.user_data.clone().set_value(&f.user_data);
+    }
+
+    fn filter(&self) -> Filter {
+        Filter {
+            user: self.user.value().unwrap_or_default().trim().to_owned(),
+            outq: self.outq.value().unwrap_or_default().trim().to_owned(),
+            status: model::status_at(usize::try_from(self.status_filter.value()).unwrap_or(0)),
+            form_type: self.form_type.value().trim().to_owned(),
+            user_data: self.user_data.value(),
+        }
+    }
+
+    fn set_queue_choices(&self, queues: &[String]) {
+        let mut outq = self.outq.clone();
+        let typed = outq.value().unwrap_or_default();
+        outq.clear();
+        outq.add("*ALL");
+        for q in queues {
+            outq.add(&q.replace('/', "\\/"));
+        }
+        outq.set_value(&typed);
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>) {
+        self.list.clone().set_rows(rows);
+    }
+
+    fn select_rows(&self, rows: &[usize]) {
+        self.list.clone().select_rows(rows);
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.list.selected_rows()
+    }
+
+    fn top_row(&self) -> usize {
+        usize::try_from(self.list.table().row_position()).unwrap_or(0)
+    }
+
+    fn set_top_row(&self, row: usize) {
+        self.list.table().clone().set_row_position(row as i32);
+    }
+
+    fn set_sort(&self, sort: Option<(usize, bool)>) {
+        self.list.clone().set_sort(sort);
+    }
+
+    fn set_paging(&self, text: &str, previous: bool, next: bool) {
+        self.paging.clone().set_label(text);
+        for (b, on) in [(&self.previous, previous), (&self.next, next)] {
+            let mut b = b.clone();
+            if on {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+        self.window.clone().redraw();
+    }
+
+    fn auto_refresh_index(&self) -> usize {
+        usize::try_from(self.auto_refresh.value()).unwrap_or(0)
+    }
+
+    fn set_auto_refresh(&self, on: bool, tip: &str) {
+        self.auto_refresh_switch.set_enabled(on);
+        self.auto_refresh.clone().set_tooltip(tip);
+    }
+
+    fn set_cancel_read(&self, shown: bool) {
+        let mut b = self.cancel_read.clone();
+        if shown {
+            b.show();
+        } else {
+            b.hide();
+        }
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set_status(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// A list request in flight.
@@ -206,7 +372,7 @@ impl Watching {
 
 /// One Printer Output window.
 pub struct PrinterOutput {
-    pub w: Widgets,
+    view: Box<dyn View>,
     rx: chan::Receiver<Cmd>,
     state: Option<Shared>,
     st: RefCell<St>,
@@ -228,8 +394,10 @@ fn auto_refresh_label(secs: u32) -> String {
     }
 }
 
-fn build_widgets(system: &str, rows: u32, refresh_secs: u32) -> (Widgets, chan::Receiver<Cmd>) {
-    let (tx, rx) = chan::channel::<Cmd>();
+/// The FLTK window for `system`, `rows` files a page and Auto-refresh at
+/// `refresh_secs`; its menus and controls send `tx` their commands.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, rows: u32, refresh_secs: u32, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     window.set_label(&format!("Printer Output - {system}"));
     window.set_icon(Some(qsa_ui::glyph::app_icon()));
@@ -432,26 +600,23 @@ fn build_widgets(system: &str, rows: u32, refresh_secs: u32) -> (Widgets, chan::
     window.resizable(list.table());
     window.end();
     window.set_callback(move |_| tx.send(Cmd::Close));
-    (
-        Widgets {
-            window,
-            menu,
-            user,
-            outq,
-            status_filter,
-            form_type,
-            user_data,
-            list,
-            paging,
-            previous,
-            next,
-            auto_refresh,
-            auto_refresh_switch,
-            cancel_read,
-            status,
-        },
-        rx,
-    )
+    let _ = menu;
+    FltkView {
+        window,
+        user,
+        outq,
+        status_filter,
+        form_type,
+        user_data,
+        list,
+        paging,
+        previous,
+        next,
+        auto_refresh,
+        auto_refresh_switch,
+        cancel_read,
+        status,
+    }
 }
 
 impl PrinterOutput {
@@ -470,9 +635,15 @@ impl PrinterOutput {
         state: Option<Shared>,
     ) -> PrinterOutput {
         let rows = settings.rows();
-        let (w, rx) = build_widgets(&system.name, rows, settings.refresh_secs());
+        let (tx, rx) = chan::channel::<Cmd>();
+        #[cfg(windows)]
+        let view: Box<dyn View> =
+            window_win::build(&system.name, rows, settings.refresh_secs(), tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> =
+            Box::new(build_fltk(&system.name, rows, settings.refresh_secs(), tx));
         PrinterOutput {
-            w,
+            view,
             rx,
             state,
             selected_ids: RefCell::new(Vec::new()),
@@ -522,43 +693,21 @@ impl PrinterOutput {
     }
 
     fn set_filter(&self, f: &Filter) {
-        let w = &self.w;
-        w.user.clone().set_value(&f.user);
-        w.outq.clone().set_value(&f.outq);
-        let at = f
-            .status
-            .and_then(|s| model::STATUSES.iter().position(|x| *x == s))
-            .map_or(0, |i| i + 1);
-        w.status_filter.clone().set_value(at as i32);
-        w.form_type.clone().set_value(&f.form_type);
-        w.user_data.clone().set_value(&f.user_data);
+        self.view.set_filter(f);
     }
 
     fn read_filter(&self) -> Filter {
-        let w = &self.w;
-        let status = usize::try_from(w.status_filter.value())
-            .ok()
-            .and_then(|i| i.checked_sub(1))
-            .and_then(|i| model::STATUSES.get(i).copied());
-        Filter {
-            user: w.user.value().unwrap_or_default().trim().to_owned(),
-            outq: w.outq.value().unwrap_or_default().trim().to_owned(),
-            status,
-            form_type: w.form_type.value().trim().to_owned(),
-            user_data: w.user_data.value(),
-        }
+        self.view.filter()
     }
 
     /// The rows from the page kept, keeping the selection (by file) and
     /// the scroll position.
     fn fill(&self, created: &dyn Fn(i64) -> String) {
         let st = self.st.borrow();
-        let mut list = self.w.list.clone();
-        let mut table = list.table().clone();
-        let top = table.row_position();
+        let top = self.view.top_row();
         let before = &*self.selected_ids.borrow();
         let rows = st.files.iter().map(|f| model::row(f, created)).collect();
-        list.set_rows(rows);
+        self.view.set_rows(rows);
         let keep: Vec<usize> = st
             .files
             .iter()
@@ -566,43 +715,33 @@ impl PrinterOutput {
             .filter(|(_, f)| before.contains(&f.id))
             .map(|(i, _)| i)
             .collect();
-        list.select_rows(&keep);
+        self.view.select_rows(&keep);
         if !st.files.is_empty() {
-            table.set_row_position(top.clamp(0, st.files.len() as i32 - 1));
+            self.view.set_top_row(top.min(st.files.len() - 1));
         }
-        list.set_sort(st.sort);
-        let mut paging = self.w.paging.clone();
-        paging.set_label(&model::paging_line(&st.paging, st.files.len()));
-        let mut p = self.w.previous.clone();
-        let mut n = self.w.next.clone();
-        if st.paging.has_previous() {
-            p.activate();
-        } else {
-            p.deactivate();
-        }
-        if st.paging.has_next() {
-            n.activate();
-        } else {
-            n.deactivate();
-        }
+        self.view.set_sort(st.sort);
+        self.view.set_paging(
+            &model::paging_line(&st.paging, st.files.len()),
+            st.paging.has_previous(),
+            st.paging.has_next(),
+        );
         let sorted = st.sort.map(|(c, _)| model::COLUMNS[c].0);
         let line = model::list_line(st.paging.total, &st.system.name, sorted);
         drop(st);
         if self.reading().is_none() {
-            self.w.status.clone().set_message(&line);
+            self.view.set_message(&line);
         }
-        self.window().clone().redraw();
     }
 
-    pub fn window(&self) -> &Window {
-        &self.w.window
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
     }
 
     /// The files selected, in the order shown.
     fn selected(&self) -> Vec<SpooledFile> {
         let st = self.st.borrow();
-        self.w
-            .list
+        self.view
             .selected_rows()
             .into_iter()
             .filter_map(|i| st.files.get(i).cloned())
@@ -616,11 +755,11 @@ impl PrinterOutput {
 
     fn report(&self, text: &str) {
         crate::log!("{}: {text}", self.system());
-        self.w.status.clone().set_message(text);
+        self.view.set_message(text);
     }
 
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.view.owner())
     }
 
     fn handle(&self) -> Option<Handle> {
@@ -693,7 +832,7 @@ impl PrinterOutput {
         self.take_watch();
         self.relist_when_due();
         self.auto_refresh();
-        self.w.window.shown()
+        self.view.shown()
     }
 
     fn take_listing(&self) {
@@ -751,14 +890,7 @@ impl PrinterOutput {
         self.st.borrow_mut().queues_rx = None;
         match r {
             Ok(queues) => {
-                let mut outq = self.w.outq.clone();
-                let typed = outq.value().unwrap_or_default();
-                outq.clear();
-                outq.add("*ALL");
-                for q in model::queue_choices(&queues) {
-                    outq.add(&q.replace('/', "\\/"));
-                }
-                outq.set_value(&typed);
+                self.view.set_queue_choices(&model::queue_choices(&queues));
                 self.st.borrow_mut().queues = queues;
             }
             Err(e) => crate::log!("output queues of {}: {e}", self.system()),
@@ -766,9 +898,9 @@ impl PrinterOutput {
     }
 
     fn refresh_secs(&self) -> u32 {
-        usize::try_from(self.w.auto_refresh.value())
-            .ok()
-            .and_then(|i| qsa_config::settings::AUTO_REFRESH.get(i).copied())
+        qsa_config::settings::AUTO_REFRESH
+            .get(self.view.auto_refresh_index())
+            .copied()
             .unwrap_or(0)
     }
 
@@ -778,9 +910,8 @@ impl PrinterOutput {
             return;
         }
         let secs = self.refresh_secs();
-        let w = &self.w.window;
         // Shown and not minimised.
-        if secs == 0 || !w.shown() || !w.visible() {
+        if secs == 0 || !self.view.in_view() {
             return;
         }
         let due = {
@@ -833,7 +964,7 @@ impl PrinterOutput {
         let shared = WINDOWS.with(|v| {
             v.borrow().iter().any(|p| {
                 !std::ptr::eq(&**p, self)
-                    && p.w.window.shown()
+                    && p.view.shown()
                     && p.system().eq_ignore_ascii_case(&system)
                     && p.st.borrow().watch.target() == Some(&t)
             })
@@ -906,15 +1037,16 @@ impl PrinterOutput {
     /// Auto-refresh set aside; `QAD9021` while the timer refreshes it.
     fn show_mode(&self) {
         let live = matches!(self.st.borrow().watch, Watching::Live(_));
-        let mut ar = self.w.auto_refresh.clone();
-        self.w.auto_refresh_switch.set_enabled(!live);
         let m = if live {
             Some(qsa_msg::message(id::SPOOL_LIVE, &[]))
         } else {
             let secs = self.refresh_secs();
             (secs > 0).then(|| qsa_msg::message(id::SPOOL_POLLING, &[&secs.to_string()]))
         };
-        ar.set_tooltip(&m.as_ref().map(|m| m.text.clone()).unwrap_or_default());
+        self.view.set_auto_refresh(
+            !live,
+            &m.as_ref().map(|m| m.text.clone()).unwrap_or_default(),
+        );
         if let Some(m) = m {
             self.report(&m.to_string());
         }
@@ -1027,7 +1159,7 @@ impl PrinterOutput {
                 };
                 if moved {
                     self.selected_ids.borrow_mut().clear();
-                    self.w.list.table().clone().set_row_position(0);
+                    self.view.set_top_row(0);
                     self.list();
                 }
             }
@@ -1102,9 +1234,9 @@ impl PrinterOutput {
                 }
             }
             Cmd::AutoRefresh => {
-                let secs = usize::try_from(self.w.auto_refresh.value())
-                    .ok()
-                    .and_then(|i| qsa_config::settings::AUTO_REFRESH.get(i).copied())
+                let secs = qsa_config::settings::AUTO_REFRESH
+                    .get(self.view.auto_refresh_index())
+                    .copied()
                     .unwrap_or(0);
                 if let Some(state) = &self.state {
                     let mut s = state.borrow_mut();
@@ -1125,7 +1257,7 @@ impl PrinterOutput {
                 for (r, _) in &self.st.borrow().reads {
                     r.cancel();
                 }
-                self.w.window.clone().hide();
+                self.view.hide();
             }
             Cmd::About => crate::about::show(self.parent()),
             Cmd::HelpTopics => crate::help::show(crate::help::topic::PRINTER_OUTPUT),
@@ -1243,7 +1375,7 @@ impl PrinterOutput {
             Ok(r) => {
                 self.report(&r.line());
                 self.st.borrow_mut().reads.push((r, purpose));
-                self.w.cancel_read.clone().show();
+                self.view.set_cancel_read(true);
             }
             Err(e) => self.report(&format!("Reading not started: {e}")),
         }
@@ -1314,9 +1446,9 @@ impl PrinterOutput {
             }
         }
         if let Some(line) = self.reading() {
-            self.w.status.clone().set_message(&line);
+            self.view.set_message(&line);
         } else {
-            self.w.cancel_read.clone().hide();
+            self.view.set_cancel_read(false);
         }
         for (reading, purpose, r) in finished {
             self.finish_read(&reading, &purpose, r);
@@ -1366,7 +1498,7 @@ pub fn open(
     let existing = WINDOWS.with(|v| {
         v.borrow()
             .iter()
-            .find(|p| p.w.window.shown() && p.system().eq_ignore_ascii_case(system))
+            .find(|p| p.view.shown() && p.system().eq_ignore_ascii_case(system))
             .cloned()
     });
     if let Some(p) = existing {
@@ -1374,7 +1506,7 @@ pub fn open(
             p.set_filter(&Filter::on_queue(q));
             p.command(Cmd::Go);
         }
-        p.w.window.clone().show();
+        p.view.raise();
         return;
     }
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
@@ -1411,10 +1543,8 @@ pub fn open(
     }
     let f = p.st.borrow().filter.clone();
     p.set_filter(&f);
-    let mut win = p.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
-    p.w.status.clone().set_status(
+    p.view.show(parent);
+    p.view.set_status(
         &format!(
             "{}: {}",
             sys.name,
@@ -1476,7 +1606,7 @@ pub fn watch_events(system: &str, events: &[WatchEvent]) {
     let windows: Vec<Rc<PrinterOutput>> = WINDOWS.with(|v| {
         v.borrow()
             .iter()
-            .filter(|p| p.w.window.shown() && p.system().eq_ignore_ascii_case(system))
+            .filter(|p| p.view.shown() && p.system().eq_ignore_ascii_case(system))
             .cloned()
             .collect()
     });
@@ -1489,7 +1619,7 @@ pub fn watch_events(system: &str, events: &[WatchEvent]) {
 
 /// Whether any Printer Output or Output Queues window is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|p| p.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|p| p.view.shown()))
         || queues::any_open()
         || viewer::any_open()
 }

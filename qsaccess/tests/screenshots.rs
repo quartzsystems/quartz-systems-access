@@ -382,13 +382,16 @@ fn printer_output(
     filter: qsaccess::splf::model::Filter,
     files: Vec<qap_client::proto::ops::spool::SpooledFile>,
     total: u32,
-) -> Window {
+) -> View {
     use qsaccess::splf::{PrinterOutput, model};
     let st = state.borrow();
     let sys = st.systems.get("sys1.example.net").expect("fixture system");
     let p = PrinterOutput::build(sys, &st.settings.printer_output);
     p.show_files(&filter, files, total, &model::utc_time);
-    p.window().clone()
+    // The capture is taken later: the window has to outlive this.
+    let v = p.view();
+    std::mem::forget(p);
+    v
 }
 
 /// The viewer on page `page` of the test system's file `name`, finding
@@ -512,32 +515,30 @@ fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
     vec![
         (
             "printer-output".to_owned(),
-            printer_output(state, model::Filter::default(), first, total).into(),
+            printer_output(state, model::Filter::default(), first, total),
         ),
         (
             "printer-output-held".to_owned(),
-            printer_output(state, held_filter, held, 1).into(),
+            printer_output(state, held_filter, held, 1),
         ),
         (
             "printer-output-empty".to_owned(),
-            printer_output(state, empty_filter, Vec::new(), 0).into(),
+            printer_output(state, empty_filter, Vec::new(), 0),
         ),
-        (
-            "printer-output-live".to_owned(),
-            {
-                use qsaccess::splf::PrinterOutput;
-                let st = state.borrow();
-                let sys = st.systems.get("sys1.example.net").expect("fixture system");
-                let p = PrinterOutput::build(sys, &st.settings.printer_output);
-                let first: Vec<_> = bobs.iter().take(25).cloned().collect();
-                p.show_files(&model::Filter::default(), first, total, &model::utc_time);
-                p.show_live(qap_client::proto::ops::spool::SpoolTarget::User {
-                    profile: "*CURRENT".into(),
-                });
-                p.window().clone()
-            }
-            .into(),
-        ),
+        ("printer-output-live".to_owned(), {
+            use qsaccess::splf::PrinterOutput;
+            let st = state.borrow();
+            let sys = st.systems.get("sys1.example.net").expect("fixture system");
+            let p = PrinterOutput::build(sys, &st.settings.printer_output);
+            let first: Vec<_> = bobs.iter().take(25).cloned().collect();
+            p.show_files(&model::Filter::default(), first, total, &model::utc_time);
+            p.show_live(qap_client::proto::ops::spool::SpoolTarget::User {
+                profile: "*CURRENT".into(),
+            });
+            let v = p.view();
+            std::mem::forget(p);
+            v
+        }),
         (
             "printer-output-hold".to_owned(),
             dialogs::hold_box(&picked).view(),

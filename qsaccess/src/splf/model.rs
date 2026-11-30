@@ -35,6 +35,19 @@ pub const COLUMNS: [(&str, i32); 10] = [
 /// Every status, as the Status filter offers them.
 pub const STATUSES: [SpoolStatus; 9] = SpoolStatus::ALL;
 
+/// The Status filter's place for `status`: 0 for `*ALL`, then each of
+/// [`STATUSES`].
+pub fn status_index(status: Option<SpoolStatus>) -> usize {
+    status
+        .and_then(|s| STATUSES.iter().position(|x| *x == s))
+        .map_or(0, |i| i + 1)
+}
+
+/// The status at the Status filter's place `at`: `None` for `*ALL`.
+pub fn status_at(at: usize) -> Option<SpoolStatus> {
+    at.checked_sub(1).and_then(|i| STATUSES.get(i).copied())
+}
+
 /// The word a status shows as.
 pub fn status_word(s: SpoolStatus) -> &'static str {
     match s {
