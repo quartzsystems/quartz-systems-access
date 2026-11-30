@@ -221,7 +221,10 @@ fn a_version_the_server_does_not_speak() {
     let (_l, port) = telnet();
     let mut p = plan(&s, port, None);
     // Versions beyond the highest the server speaks (qap-proto's).
-    let (low, high) = (qap_client::proto::VERSION + 1, qap_client::proto::VERSION + 2);
+    let (low, high) = (
+        qap_client::proto::VERSION + 1,
+        qap_client::proto::VERSION + 2,
+    );
     p.target.options.min_version = low;
     p.target.options.max_version = high;
     let r = run(&p);
