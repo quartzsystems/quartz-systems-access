@@ -5,6 +5,9 @@
 //! The untrusted-certificate dialog: the certificate a system presented,
 //! and the choice to trust it for that system alone. There is no way to
 //! ignore verification.
+//!
+//! On Windows it is a dialog of the common controls (`native`); elsewhere
+//! FLTK's.
 
 use fltk::app;
 use fltk::enums::{Align, FrameType};
@@ -22,8 +25,9 @@ use qsa_ui::theme::{self, colors};
 pub const W: i32 = 520;
 pub const H: i32 = 330;
 
-/// Builds the dialog without showing it. `true` arrives on the receiver
+/// Builds the FLTK dialog without showing it. `true` arrives on the receiver
 /// for Trust for this system, `false` for Cancel.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Receiver<bool>) {
     let (tx, rx) = chan::channel::<bool>();
     let m = 12;
@@ -49,12 +53,7 @@ pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Rece
     let mut y = m + 64;
     let lw = 120;
     let vw = W - 2 * m - lw;
-    let fp = info.sha256.split(':').collect::<Vec<_>>();
-    let fp_two = format!(
-        "{}\n{}",
-        fp[..16.min(fp.len())].join(":"),
-        fp[16.min(fp.len())..].join(":")
-    );
+    let fp_two = fingerprint(info, "\n");
     for (label, value, lines) in [
         ("Subject:", info.subject.as_str(), 1),
         ("Issuer:", info.issuer.as_str(), 1),
@@ -77,10 +76,7 @@ pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Rece
         y += h + 6;
     }
     let mut note = Frame::new(m, y + 2, W - 2 * m, 34, None);
-    note.set_label(
-        "Compare the fingerprint with the one shown on the system. Trusting adds the \
-         certificate to this system's CA list only.",
-    );
+    note.set_label(NOTE);
     note.set_align(Align::Left | Align::Inside | Align::Top | Align::Wrap);
     note.set_label_size(theme::UI_SIZE);
 
@@ -107,8 +103,35 @@ pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Rece
     (win, rx)
 }
 
+/// The note under the certificate.
+const NOTE: &str = "Compare the fingerprint with the one shown on the system. Trusting adds the \
+                    certificate to this system's CA list only.";
+
+/// The fingerprint on two lines broken by `newline`.
+fn fingerprint(info: &CertInfo, newline: &str) -> String {
+    let fp = info.sha256.split(':').collect::<Vec<_>>();
+    let half = 16.min(fp.len());
+    format!("{}{newline}{}", fp[..half].join(":"), fp[half..].join(":"))
+}
+
+/// The dialog as a screenshot view.
+pub fn view(system: &str, reason: &str, info: &CertInfo) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    return native::view(system, reason, info);
+    #[cfg(not(windows))]
+    build(system, reason, info).0.into()
+}
+
 /// Shows the dialog; `true` if the user chose to trust the certificate.
 pub fn ask(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertInfo) -> bool {
+    #[cfg(windows)]
+    return native::ask(parent, system, reason, info);
+    #[cfg(not(windows))]
+    ask_fltk(parent, system, reason, info)
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn ask_fltk(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertInfo) -> bool {
     let (mut win, rx) = build(system, reason, info);
     center_on(&mut win, parent);
     win.show();
@@ -120,4 +143,150 @@ pub fn ask(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertIn
         }
     }
     false
+}
+
+#[cfg(windows)]
+mod native {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use qsa_net::x509::CertInfo;
+    use qsa_ui::Owner;
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, GAP, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{DialogTemplate, Event, Font, Handler, Hwnd, Reply, id};
+
+    const ICON: u16 = 100;
+    const HEAD: u16 = 101;
+    const FINGERPRINT: u16 = 102;
+    /// Static text set once, never looked up.
+    const STATIC: u16 = 0xFFFF;
+
+    /// The face of the fingerprint, as Run Command's.
+    const MONO_FACE: &str = "Cascadia Mono";
+
+    fn template(system: &str, reason: &str, info: &CertInfo) -> DialogTemplate {
+        let (w, h) = (300, 186);
+        let tx = MARGIN + 28;
+        let tw = w - tx - MARGIN;
+        let msg = qsa_msg::message(qsa_msg::id::CERT_UNTRUSTED, &[system, reason]);
+        let mut t = DialogTemplate::new("Certificate Not Trusted", w, h)
+            .icon(ICON, MARGIN, MARGIN)
+            .value(
+                HEAD,
+                tx,
+                MARGIN,
+                tw,
+                TEXT_HEIGHT + 2,
+                &format!("{} ({})", msg.text, msg.id),
+            )
+            .note(
+                STATIC,
+                tx,
+                MARGIN + 13,
+                tw,
+                2 * TEXT_HEIGHT + 2,
+                &format!("Reason: {reason}"),
+            );
+        let lw = 50;
+        let vw = w - 2 * MARGIN - lw;
+        let mut y = MARGIN + 38;
+        for (label, value) in [
+            ("Subject:", info.subject.as_str()),
+            ("Issuer:", info.issuer.as_str()),
+            ("Valid from:", info.not_before.as_str()),
+            ("Valid to:", info.not_after.as_str()),
+        ] {
+            t = t.label(MARGIN, y, lw, TEXT_HEIGHT, label).value(
+                STATIC,
+                MARGIN + lw,
+                y,
+                vw,
+                TEXT_HEIGHT,
+                value,
+            );
+            y += TEXT_HEIGHT + 4;
+        }
+        let fh = 2 * TEXT_HEIGHT + 4;
+        t = t.label(MARGIN, y, lw, TEXT_HEIGHT, "SHA-256:").note(
+            FINGERPRINT,
+            MARGIN + lw,
+            y,
+            vw,
+            fh,
+            &super::fingerprint(info, "\r\n"),
+        );
+        y += fh + 6;
+        let by = h - MARGIN - BUTTON_HEIGHT;
+        let cancel_x = w - MARGIN - BUTTON_WIDTH;
+        let trust_w = 84;
+        t.note(
+            STATIC,
+            MARGIN,
+            y,
+            w - 2 * MARGIN,
+            2 * TEXT_HEIGHT + 2,
+            super::NOTE,
+        )
+        .button(
+            id::OK,
+            cancel_x - GAP - trust_w,
+            by,
+            trust_w,
+            BUTTON_HEIGHT,
+            "&Trust for this system",
+        )
+        .default_button(
+            id::CANCEL,
+            cancel_x,
+            by,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+            "Cancel",
+        )
+    }
+
+    /// Keeps the fonts it gives the controls for as long as they are shown.
+    struct Dialog {
+        fonts: RefCell<Vec<Font>>,
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    d.item(ICON).show_error_icon();
+                    let dpi = d.dpi();
+                    let bold = Font::bold(dpi);
+                    let mono = Font::with_face(dpi, MONO_FACE);
+                    d.item(HEAD).set_font(&bold);
+                    d.item(FINGERPRINT).set_font(&mono);
+                    *self.fonts.borrow_mut() = vec![bold, mono];
+                    // Cancel, the default, has the focus.
+                    d.item(id::CANCEL).focus();
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::CERTIFICATE_MANAGEMENT);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn dialog() -> Rc<Dialog> {
+        Rc::new(Dialog {
+            fonts: RefCell::new(Vec::new()),
+        })
+    }
+
+    pub fn ask(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertInfo) -> bool {
+        let t = template(system, reason, info);
+        qsa_ui::native::modal(&t, parent, dialog()) == id::OK
+    }
+
+    pub fn view(system: &str, reason: &str, info: &CertInfo) -> qsa_ui::goldens::View {
+        let t = template(system, reason, info);
+        qsa_ui::goldens::View::image(move || qsa_ui::native::capture_modal(&t, dialog()))
+    }
 }

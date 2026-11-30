@@ -57,6 +57,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   recipient choice, message, Inquiry and the reply it waits for.
 - Windows: Message Arrived is a window of the common controls. It still
   opens without taking the focus and flashes its taskbar button.
+- Windows: Certificate Not Trusted and Run Macro are dialogs of the common
+  controls.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

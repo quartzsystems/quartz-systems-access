@@ -95,7 +95,7 @@ fn session(state: &Shared, keypad: bool, keep: &mut Vec<Rc<SessionWindow>>) -> W
     w
 }
 
-fn certificate() -> Window {
+fn certificate() -> View {
     let info = qsa_net::x509::CertInfo {
         subject: "CN=sys1.example.net, O=Example Corp".into(),
         issuer: "CN=sys1.example.net, O=Example Corp".into(),
@@ -107,12 +107,11 @@ fn certificate() -> Window {
             .join(":"),
         serial: "01".into(),
     };
-    cert::build(
+    cert::view(
         "sys1.example.net",
         "invalid peer certificate: UnknownIssuer",
         &info,
     )
-    .0
 }
 
 /// Session Manager showing a fixed set of files (none ever used, so the
@@ -1759,7 +1758,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         "keyboard-map".to_owned(),
         keymapdlg::view("Keyboard Map - sys1.example.net", &KeyMap::defaults()),
     ));
-    out.push(("certificate".to_owned(), certificate().into()));
+    out.push(("certificate".to_owned(), certificate()));
     out.push(("message-long-path".to_owned(), long_path_message()));
     out.push(("session-manager".to_owned(), session_manager(state)));
     out.push((
@@ -1870,16 +1869,13 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "run-macro".to_owned(),
-        qsaccess::macros::build_run(
+        qsaccess::macros::run_view(
             "Sign on and WRKACTJOB",
             &[
                 ("Payroll".to_owned(), "sys1.example.net".to_owned()),
                 ("Development".to_owned(), "dev.example.net".to_owned()),
             ],
-        )
-        .0
-        .window
-        .into(),
+        ),
     ));
     out
 }

@@ -780,6 +780,19 @@ impl Hwnd {
         }
     }
 
+    /// Puts the system's error icon (a red cross), at the size of a large
+    /// icon, in an icon control made with [`crate::DialogTemplate::icon`].
+    pub fn show_error_icon(self) {
+        use windows::Win32::UI::WindowsAndMessaging::{IDI_ERROR, LoadIconW};
+        /// STM_SETICON: gives a static control of the icon style its icon.
+        const STM_SETICON: u32 = 0x0170;
+        // SAFETY: a stock icon is loaded with no module.
+        if let Ok(icon) = unsafe { LoadIconW(None, IDI_ERROR) } {
+            // A stock icon is shared and never destroyed.
+            self.send(STM_SETICON, icon.0 as usize, 0);
+        }
+    }
+
     /// The name of the window's class.
     pub fn class_name(self) -> String {
         let mut buffer = [0u16; 128];
