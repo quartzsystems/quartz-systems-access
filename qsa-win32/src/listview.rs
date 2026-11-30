@@ -101,10 +101,20 @@ impl ListView {
         ListView(control)
     }
 
+    /// Sets the styles and the look, once: a list that has them already
+    /// is left alone. Setting the look again would have the list redraw
+    /// and tell its owner, and an owner that looks at its list while it
+    /// handles that would never be done.
     fn prepare(self) {
         // LVS_EX_INFOTIP: the list asks for the tip of the row the
         // pointer rests on.
         let extended = LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | 0x0000_0400;
+        /// LVM_GETEXTENDEDLISTVIEWSTYLE.
+        const GET_EXTENDED: u32 = 0x1037;
+        let has = self.0.send(GET_EXTENDED, 0, 0) as u32;
+        if has & extended == extended {
+            return;
+        }
         self.0.send(
             LVM_SETEXTENDEDLISTVIEWSTYLE,
             extended as usize,
