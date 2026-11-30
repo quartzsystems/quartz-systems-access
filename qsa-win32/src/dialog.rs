@@ -304,6 +304,24 @@ impl DialogTemplate {
         )
     }
 
+    /// Text of several lines to read, select and copy, not change, with a
+    /// scroll bar when it is long. Its lines break at CR LF.
+    pub fn text_view(self, id: u16, x: i16, y: i16, w: i16, h: i16) -> DialogTemplate {
+        /// ES_MULTILINE, ES_AUTOVSCROLL and WS_VSCROLL.
+        const MULTILINE: u32 = 0x0004;
+        const AUTO_VSCROLL: u32 = 0x0040;
+        const VSCROLL: u32 = 0x0020_0000;
+        let style = MULTILINE | AUTO_VSCROLL | ES_READONLY as u32 | VSCROLL | WS_TABSTOP.0;
+        self.item(
+            Class::System(CLASS_EDIT),
+            id,
+            (x, y, w, h),
+            "",
+            style,
+            WS_EX_CLIENTEDGE.0,
+        )
+    }
+
     /// An up-down control on the edit control just before it, which it
     /// finds by itself. Give it its range with [`UpDown::attach`] when the
     /// dialog starts.

@@ -14,9 +14,15 @@
 //! - The operating system's certificate store is trusted for every system
 //!   too. It is managed by the operating system; the This computer tab
 //!   only says how many certificates it supplies.
+//!
+//! What the window does is [`Certs`]'s on every platform; what shows it is
+//! a [`View`], and View and the choice of systems are dialogs: on Windows
+//! of the common controls (`win`), elsewhere FLTK's.
 
 pub mod model;
 pub mod sample;
+#[cfg(windows)]
+mod win;
 
 use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
@@ -271,25 +277,107 @@ enum Req {
     TrustedFor,
     Remove,
     Close,
+    /// The list's selection changed.
+    Selected,
+}
+
+/// What the logic asks of the window.
+trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn centre(&self, parent: Option<&dyn Owner>);
+    /// Shows it and brings it forward.
+    fn show(&self);
+    fn hide(&self);
+    fn set_rows(&self, rows: Vec<Vec<ListCell>>);
+    fn selected(&self) -> Option<usize>;
+    fn select(&self, row: Option<usize>);
+    /// The buttons that need a certificate selected, and those that need
+    /// any row, on or off.
+    fn set_buttons(&self, certificate: bool, row: bool);
+    fn set_status(&self, text: &str, status: Status);
+    fn select_tab(&self, tab: usize);
+    fn view(&self) -> qsa_ui::goldens::View;
 }
 
 /// Certificate Management's window.
 pub struct Certs {
-    pub window: Window,
-    pub tabs: Tabs,
-    pub list: ListTable,
-    pub status: StatusLine,
+    view: Box<dyn View>,
     state: Shared,
     entries: RefCell<Vec<Entry>>,
     /// The time rows are judged at; `None` for the clock (screenshots and
     /// tests give one).
     now: Option<i64>,
+    rx: chan::Receiver<Req>,
+    listener: Cell<Option<u64>>,
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkView {
+    window: Window,
+    tabs: Tabs,
+    list: ListTable,
+    status: StatusLine,
     /// Buttons that need a certificate selected.
     for_certificate: Vec<Switch>,
     /// Buttons that need any row selected.
     for_row: Vec<Switch>,
-    rx: chan::Receiver<Req>,
-    listener: Cell<Option<u64>>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn centre(&self, parent: Option<&dyn Owner>) {
+        center_on(&mut self.window.clone(), parent);
+    }
+
+    fn show(&self) {
+        show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<ListCell>>) {
+        self.list.clone().set_rows(rows);
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.list.selected()
+    }
+
+    fn select(&self, row: Option<usize>) {
+        self.list.clone().select(row);
+    }
+
+    fn set_buttons(&self, certificate: bool, row: bool) {
+        for s in &self.for_certificate {
+            s.set_enabled(certificate);
+        }
+        for s in &self.for_row {
+            s.set_enabled(row);
+        }
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn select_tab(&self, tab: usize) {
+        self.tabs.clone().select(tab);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// The time now, as certificates' validity is judged: Unix seconds.
@@ -365,6 +453,36 @@ pub fn this_computer_text(count: usize) -> String {
 /// store supplies (`None`: ask it).
 pub fn build(state: &Shared, now: Option<i64>, store: Option<usize>) -> Rc<Certs> {
     let (tx, rx) = chan::channel::<Req>();
+    let store = store.unwrap_or_else(qsa_net::tls::system_certificate_count);
+    #[cfg(windows)]
+    let view: Box<dyn View> = win::build(store, tx);
+    #[cfg(not(windows))]
+    let view: Box<dyn View> = Box::new(build_fltk(store, tx));
+    let certs = Rc::new(Certs {
+        view,
+        state: state.clone(),
+        entries: RefCell::new(Vec::new()),
+        now,
+        rx,
+        listener: Cell::new(None),
+    });
+    {
+        let me = Rc::downgrade(&certs);
+        let hub = state.borrow().trust.clone();
+        certs.listener.set(Some(hub.listen(move || {
+            if let Some(c) = me.upgrade() {
+                c.refresh();
+            }
+        })));
+    }
+    certs.refresh();
+    certs
+}
+
+/// The FLTK window saying the operating system's store supplies `store`
+/// certificates; its controls send `tx` their requests.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(store: usize, tx: chan::Sender<Req>) -> FltkView {
     let m = 10;
     let bw = theme::BUTTON_W + 20;
     let bh = theme::BUTTON_H;
@@ -401,7 +519,6 @@ pub fn build(state: &Shared, now: Option<i64>, store: Option<usize>) -> Rc<Certs
         }
         list = Some(l);
     });
-    let store = store.unwrap_or_else(qsa_net::tls::system_certificate_count);
     tabs.add_page("This computer", |r| {
         let mut text = Frame::new(r.x, r.y, r.w.min(620), r.h, None);
         text.set_label(&this_computer_text(store));
@@ -428,7 +545,7 @@ pub fn build(state: &Shared, now: Option<i64>, store: Option<usize>) -> Rc<Certs
                 for_certificate.push(Switch::for_button(b));
             }
             Req::Remove => for_row.push(Switch::for_button(b)),
-            Req::Import | Req::Close => {}
+            Req::Import | Req::Close | Req::Selected => {}
         }
     }
     list.on_activate(move |sel| {
@@ -436,39 +553,15 @@ pub fn build(state: &Shared, now: Option<i64>, store: Option<usize>) -> Rc<Certs
             tx.send(Req::View);
         }
     });
-
-    let certs = Rc::new(Certs {
+    list.on_select(move |_| tx.send(Req::Selected));
+    FltkView {
         window,
         tabs,
         list,
         status,
-        state: state.clone(),
-        entries: RefCell::new(Vec::new()),
-        now,
         for_certificate,
         for_row,
-        rx,
-        listener: Cell::new(None),
-    });
-    {
-        let me = Rc::downgrade(&certs);
-        certs.list.clone().on_select(move |_| {
-            if let Some(c) = me.upgrade() {
-                c.update_buttons();
-            }
-        });
     }
-    {
-        let me = Rc::downgrade(&certs);
-        let hub = state.borrow().trust.clone();
-        certs.listener.set(Some(hub.listen(move || {
-            if let Some(c) = me.upgrade() {
-                c.refresh();
-            }
-        })));
-    }
-    certs.refresh();
-    certs
 }
 
 impl Drop for Certs {
@@ -493,26 +586,31 @@ impl Certs {
 
     /// The selected row.
     pub fn selected(&self) -> Option<Entry> {
-        let i = self.list.selected()?;
+        let i = self.view.selected()?;
         self.entries.borrow().get(i).cloned()
     }
 
     /// Selects the row for the certificate with this fingerprint.
     pub fn select(&self, sha256: &str) {
         let i = self.entries.borrow().iter().position(|e| e.key() == sha256);
-        self.list.clone().select(i);
+        self.view.select(i);
         self.update_buttons();
+    }
+
+    /// Brings a tab to the front (screenshots).
+    pub fn select_tab(&self, tab: usize) {
+        self.view.select_tab(tab);
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
     }
 
     fn update_buttons(&self) {
         let sel = self.selected();
         let cert = sel.as_ref().is_some_and(|e| e.certificate().is_some());
-        for s in &self.for_certificate {
-            s.set_enabled(cert);
-        }
-        for s in &self.for_row {
-            s.set_enabled(sel.is_some());
-        }
+        self.view.set_buttons(cert, sel.is_some());
     }
 
     /// Reads every system's CA list again and redraws, keeping the
@@ -520,13 +618,12 @@ impl Certs {
     pub fn refresh(&self) {
         let keep = self.selected().map(|e| e.key());
         let entries = model::entries(&lists(&self.state), &model::read_file);
-        let mut list = self.list.clone();
-        list.set_rows(rows(&entries, self.now()));
+        self.view.set_rows(rows(&entries, self.now()));
         let index = keep
             .and_then(|k| entries.iter().position(|e| e.key() == k))
             .or(if entries.is_empty() { None } else { Some(0) });
         *self.entries.borrow_mut() = entries;
-        list.select(index);
+        self.view.select(index);
         self.update_buttons();
     }
 
@@ -538,16 +635,16 @@ impl Certs {
         } else {
             Status::Neutral
         };
-        self.status.clone().set(&m.to_string(), status);
+        self.view.set_status(&m.to_string(), status);
     }
 
     /// Shows an error that has no catalogue message.
     fn error(&self, text: &str) {
         crate::log!("{FUNCTION}: {text}");
-        self.status.clone().set(text, Status::Error);
+        self.view.set_status(text, Status::Error);
         MessageBox::new(FUNCTION, text)
             .glyph(Glyph::Cross)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
     }
 
     /// The names of the configured systems.
@@ -562,12 +659,13 @@ impl Certs {
 
     fn handle(&self, req: Req) {
         match req {
-            Req::Close => self.window.clone().hide(),
+            Req::Close => self.view.hide(),
+            Req::Selected => self.update_buttons(),
             Req::View => {
                 if let Some(e) = self.selected()
                     && let Some(c) = e.certificate()
                 {
-                    show_view(Some(&self.window), c, &e.systems);
+                    show_view(Some(self.view.owner()), c, &e.systems);
                 }
             }
             Req::Import => self.import(),
@@ -603,7 +701,7 @@ impl Certs {
         if found.is_empty() {
             let m = qsa_msg::message(id::NOT_A_CERTIFICATE, &[&path.display().to_string()]);
             self.report(&m);
-            msgdetails::show_message(Some(&self.window), &m);
+            msgdetails::show_message(Some(self.view.owner()), &m);
             return;
         }
         // An expired certificate is imported only when asked for.
@@ -613,7 +711,7 @@ impl Certs {
             if c.validity(now) == Validity::Expired {
                 let m = expired_message(&c);
                 self.report(&m);
-                if msgdetails::ask_message(Some(&self.window), &m, &["Import", "Skip"]) != 0 {
+                if msgdetails::ask_message(Some(self.view.owner()), &m, &["Import", "Skip"]) != 0 {
                     continue;
                 }
             }
@@ -625,7 +723,7 @@ impl Certs {
         let trusted: Vec<(String, bool)> = systems.into_iter().map(|s| (s, false)).collect();
         let mut d =
             SystemsDialog::build("Import Certificate", &import_intro(&certs, &path), &trusted);
-        let Some(chosen) = d.run(Some(&self.window), true) else {
+        let Some(chosen) = d.run(Some(self.view.owner()), true) else {
             return;
         };
         let n = chosen.len().to_string();
@@ -660,7 +758,7 @@ impl Certs {
             return;
         };
         let path = files::with_extension(path, "pem");
-        if path.exists() && !confirm_replace(&self.window, &path) {
+        if path.exists() && !confirm_replace(self.view.owner(), &path) {
             return;
         }
         match std::fs::write(&path, c.pem()) {
@@ -685,7 +783,7 @@ impl Certs {
             .collect();
         let intro = format!("Certificate {} is trusted for these systems:", c.name());
         let mut d = SystemsDialog::build("Trusted For", &intro, &trusted);
-        let Some(chosen) = d.run(Some(&self.window), false) else {
+        let Some(chosen) = d.run(Some(self.view.owner()), false) else {
             return;
         };
         match set_trusted_for(&self.state, &e, &chosen) {
@@ -707,7 +805,7 @@ impl Certs {
 
     fn remove(&self) {
         let Some(e) = self.selected() else { return };
-        let answer = remove_box(&e).run(Some(&self.window));
+        let answer = remove_box(&e).run(Some(self.view.owner()));
         if answer != 0 {
             return;
         }
@@ -776,7 +874,7 @@ pub fn remove_box(entry: &Entry) -> MessageBox {
         .buttons(&["Remove", "Cancel"], 1, 1)
 }
 
-fn confirm_replace(parent: &Window, path: &Path) -> bool {
+fn confirm_replace(parent: &dyn Owner, path: &Path) -> bool {
     MessageBox::new(
         "Export Certificate",
         &format!("{} already exists.\n\nReplace it?", path.display()),
@@ -846,8 +944,72 @@ pub fn view_text(c: &Certificate, systems: &[String], now: i64) -> String {
     )
 }
 
+/// One line of View: its label, value, lines and whether the value is
+/// shown in the system-output font, or as an error.
+struct ViewLine {
+    label: &'static str,
+    value: String,
+    lines: i32,
+    mono: bool,
+    error: bool,
+}
+
+/// View's lines for a certificate, judged at `now`.
+fn view_lines(c: &Certificate, systems: &[String], now: i64) -> Vec<ViewLine> {
+    let (valid_to, expired) = valid_to_line(c, now);
+    let details = qsa_net::x509::details(&c.der);
+    let line = |label, value: &str, lines, mono, error| ViewLine {
+        label,
+        value: value.to_owned(),
+        lines,
+        mono,
+        error,
+    };
+    vec![
+        line("Subject:", &c.info.subject, 1, false, false),
+        line(
+            "Alternative names:",
+            &alt_names_line(&details),
+            1,
+            false,
+            false,
+        ),
+        line("Issuer:", &c.info.issuer, 1, false, false),
+        line("Serial number:", &c.info.serial, 1, true, false),
+        line("Valid from:", &c.info.not_before, 1, false, false),
+        line("Valid to:", &valid_to, 1, false, expired),
+        line("Public key:", &details.public_key, 1, false, false),
+        line("Signature:", &details.signature, 1, false, false),
+        line("Certificate authority:", ca_line(&details), 1, false, false),
+        line(
+            "SHA-256 fingerprint:",
+            &two_lines(&c.info.sha256),
+            2,
+            true,
+            false,
+        ),
+        line("Trusted for:", &systems.join(", "), 1, false, false),
+    ]
+}
+
 /// Shows View's dialog for a certificate and waits until it is closed.
 pub fn show_view(parent: Option<&dyn Owner>, c: &Certificate, systems: &[String]) {
+    #[cfg(windows)]
+    return win::show_view(parent, c, systems, clock());
+    #[cfg(not(windows))]
+    show_view_fltk(parent, c, systems);
+}
+
+/// View's dialog for a certificate judged at `now`, as a screenshot view.
+pub fn view_view(c: &Certificate, systems: &[String], now: i64) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    return win::view_view(c, systems, now);
+    #[cfg(not(windows))]
+    view_dialog(c, systems, now).into()
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn show_view_fltk(parent: Option<&dyn Owner>, c: &Certificate, systems: &[String]) {
     let mut d = view_dialog(c, systems, clock());
     center_on(&mut d, parent);
     show_placed(&mut d);
@@ -856,9 +1018,10 @@ pub fn show_view(parent: Option<&dyn Owner>, c: &Certificate, systems: &[String]
     }
 }
 
-/// Builds View's dialog for a certificate: every field, the PEM text, Copy
-/// and Close. It is not shown.
-pub fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
+/// Builds View's FLTK dialog for a certificate: every field, the PEM text,
+/// Copy and Close. It is not shown.
+#[cfg_attr(windows, allow(dead_code))]
+fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
     let (w, h) = (580, 566);
     let m = 12;
     let mut win = Window::new(0, 0, w, h, None);
@@ -869,44 +1032,26 @@ pub fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
 
     let lw = 130;
     let vw = w - 2 * m - lw;
-    let (valid_to, expired) = valid_to_line(c, now);
-    let fingerprint = two_lines(&c.info.sha256);
-    let trusted = systems.join(", ");
-    let details = qsa_net::x509::details(&c.der);
-    let alt_names = alt_names_line(&details);
     let mut y = m;
-    for (label, value, lines) in [
-        ("Subject:", c.info.subject.as_str(), 1),
-        ("Alternative names:", alt_names.as_str(), 1),
-        ("Issuer:", c.info.issuer.as_str(), 1),
-        ("Serial number:", c.info.serial.as_str(), 1),
-        ("Valid from:", c.info.not_before.as_str(), 1),
-        ("Valid to:", valid_to.as_str(), 1),
-        ("Public key:", details.public_key.as_str(), 1),
-        ("Signature:", details.signature.as_str(), 1),
-        ("Certificate authority:", ca_line(&details), 1),
-        ("SHA-256 fingerprint:", fingerprint.as_str(), 2),
-        ("Trusted for:", trusted.as_str(), 1),
-    ] {
-        let rh = 18 * lines + 2;
-        controls::label(m, y, lw, 18, label);
+    for l in view_lines(c, systems, now) {
+        let rh = 18 * l.lines + 2;
+        controls::label(m, y, lw, 18, l.label);
         let mut v = Frame::new(m + lw, y, vw, rh, None);
         v.set_frame(FrameType::FlatBox);
         v.set_color(colors::FACE);
-        v.set_label(value);
+        v.set_label(&l.value);
         v.set_align(Align::Left | Align::Inside | Align::Top | Align::Clip);
         v.set_label_size(theme::UI_SIZE);
         // The whole of a value too long for its line.
-        if lines == 1 {
-            v.set_tooltip(value);
+        if l.lines == 1 {
+            v.set_tooltip(&l.value);
         }
-        match label {
-            "SHA-256 fingerprint:" | "Serial number:" => {
-                v.set_label_font(theme::MONO_FONT);
-                v.set_label_size(theme::MONO_SIZE);
-            }
-            "Valid to:" if expired => v.set_label_color(colors::STATUS_ERROR),
-            _ => {}
+        if l.mono {
+            v.set_label_font(theme::MONO_FONT);
+            v.set_label_size(theme::MONO_SIZE);
+        }
+        if l.error {
+            v.set_label_color(colors::STATUS_ERROR);
         }
         y += rh + 4;
     }
@@ -934,16 +1079,57 @@ pub fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
 
 /// A choice of systems, each with a tick: Import's, and Trusted for's.
 pub struct SystemsDialog {
-    pub window: Window,
+    title: String,
+    intro: String,
+    systems: Vec<(String, bool)>,
+}
+
+impl SystemsDialog {
+    /// The dialog: `intro`, then a tick for each system (name, ticked
+    /// now). It is not shown.
+    pub fn build(title: &str, intro: &str, systems: &[(String, bool)]) -> SystemsDialog {
+        SystemsDialog {
+            title: title.to_owned(),
+            intro: intro.to_owned(),
+            systems: systems.to_vec(),
+        }
+    }
+
+    /// Shows the dialog until OK or Cancel. With `need_one`, OK wants at
+    /// least one system ticked. Returns the systems ticked, or `None` if
+    /// cancelled.
+    pub fn run(&mut self, parent: Option<&dyn Owner>, need_one: bool) -> Option<Vec<String>> {
+        #[cfg(windows)]
+        return win::run_systems(self, parent, need_one);
+        #[cfg(not(windows))]
+        FltkSystems::build(&self.title, &self.intro, &self.systems).run(parent, need_one)
+    }
+
+    /// The dialog as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        #[cfg(windows)]
+        return win::systems_view(self);
+        #[cfg(not(windows))]
+        FltkSystems::build(&self.title, &self.intro, &self.systems)
+            .window
+            .into()
+    }
+}
+
+/// The FLTK choice of systems.
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkSystems {
+    window: Window,
     checks: Vec<(String, CheckButton)>,
     status: StatusLine,
     answer: Rc<Cell<Option<bool>>>,
 }
 
-impl SystemsDialog {
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkSystems {
     /// Builds the dialog: `intro`, then a tick for each system (name,
     /// ticked now). It is not shown.
-    pub fn build(title: &str, intro: &str, systems: &[(String, bool)]) -> SystemsDialog {
+    fn build(title: &str, intro: &str, systems: &[(String, bool)]) -> FltkSystems {
         let m = 12;
         let w = 400;
         let row = theme::FIELD_H + 1;
@@ -1010,7 +1196,7 @@ impl SystemsDialog {
         cancel.set_callback(move |_| a.set(Some(false)));
         let a = answer.clone();
         window.set_callback(move |_| a.set(Some(false)));
-        SystemsDialog {
+        FltkSystems {
             window,
             checks,
             status,
@@ -1019,7 +1205,7 @@ impl SystemsDialog {
     }
 
     /// The systems ticked.
-    pub fn ticked(&self) -> Vec<String> {
+    fn ticked(&self) -> Vec<String> {
         self.checks
             .iter()
             .filter(|(_, c)| c.is_checked())
@@ -1030,7 +1216,7 @@ impl SystemsDialog {
     /// Shows the dialog until OK or Cancel. With `need_one`, OK wants at
     /// least one system ticked. Returns the systems ticked, or `None` if
     /// cancelled.
-    pub fn run(&mut self, parent: Option<&dyn Owner>, need_one: bool) -> Option<Vec<String>> {
+    fn run(&mut self, parent: Option<&dyn Owner>, need_one: bool) -> Option<Vec<String>> {
         center_on(&mut self.window, parent);
         show_placed(&mut self.window);
         while self.window.shown() {
@@ -1065,24 +1251,24 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared) {
         Some(c) => c,
         None => {
             let c = build(state, None, None);
-            center_on(&mut c.window.clone(), parent);
+            c.view.centre(parent);
             WINDOW.with(|slot| *slot.borrow_mut() = Some(c.clone()));
             c
         }
     };
-    show_placed(&mut certs.window.clone());
+    certs.view.show();
 }
 
 /// Closes Certificate Management if it is open.
 pub fn close() {
     if let Some(c) = WINDOW.with(|w| w.borrow_mut().take()) {
-        c.window.clone().hide();
+        c.view.hide();
     }
 }
 
 /// Whether Certificate Management is open.
 pub fn shown() -> bool {
-    WINDOW.with(|w| w.borrow().as_ref().is_some_and(|c| c.window.shown()))
+    WINDOW.with(|w| w.borrow().as_ref().is_some_and(|c| c.view.shown()))
 }
 
 /// Handles the window's requests. Called by the main loop after each wait.
@@ -1093,7 +1279,7 @@ pub fn pump() {
     while let Some(r) = certs.rx.recv() {
         certs.handle(r);
     }
-    if !certs.window.shown() {
+    if !certs.view.shown() {
         WINDOW.with(|w| *w.borrow_mut() = None);
     }
 }

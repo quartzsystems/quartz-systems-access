@@ -20,8 +20,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, BS_GROUPBOX,
     BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCOUNT, CB_GETCURSEL, CB_GETLBTEXT, CB_GETLBTEXTLEN,
     CB_RESETCONTENT, CB_SETCURSEL, CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, ES_AUTOHSCROLL,
-    ES_AUTOVSCROLL, ES_MULTILINE, ES_NUMBER, ES_WANTRETURN, WS_EX_CLIENTEDGE, WS_GROUP, WS_TABSTOP,
-    WS_VSCROLL,
+    ES_AUTOVSCROLL, ES_MULTILINE, ES_NUMBER, ES_WANTRETURN, WS_CLIPSIBLINGS, WS_EX_CLIENTEDGE,
+    WS_GROUP, WS_TABSTOP, WS_VSCROLL,
 };
 use windows::core::{PWSTR, w};
 
@@ -404,10 +404,16 @@ impl Tabs {
             parent,
             WC_TABCONTROLW,
             "",
-            WS_TABSTOP.0,
+            // The pages are its siblings, over it: it does not paint them out.
+            WS_TABSTOP.0 | WS_CLIPSIBLINGS.0,
             0,
             id,
         ))
+    }
+
+    /// A tab control that is already there.
+    pub fn of(control: Hwnd) -> Tabs {
+        Tabs(control)
     }
 
     /// The control.

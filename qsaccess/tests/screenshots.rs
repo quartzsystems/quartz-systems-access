@@ -22,8 +22,6 @@
 
 use std::path::{Path, PathBuf};
 
-#[cfg_attr(windows, allow(unused_imports))]
-use fltk::prelude::*;
 use std::process::ExitCode;
 
 use fltk::window::Window;
@@ -1661,12 +1659,13 @@ fn certs_views() -> Vec<(String, View)> {
         ..System::new("10.1.1.7")
     });
     let state = AppState::new(None, systems, Settings::default()).shared();
-    let list = certs::build(&state, Some(now), Some(142));
-    let computer = certs::build(&state, Some(now), Some(142));
-    computer.tabs.clone().select(certs::TAB_THIS_COMPUTER);
+    // Captures are taken later: the windows have to outlive this.
+    let list = std::mem::ManuallyDrop::new(certs::build(&state, Some(now), Some(142)));
+    let computer = std::mem::ManuallyDrop::new(certs::build(&state, Some(now), Some(142)));
+    computer.select_tab(certs::TAB_THIS_COMPUTER);
     let names = |v: &[&str]| -> Vec<String> { v.iter().map(|s| (*s).to_owned()).collect() };
-    let view = certs::view_dialog(&soon, &names(&["sys1.example.net"]), now);
-    let view_expired = certs::view_dialog(&old, &names(&["10.1.1.7"]), now);
+    let view = certs::view_view(&soon, &names(&["sys1.example.net"]), now);
+    let view_expired = certs::view_view(&old, &names(&["10.1.1.7"]), now);
     let import = SystemsDialog::build(
         "Import Certificate",
         &certs::import_intro(
@@ -1685,20 +1684,14 @@ fn certs_views() -> Vec<(String, View)> {
     })
     .view();
     vec![
-        (
-            "certificate-management".to_owned(),
-            list.window.clone().into(),
-        ),
+        ("certificate-management".to_owned(), list.view()),
         (
             "certificate-management-this-computer".to_owned(),
-            computer.window.clone().into(),
+            computer.view(),
         ),
-        ("certificate-view".to_owned(), view.into()),
-        ("certificate-view-expired".to_owned(), view_expired.into()),
-        (
-            "certificate-import-systems".to_owned(),
-            import.window.clone().into(),
-        ),
+        ("certificate-view".to_owned(), view),
+        ("certificate-view-expired".to_owned(), view_expired),
+        ("certificate-import-systems".to_owned(), import.view()),
         ("certificate-remove".to_owned(), remove),
     ]
 }
