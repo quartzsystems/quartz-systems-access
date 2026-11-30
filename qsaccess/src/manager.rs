@@ -15,6 +15,10 @@
 //! - A click on a column header sorts by it; another click reverses.
 //! - The folders are looked at every five seconds, and the list follows
 //!   files added, changed or removed by anything else.
+//!
+//! What the window does is [`Manager`]'s on every platform; what shows it
+//! is a [`View`]: on Windows a window of the common controls
+//! (`manager_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
@@ -33,7 +37,6 @@ use qsa_config::settings::same_path;
 use qsa_msg::{Message, id};
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::listtable::{Cell as LCell, ListTable};
-use qsa_ui::propdialog::center_on;
 use qsa_ui::statusbar::{Status, StatusLine};
 use qsa_ui::theme::{self, colors};
 use qsa_ui::{Glyph, InputBox, MessageBox};
@@ -289,7 +292,9 @@ pub fn sort(entries: &mut [Entry], col: usize, ascending: bool) {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Req {
+pub(crate) enum Req {
+    /// The selection changed.
+    Selected,
     New,
     Start,
     Edit,
@@ -304,23 +309,128 @@ enum Req {
     Close,
 }
 
+/// The buttons that are on or off together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Group {
+    /// On with any selection: Start, Copy, Delete.
+    Any,
+    /// On with exactly one readable file: Edit, Rename.
+    One,
+    /// On with a removable folder selected: Remove Folder.
+    Folder,
+}
+
+/// What the Session Manager's logic asks of its window.
+pub(crate) trait View {
+    /// The window, as the owner of what it opens.
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    /// Puts it on the screen and raises it.
+    fn show(&self);
+    fn hide(&self);
+    /// Places it in the middle of `parent`, or of the main monitor.
+    fn centre(&self, parent: Option<&dyn Owner>);
+    /// The rows of the list, each with its icon, sorted by `sort` (the
+    /// column and whether ascending), `picks` selected.
+    fn set_rows(
+        &self,
+        rows: Vec<Vec<LCell>>,
+        icons: Vec<Option<Glyph>>,
+        sort: (usize, bool),
+        picks: &[usize],
+    );
+    fn selected_rows(&self) -> Vec<usize>;
+    /// The place in [`Filter::CHOICES`] chosen.
+    fn filter(&self) -> usize;
+    fn set_status(&self, text: &str, status: Status);
+    fn set_enabled(&self, group: Group, on: bool);
+    /// The window as a screenshot view.
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
 /// The Session Manager window.
 pub struct Manager {
-    pub window: Window,
-    pub list: ListTable,
-    filter: fltk::menu::Choice,
-    status: StatusLine,
+    view: Box<dyn View>,
     state: Shared,
     rx: chan::Receiver<Req>,
     entries: RefCell<Vec<Entry>>,
     sort: Cell<(usize, bool)>,
     sig: RefCell<Signature>,
     polled: Cell<Instant>,
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub struct FltkView {
+    pub window: Window,
+    pub list: ListTable,
+    filter: fltk::menu::Choice,
+    status: StatusLine,
     /// Enabled with any selection; with exactly one readable; with a
     /// removable folder selected.
     any: Vec<Switch>,
     one: Vec<Switch>,
     folder: Switch,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        qsa_ui::propdialog::show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn centre(&self, parent: Option<&dyn Owner>) {
+        qsa_ui::propdialog::center_on(&mut self.window.clone(), parent);
+    }
+
+    fn set_rows(
+        &self,
+        rows: Vec<Vec<LCell>>,
+        icons: Vec<Option<Glyph>>,
+        sort: (usize, bool),
+        picks: &[usize],
+    ) {
+        let mut list = self.list.clone();
+        list.set_rows(rows);
+        list.set_icons(icons);
+        list.set_sort(Some(sort));
+        list.select_rows(picks);
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.list.selected_rows()
+    }
+
+    fn filter(&self) -> usize {
+        self.filter.value().max(0) as usize
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn set_enabled(&self, group: Group, on: bool) {
+        match group {
+            Group::Any => self.any.iter().for_each(|s| s.set_enabled(on)),
+            Group::One => self.one.iter().for_each(|s| s.set_enabled(on)),
+            Group::Folder => self.folder.set_enabled(on),
+        }
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 thread_local! {
@@ -330,6 +440,26 @@ thread_local! {
 /// Builds the window without showing it (for screenshots).
 pub fn build(state: &Shared) -> Rc<Manager> {
     let (tx, rx) = chan::channel::<Req>();
+    #[cfg(windows)]
+    let view: Box<dyn View> = crate::manager_win::build(tx);
+    #[cfg(not(windows))]
+    let view: Box<dyn View> = Box::new(build_fltk(tx));
+    let mgr = Rc::new(Manager {
+        view,
+        state: state.clone(),
+        rx,
+        entries: RefCell::new(Vec::new()),
+        sort: Cell::new((0, true)),
+        sig: RefCell::new(Vec::new()),
+        polled: Cell::new(Instant::now()),
+    });
+    mgr.reload(&[]);
+    mgr
+}
+
+/// The window drawn with FLTK; its controls send `tx` their requests.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(tx: chan::Sender<Req>) -> FltkView {
     let m = 10;
     let bw = theme::BUTTON_W + 14;
     let bh = theme::BUTTON_H;
@@ -395,31 +525,16 @@ pub fn build(state: &Shared) -> Rc<Manager> {
         Switch::for_button(&mut rename),
     ];
     let folder = Switch::for_button(&mut remove);
-    let mgr = Rc::new(Manager {
+    list.on_select(move |_| tx.send(Req::Selected));
+    FltkView {
         window,
         list,
         filter,
         status,
-        state: state.clone(),
-        rx,
-        entries: RefCell::new(Vec::new()),
-        sort: Cell::new((0, true)),
-        sig: RefCell::new(Vec::new()),
-        polled: Cell::new(Instant::now()),
         any,
         one,
         folder,
-    });
-    {
-        let me = Rc::downgrade(&mgr);
-        mgr.list.clone().on_select(move |_| {
-            if let Some(m) = me.upgrade() {
-                m.update_buttons();
-            }
-        });
     }
-    mgr.reload(&[]);
-    mgr
 }
 
 /// Shows Session Manager, building it the first time, and raises it.
@@ -430,8 +545,7 @@ pub fn open(state: &Shared, parent: Option<&dyn Owner>) {
         None => {
             let _ = files::sessions_dir();
             let m = build(state);
-            let mut w = m.window.clone();
-            center_on(&mut w, parent);
+            m.view.centre(parent);
             MANAGER.with(|slot| *slot.borrow_mut() = Some(m.clone()));
             // Wakes the event loop so that [`pump`] can look at the folders.
             app::add_timeout3(POLL.as_secs_f64(), |h| {
@@ -442,19 +556,19 @@ pub fn open(state: &Shared, parent: Option<&dyn Owner>) {
             m
         }
     };
-    qsa_ui::propdialog::show_placed(&mut mgr.window.clone());
+    mgr.view.show();
 }
 
 /// Closes Session Manager if it is open.
 pub fn close() {
     if let Some(m) = MANAGER.with(|m| m.borrow_mut().take()) {
-        m.window.clone().hide();
+        m.view.hide();
     }
 }
 
 /// Whether Session Manager is open.
 pub fn shown() -> bool {
-    MANAGER.with(|m| m.borrow().as_ref().is_some_and(|m| m.window.shown()))
+    MANAGER.with(|m| m.borrow().as_ref().is_some_and(|m| m.view.shown()))
 }
 
 /// Handles Session Manager's requests, and looks at the folders when it is
@@ -466,7 +580,7 @@ pub fn pump() {
     while let Some(r) = mgr.rx.recv() {
         mgr.handle(r);
     }
-    if !mgr.window.shown() {
+    if !mgr.view.shown() {
         MANAGER.with(|m| *m.borrow_mut() = None);
         return;
     }
@@ -476,10 +590,15 @@ pub fn pump() {
 }
 
 impl Manager {
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+
     /// The selected entries.
     fn selected(&self) -> Vec<Entry> {
         let e = self.entries.borrow();
-        self.list
+        self.view
             .selected_rows()
             .into_iter()
             .filter_map(|i| e.get(i).cloned())
@@ -488,19 +607,15 @@ impl Manager {
 
     fn update_buttons(&self) {
         let sel = self.selected();
-        for s in &self.any {
-            s.set_enabled(!sel.is_empty());
-        }
+        self.view.set_enabled(Group::Any, !sel.is_empty());
         let one = sel.len() == 1 && sel[0].file.is_ok();
-        for s in &self.one {
-            s.set_enabled(one);
-        }
+        self.view.set_enabled(Group::One, one);
         let default = qsa_config::store::default_sessions_dir();
         let removable = !sel.is_empty()
             && sel
                 .iter()
                 .all(|e| default.as_deref().is_none_or(|d| !same_path(d, &e.folder)));
-        self.folder.set_enabled(removable);
+        self.view.set_enabled(Group::Folder, removable);
     }
 
     /// Reads the folders again and redraws, keeping the selection (by path)
@@ -521,7 +636,7 @@ impl Manager {
     /// Shows `entries` (sorted here), selecting those in `keep`.
     pub fn show(&self, mut entries: Vec<Entry>, keep: &[PathBuf], folder_count: usize) {
         let filter = Filter::CHOICES
-            .get(self.filter.value().max(0) as usize)
+            .get(self.view.filter())
             .map_or(Filter::All, |(f, _)| *f);
         entries.retain(|e| filter.admits(e));
         let (col, asc) = self.sort.get();
@@ -536,18 +651,14 @@ impl Manager {
             .collect();
         let n = entries.len();
         *self.entries.borrow_mut() = entries;
-        let mut list = self.list.clone();
-        list.set_rows(rows);
-        list.set_icons(icons);
-        list.set_sort(Some((col, asc)));
-        list.select_rows(&picks);
+        self.view.set_rows(rows, icons, (col, asc), &picks);
         self.update_buttons();
         let text = format!(
             "{n} session{} in {folder_count} folder{}",
             if n == 1 { "" } else { "s" },
             if folder_count == 1 { "" } else { "s" }
         );
-        self.status.clone().set(&text, Status::Neutral);
+        self.view.set_status(&text, Status::Neutral);
     }
 
     /// Reloads if anything in the folders has changed.
@@ -566,15 +677,15 @@ impl Manager {
         } else {
             Status::Neutral
         };
-        self.status.clone().set(&m.to_string(), s);
+        self.view.set_status(&m.to_string(), s);
     }
 
     fn error(&self, text: &str) {
         crate::log!("Session Manager: {text}");
-        self.status.clone().set(text, Status::Error);
+        self.view.set_status(text, Status::Error);
         MessageBox::new("Session Manager", text)
             .glyph(Glyph::Cross)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
     }
 
     fn save_settings(&self) {
@@ -600,7 +711,8 @@ impl Manager {
                 self.reload(&[]);
             }
             Req::Filter => self.reload(&[]),
-            Req::Close => self.window.clone().hide(),
+            Req::Close => self.view.hide(),
+            Req::Selected => self.update_buttons(),
         }
     }
 
@@ -609,9 +721,9 @@ impl Manager {
         let sel = self.selected();
         for e in &sel {
             if e.printer() {
-                crate::printer::open_file(&self.state, &e.path, Some(&self.window));
+                crate::printer::open_file(&self.state, &e.path, Some(self.view.owner()));
             } else {
-                crate::session::open_file(&self.state, &e.path, Some(&self.window));
+                crate::session::open_file(&self.state, &e.path, Some(self.view.owner()));
             }
         }
         if !sel.is_empty() {
@@ -623,7 +735,7 @@ impl Manager {
     fn new_session(&self) {
         let kind = MessageBox::new("New Session", "Which kind of session do you want to make?")
             .buttons(&["Display...", "Printer...", "Cancel"], 0, 2)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
         match kind {
             0 => self.new_display(),
             1 => self.new_printer(),
@@ -637,7 +749,8 @@ impl Manager {
             return;
         }
         let system = self.state.borrow().settings.last_system.clone();
-        let Some(f) = crate::printer::start::run(Some(&self.window), &self.state, Some(&system))
+        let Some(f) =
+            crate::printer::start::run(Some(self.view.owner()), &self.state, Some(&system))
         else {
             return;
         };
@@ -680,7 +793,7 @@ impl Manager {
         f.keymap = keymap;
         let version = crate::qap::version_of(&self.state, &system.name, false);
         let Some(p) = props::edit(
-            Some(&self.window),
+            Some(self.view.owner()),
             "New Session",
             &props::Props::from_file(&f),
             &systems,
@@ -712,7 +825,7 @@ impl Manager {
             &format!("{} already exists. Replace it?", path.display()),
         )
         .buttons(&["Replace", "Cancel"], 1, 1)
-        .run(Some(&self.window))
+        .run(Some(self.view.owner()))
             == 0
     }
 
@@ -739,7 +852,7 @@ impl Manager {
         let mut f = match &e.file {
             Ok(Doc::Display(f)) => f.clone(),
             Ok(Doc::Printer(f)) => {
-                if let Some(changed) = crate::printer::settings::run(Some(&self.window), f) {
+                if let Some(changed) = crate::printer::settings::run(Some(self.view.owner()), f) {
                     self.write(&Doc::Printer(changed), &e.path);
                     self.reload(&[]);
                 }
@@ -754,7 +867,7 @@ impl Manager {
         let title = format!("Session Properties - {}", e.title());
         let version = crate::qap::version_of(&self.state, &f.system.name, f.system.tls);
         let Some(p) = props::edit(
-            Some(&self.window),
+            Some(self.view.owner()),
             &title,
             &props::Props::from_file(&f),
             &systems,
@@ -823,7 +936,7 @@ impl Manager {
         let Ok(mut f) = e.file.clone() else { return };
         let Some(title) = InputBox::new("Rename Session", "New title:")
             .value(&e.title())
-            .run(Some(&self.window))
+            .run(Some(self.view.owner()))
         else {
             return;
         };
@@ -879,7 +992,7 @@ impl Manager {
         )
         .glyph(Glyph::Cross)
         .buttons(&["Delete", "Cancel"], 1, 1)
-        .run(Some(&self.window));
+        .run(Some(self.view.owner()));
         if answer != 0 {
             return;
         }
@@ -906,7 +1019,7 @@ impl Manager {
         };
         let dir = std::path::absolute(&dir).unwrap_or(dir);
         if folders(&self.state).iter().any(|d| same_path(d, &dir)) {
-            self.status.clone().set(
+            self.view.set_status(
                 &format!("{} is already listed.", dir.display()),
                 Status::Neutral,
             );
@@ -937,9 +1050,8 @@ impl Manager {
             }
         }
         if removed.is_empty() {
-            self.status
-                .clone()
-                .set("The Sessions folder is always listed.", Status::Error);
+            self.view
+                .set_status("The Sessions folder is always listed.", Status::Error);
             return;
         }
         self.save_settings();

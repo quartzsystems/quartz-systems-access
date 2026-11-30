@@ -20,6 +20,8 @@ pub mod mainwin;
 #[cfg(windows)]
 mod mainwin_win;
 pub mod manager;
+#[cfg(windows)]
+mod manager_win;
 pub mod messages;
 pub mod open;
 pub mod printer;

@@ -50,6 +50,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   Messages) and the system's status. A task the system's QAP version
   cannot do is dimmed, as before; the reason is no longer a tooltip on the
   link, and the task says it when chosen from the Actions menu.
+- Windows: Session Manager is a window of the common controls, with the
+  same list (several rows at once, each kind's icon, sorting by a click on
+  a header), Show filter, buttons and status line.
 - Windows: Run Command is a window of the common controls, with the same
   command line (Cascadia Mono; Up and Down recall, F4 prompts, Enter runs),
   buttons, job line, results and status line. The Prompt dialog it opens
@@ -103,6 +106,7 @@ each crate's name. Breaking changes are marked **Breaking**.
   `DialogTemplate::note` (static text with an id that wraps);
   `controls::link`, `controls::rule`, `controls::canvas`,
   `controls::status_text`; `Key::Up`, `Key::Down`; `Font::with_face`;
+  `ListView::create_multi`, `selected_rows` and `select_rows`;
   `Event::StatusClick`;
   `Canvas::text` and `Canvas::program_icon`; `Font::bold`; `Menu::choose`
   (a popup menu that returns the command); a page's Apply may

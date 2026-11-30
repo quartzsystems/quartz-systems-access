@@ -117,7 +117,7 @@ fn certificate() -> Window {
 
 /// Session Manager showing a fixed set of files (none ever used, so the
 /// time zone does not matter).
-fn session_manager(state: &Shared) -> Window {
+fn session_manager(state: &Shared) -> View {
     use qsa_config::qsd::SessionFile;
     use qsaccess::manager::{self, Doc, Entry};
     let dir = std::path::PathBuf::from("/home/user/Documents/QS400 Access for Desktop/Sessions");
@@ -157,7 +157,7 @@ fn session_manager(state: &Shared) -> Window {
     let m = manager::build(state);
     let pick = [dir.join("Payroll.qsd"), dir.join("Office output.qsp")];
     m.show(entries, &pick, 1);
-    m.window.clone()
+    m.view()
 }
 
 /// Session Properties for a session of sys1.
@@ -1781,7 +1781,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push(("certificate".to_owned(), certificate().into()));
     out.push(("message-long-path".to_owned(), long_path_message()));
-    out.push(("session-manager".to_owned(), session_manager(state).into()));
+    out.push(("session-manager".to_owned(), session_manager(state)));
     out.push((
         "session-properties-general".to_owned(),
         session_properties(state, 0),

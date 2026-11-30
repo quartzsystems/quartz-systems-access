@@ -81,7 +81,17 @@ pub struct ListView(pub(crate) Hwnd);
 impl ListView {
     /// Makes a list view in `parent`, with no columns and no rows.
     pub fn create(parent: Hwnd, id: u16) -> ListView {
-        let style = LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHOWSELALWAYS;
+        ListView::create_with(parent, id, LVS_SINGLESEL)
+    }
+
+    /// As [`ListView::create`], with any number of rows selected at once
+    /// (Ctrl and Shift with a click, as everywhere).
+    pub fn create_multi(parent: Hwnd, id: u16) -> ListView {
+        ListView::create_with(parent, id, 0)
+    }
+
+    fn create_with(parent: Hwnd, id: u16, single: u32) -> ListView {
+        let style = LVS_REPORT | LVS_OWNERDATA | single | LVS_SHOWSELALWAYS;
         let list = Window::control(
             parent,
             WC_LISTVIEWW,
@@ -259,6 +269,39 @@ impl ListView {
             .0
             .send(LVM_GETNEXTITEM, usize::MAX, LVNI_SELECTED as isize);
         usize::try_from(row).ok()
+    }
+
+    /// Every selected row, in order.
+    pub fn selected_rows(self) -> Vec<usize> {
+        let mut out = Vec::new();
+        let mut from = usize::MAX;
+        loop {
+            let row = self.0.send(LVM_GETNEXTITEM, from, LVNI_SELECTED as isize);
+            let Ok(row) = usize::try_from(row) else {
+                return out;
+            };
+            out.push(row);
+            from = row;
+        }
+    }
+
+    /// Selects exactly `rows`, the first of them focused and in view.
+    pub fn select_rows(self, rows: &[usize]) {
+        self.select(rows.first().copied());
+        let selected = LIST_VIEW_ITEM_STATE_FLAGS(LVIS_SELECTED.0);
+        let mut item = LVITEMW {
+            stateMask: selected,
+            state: selected,
+            ..LVITEMW::default()
+        };
+        for row in rows.iter().skip(1) {
+            // The structure is valid for the length of the call.
+            self.0
+                .send(LVM_SETITEMSTATE, *row, (&raw mut item) as isize);
+        }
+        if let Some(first) = rows.first() {
+            self.ensure_visible(*first);
+        }
     }
 
     /// Selects a row and gives it the focus within the list, or with
