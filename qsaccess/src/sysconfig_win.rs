@@ -31,7 +31,7 @@ const EXPORT: u16 = 106;
 const STATUS: u16 = 107;
 
 /// Each column's width in dialog units, in the order of [`COLUMNS`].
-const WIDTHS: [i32; 4] = [96, 124, 28, 56];
+const WIDTHS: [i32; 4] = [82, 106, 26, 60];
 
 fn template() -> DialogTemplate {
     let (w, h) = (354, 190);
