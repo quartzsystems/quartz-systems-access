@@ -235,6 +235,9 @@ impl PageHandler {
             }
             colour.select(COLOURS.iter().position(|(c, _)| *c == p.color));
             controls::set_checked(page.item(AUTO_CONNECT), p.auto_connect);
+            // The reason automatic sign-on is off is grey, as the box above
+            // it is: a disabled static, on the page's own background.
+            page.item(WHY).set_enabled(false);
             self.auto_sign_on(page);
         } else {
             controls::set_checked(page.item(HOT_ON), p.hotspots.enabled);
@@ -319,12 +322,6 @@ impl Handler for PageHandler {
                     self.edited(page, id);
                 }
                 Reply::Default
-            }
-            // The reason automatic sign-on is off is in the disabled text's
-            // colour, as the box above it is.
-            Event::StaticColour { id: WHY, colour } => {
-                *colour = Some(qsa_win32::metrics::gray_text());
-                Reply::Handled
             }
             Event::Apply => self.apply(page),
             Event::Help => {

@@ -336,11 +336,10 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `main`, `main-messages-waiting`, `system-configurations`:
   windows of the common controls.
-- Windows only: `properties-general`, `properties-connection`,
-  `properties-ports`, `properties-security`, and the Session Properties
-  views (`session-properties-general`, `session-properties-hotspots`,
-  `session-properties-auto-sign-on`, `session-properties-auto-sign-on-disabled`),
-  `ifs-properties`, `ifs-properties-link`: property sheets of the common controls.
+- Windows only: `session-properties-general`,
+  `session-properties-auto-sign-on`, `session-properties-auto-sign-on-disabled`,
+  `ifs-properties`, `ifs-properties-link`: property sheets of the common
+  controls, their grey notes disabled statics.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

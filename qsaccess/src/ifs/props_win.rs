@@ -113,15 +113,14 @@ impl Handler for General {
         match event {
             Event::InitDialog => {
                 page.item(NAME).set_text(&self.name);
+                // The note is grey: a disabled static, on the page's own
+                // background.
+                page.item(NOTE).set_enabled(false);
                 Reply::Default
             }
             Event::Command { id: NAME, code } if code == qsa_win32::code::EDIT_CHANGE => {
                 page.page_changed();
                 Reply::Default
-            }
-            Event::StaticColour { id: NOTE, colour } => {
-                *colour = Some(qsa_win32::metrics::gray_text());
-                Reply::Handled
             }
             Event::Apply => self.apply(page),
             Event::Help => {
