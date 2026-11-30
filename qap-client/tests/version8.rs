@@ -64,9 +64,9 @@ fn the_desktop_app_still_agrees_version_6() {
     assert_eq!(c.version(), Some(6));
     let h = c.hello().unwrap();
     assert!(!h.services.contains(&Service::Develop) && !h.services.contains(&Service::Jobs));
-    // Asked for, the system's newest.
+    // Asked for, the system's newest: the version qap-proto defines.
     let c = v8(&s);
-    assert_eq!(c.version(), Some(9));
+    assert_eq!(c.version(), Some(qap_client::proto::VERSION));
     assert!(c.hello().unwrap().services.contains(&Service::Develop));
 }
 

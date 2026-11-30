@@ -75,9 +75,9 @@ fn an_untrusted_certificate_goes_to_the_trust_flow() {
 fn version_mismatch() {
     let s = start(cfg());
     let mut t = s.target();
-    // The server speaks versions 1 to 9.
-    t.options.min_version = 10;
-    t.options.max_version = 12;
+    // Versions beyond the highest the server speaks (qap-proto's).
+    t.options.min_version = qap_client::proto::VERSION + 1;
+    t.options.max_version = qap_client::proto::VERSION + 3;
     let e = Connection::open(&t).unwrap_err();
     assert_eq!(e.status(), Some(Status::VersionUnsupported), "{e:?}");
     until("the server to close", || {

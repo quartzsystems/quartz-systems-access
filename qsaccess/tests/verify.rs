@@ -220,13 +220,17 @@ fn a_version_the_server_does_not_speak() {
     let s = start(cfg());
     let (_l, port) = telnet();
     let mut p = plan(&s, port, None);
-    p.target.options.min_version = 10;
-    p.target.options.max_version = 11;
+    // Versions beyond the highest the server speaks (qap-proto's).
+    let (low, high) = (qap_client::proto::VERSION + 1, qap_client::proto::VERSION + 2);
+    p.target.options.min_version = low;
+    p.target.options.max_version = high;
     let r = run(&p);
     let o = result(&r, Check::Hello);
     assert_eq!(failed_id(o), id::QAP_VERSION_UNSUPPORTED);
     assert_eq!(
         o.detail(),
-        "QAD4055: QAP server on 127.0.0.1 supports none of protocol versions 10 to 11."
+        format!(
+            "QAD4055: QAP server on 127.0.0.1 supports none of protocol versions {low} to {high}."
+        )
     );
 }
