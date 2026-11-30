@@ -338,7 +338,7 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `printer-settings`, `messages-options`, `messages-options-not-authorized`,
   `printer-output-move`, `printer-output-delete`, `printer-output-properties`,
   `printer-output-summary`, `output-queues`, `send-message`,
-  `send-message-waiting`, `send-message-replied`: windows of the common
+  `send-message-waiting`, `send-message-reply`: windows of the common
   controls.
 
 The main window and the installer's pages show the release, so they wait for
