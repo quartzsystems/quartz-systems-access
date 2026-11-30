@@ -334,7 +334,7 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `run-command`, `run-command-results`, `session-manager`,
+- Windows only: `session-manager`,
   `printer-settings`, `messages-options`, `messages-options-not-authorized`,
   `printer-output-move`, `printer-output-delete`, `printer-output-properties`,
   `printer-output-summary`: windows of the common controls.
