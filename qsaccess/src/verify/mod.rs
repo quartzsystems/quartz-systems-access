@@ -8,8 +8,15 @@
 //! goes through the untrusted-certificate flow, and the checks run again if
 //! it is trusted. The test sign-on is optional and real: the dialog says
 //! that a failed one counts toward `QMAXSIGN` and is audited.
+//!
+//! On Windows the dialog is one of the common controls (`native`);
+//! elsewhere it is drawn with FLTK ([`build`]). Both start the checks with
+//! [`spawn`], offer trust with [`trust`] and show a row's messages with
+//! [`details`].
 
 pub mod checks;
+#[cfg(windows)]
+mod native;
 
 use qsa_ui::Owner;
 use std::sync::mpsc;
@@ -28,6 +35,7 @@ use qsa_ui::controls::{self, Switch};
 use qsa_ui::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
 use qsa_ui::listtable::{Cell, ListTable};
 use qsa_ui::msgdetails;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
 use qsa_ui::statusbar::{Status, StatusLine};
 use qsa_ui::theme::{self, colors};
@@ -48,6 +56,7 @@ pub const SIGN_ON_WARNING: &str = "The test sign-on is a real sign-on, signed of
     A failed one counts toward the system's limit of sign-on attempts (QMAXSIGN), which \
     can disable the profile, and is audited like any sign-on.";
 
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
     Verify,
@@ -56,6 +65,7 @@ enum Request {
 }
 
 /// The dialog's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct VerifyDialog {
     pub window: Window,
     pub list: ListTable,
@@ -163,7 +173,7 @@ pub fn build(system: &System, results: &[(Check, Outcome)]) -> VerifyDialog {
     d
 }
 
-fn shown(m: &qsa_msg::Message) -> Status {
+pub(crate) fn shown(m: &qsa_msg::Message) -> Status {
     if m.kind() == Kind::Error {
         Status::Error
     } else {
@@ -173,9 +183,30 @@ fn shown(m: &qsa_msg::Message) -> Status {
 
 /// Opens Verify Connection for `system` and runs it until closed.
 pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
-    let Some(mut sys) = state.borrow().systems.get(system).cloned() else {
+    let Some(sys) = state.borrow().systems.get(system).cloned() else {
         return;
     };
+    #[cfg(windows)]
+    native::run(parent, state, sys);
+    #[cfg(not(windows))]
+    run_fltk(parent, state, sys);
+}
+
+/// The dialog for `system` showing `results`, as a screenshot view: on
+/// Windows the dialog of the common controls, elsewhere the FLTK window.
+pub fn view(system: &System, results: &[(Check, Outcome)]) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(system, results)
+    }
+    #[cfg(not(windows))]
+    {
+        build(system, results).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn run_fltk(parent: Option<&dyn Owner>, state: &Shared, mut sys: System) {
     let (mut d, rx) = build_with(&sys);
     center_on(&mut d.window, parent);
     show_placed(&mut d.window);
@@ -199,7 +230,10 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
                 let m = checks::summary(&sys.name, &results);
                 crate::log!("{m}");
                 d.status.set(&m.to_string(), shown(&m));
-                if trust(&d, state, &sys.name, &results) {
+                let mut status = d.status.clone();
+                if trust(&d.window, state, &sys.name, &results, |m| {
+                    status.set(&m.to_string(), Status::Neutral)
+                }) {
                     // Run again with the certificate trusted.
                     if let Some(s) = state.borrow().systems.get(&sys.name) {
                         sys = s.clone();
@@ -213,7 +247,12 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
             Some(Request::Verify) if running.is_none() => {
                 running = Some(start(&mut d, &sys, &mut results));
             }
-            Some(Request::Details) => details(&d, &results),
+            Some(Request::Details) => {
+                let check = d.list.selected().and_then(|i| Check::ALL.get(i));
+                if let Some(c) = check {
+                    details(&d.window, *c, &results);
+                }
+            }
             _ => {}
         }
     }
@@ -221,6 +260,7 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
 }
 
 /// Starts the checks on their own thread.
+#[cfg(not(windows))]
 fn start(
     d: &mut VerifyDialog,
     sys: &System,
@@ -236,6 +276,15 @@ fn start(
     let user = d.user.value().trim().to_owned();
     let sign_on = (!user.is_empty()).then(|| (user, Secret::new(d.password.value())));
     d.password.set_value("");
+    spawn(sys, sign_on)
+}
+
+/// Runs the checks of `sys` on their own thread, with the test sign-on
+/// when there is one; each result arrives as it is known.
+pub(crate) fn spawn(
+    sys: &System,
+    sign_on: Option<(String, Secret)>,
+) -> mpsc::Receiver<(Check, Outcome)> {
     let plan = Plan::for_system(sys, sign_on);
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -253,9 +302,15 @@ fn start(
     rx
 }
 
-/// Offers to trust each certificate that was not trusted; true when one
-/// was.
-fn trust(d: &VerifyDialog, state: &Shared, system: &str, results: &[(Check, Outcome)]) -> bool {
+/// Offers to trust each certificate that was not trusted, over `owner`,
+/// telling `report` how it goes; true when one was.
+pub(crate) fn trust(
+    owner: &dyn Owner,
+    state: &Shared,
+    system: &str,
+    results: &[(Check, Outcome)],
+    mut report: impl FnMut(&qsa_msg::Message),
+) -> bool {
     let mut trusted = false;
     let mut seen: Vec<&[u8]> = Vec::new();
     for (_, o) in results {
@@ -269,32 +324,29 @@ fn trust(d: &VerifyDialog, state: &Shared, system: &str, results: &[(Check, Outc
             continue;
         }
         seen.push(&u.certificate);
-        let mut status = d.status.clone();
         trusted |= crate::trust::ask_and_trust(
-            Some(&d.window),
+            Some(owner),
             state,
             system,
             &u.reason,
             &u.info,
             &u.certificate,
-            |m| status.set(&m.to_string(), Status::Neutral),
+            &mut report,
         );
     }
     trusted
 }
 
-/// The selected row's messages: the system's as sent, or this program's.
-fn details(d: &VerifyDialog, results: &[(Check, Outcome)]) {
-    let Some(check) = d.list.selected().and_then(|i| Check::ALL.get(i)) else {
-        return;
-    };
-    let parent = Some(&d.window as &dyn Owner);
+/// `check`'s messages, over `owner`: the system's as sent, or this
+/// program's.
+pub(crate) fn details(owner: &dyn Owner, check: Check, results: &[(Check, Outcome)]) {
+    let parent = Some(owner);
     if let Some((
         _,
         Outcome::Failed {
             message, server, ..
         },
-    )) = results.iter().find(|(c, _)| c == check)
+    )) = results.iter().find(|(c, _)| *c == check)
     {
         match server {
             Some(sm) => {

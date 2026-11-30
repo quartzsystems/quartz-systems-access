@@ -226,7 +226,7 @@ fn long_path_message() -> View {
 
 /// Verify Connection for sys1 after a run: Telnet's TLS certificate not
 /// trusted, the rest passed, no test sign-on.
-fn verify(state: &Shared) -> Window {
+fn verify(state: &Shared) -> View {
     use qsaccess::verify::checks::{Check, Outcome};
     let sys = state
         .borrow()
@@ -263,7 +263,7 @@ fn verify(state: &Shared) -> Window {
             Outcome::Skipped("Not tested: no user ID entered.".into()),
         ),
     ];
-    qsaccess::verify::build(&sys, &results).window
+    qsaccess::verify::view(&sys, &results)
 }
 
 /// A refusal from the system's password validation program, as sent.
@@ -1872,7 +1872,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
             .value("Payroll - sys1")
             .view(),
     ));
-    out.push(("verify-connection".to_owned(), verify(state).into()));
+    out.push(("verify-connection".to_owned(), verify(state)));
     out.push((
         "run-command".to_owned(),
         qsaccess::runcmd::build("sys1.example.net", "", None, &[], None)
