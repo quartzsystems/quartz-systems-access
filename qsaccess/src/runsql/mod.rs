@@ -43,8 +43,14 @@
 //! The connection's work runs on its own thread ([`worker`]); a repeating
 //! timeout takes its events into the window, which never waits on the
 //! network.
+//!
+//! What the window does is [`RunSql`]'s on every platform; what shows it is
+//! a [`View`]: on Windows a window of the common controls (`win`),
+//! elsewhere FLTK's ([`FltkView`]).
 
 pub mod script;
+#[cfg(windows)]
+mod win;
 pub mod worker;
 
 use qsa_ui::Owner;
@@ -150,39 +156,414 @@ pub enum Act {
 /// A result as a screenshot shows it: its columns, rows and how it stands.
 pub type ShownResult = (Vec<Column>, Vec<Vec<SqlValue>>, Standing);
 
-/// A result tab's widgets and rows.
+/// A result: its columns, the rows as the system sent them (for copy and
+/// export) and how it stands. Its page is the one after its place: the
+/// Messages page is the first.
 struct ResultTab {
-    list: ListTable,
     columns: Vec<Column>,
-    /// The rows as the system sent them, for copy and export.
     rows: Vec<Vec<SqlValue>>,
     standing: Standing,
+}
+
+/// Which of the window's buttons are on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Buttons {
+    pub commit: bool,
+    pub rollback: bool,
+    pub run: bool,
+    pub cancel: bool,
+    pub run_all: bool,
+}
+
+/// A result's column as its list shows it: the title, the width at 96 DPI
+/// and the heading's tip.
+pub(crate) type ResultColumn = (String, i32, String);
+
+/// What the logic asks of the window. A result is named by its place among
+/// the results; a page by its place among the tabs (Messages the first).
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn title(&self) -> String;
+    fn set_title(&self, text: &str);
+    /// The script, its lines ending in `\n`.
+    fn script(&self) -> String;
+    fn set_script(&self, text: &str);
+    /// The selection, as byte offsets in [`View::script`], when there is
+    /// one.
+    fn selection(&self) -> Option<(usize, usize)>;
+    /// The cursor, as a byte offset in [`View::script`].
+    fn cursor(&self) -> usize;
+    /// The cursor's line and column, from 1.
+    fn cursor_line_col(&self) -> (usize, usize);
+    /// Puts `text` in the script at the cursor, and the focus there.
+    fn insert(&self, text: &str);
+    fn focus_script(&self);
+    fn set_buttons(&self, b: Buttons);
+    /// The options row: the commit level's place, the naming's, and the
+    /// schema.
+    fn set_options(&self, level: usize, naming: usize, schema: &str);
+    fn options(&self) -> (usize, usize, String);
+    /// The schemas offered; what is typed stays.
+    fn set_schemas(&self, names: &[String]);
+    fn add_message(&self, row: Vec<Cell>);
+    fn selected_message(&self) -> Option<usize>;
+    /// Every result page goes, and the messages with them.
+    fn clear(&self);
+    /// A page for the next result, titled `title`, shown.
+    fn add_result(&self, title: &str, columns: &[ResultColumn]);
+    fn append_rows(&self, result: usize, rows: Vec<Vec<Cell>>);
+    fn set_rows(&self, result: usize, rows: Vec<Vec<Cell>>);
+    fn set_result_info(&self, result: usize, text: &str);
+    fn set_result_title(&self, result: usize, text: &str);
+    /// Fetch More and Fetch All on or off.
+    fn set_fetch(&self, result: usize, on: bool);
+    fn page(&self) -> usize;
+    fn select_page(&self, page: usize);
+    fn selected_row(&self, result: usize) -> Option<usize>;
+    /// The column last clicked in a result.
+    fn clicked_column(&self, result: usize) -> usize;
+    fn message_text(&self) -> String;
+    fn set_message(&self, text: &str, status: Status);
+    fn set_position(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    /// File > Recent Scripts, as the paths show.
+    fn set_recent(&self, paths: &[String]);
+    /// Options > Show CCSID 65535 Data as Text, with the job's CCSID.
+    fn set_bit_data(&self, on: bool, ccsid: u16);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// A result page's widgets, drawn with FLTK.
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkResult {
+    list: ListTable,
     more: Button,
     all: Button,
     info: Frame,
-    /// Its page in the tabs.
-    page: usize,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
     menu: MenuBar,
-    pub editor: TextEditor,
-    pub buffer: TextBuffer,
-    pub schema: InputChoice,
-    pub naming: Choice,
-    pub commit_level: Choice,
+    editor: TextEditor,
+    buffer: TextBuffer,
+    schema: InputChoice,
+    naming: Choice,
+    commit_level: Choice,
     commit: Button,
     rollback: Button,
     run: Button,
     cancel: Button,
     run_all: Button,
-    pub tabs: Tabs,
-    pub messages: ListTable,
-    pub message: Panel,
-    pub position: Panel,
-    pub status: Panel,
+    tabs: Tabs,
+    messages: ListTable,
+    message: Panel,
+    position: Panel,
+    status: Panel,
+    results: RefCell<Vec<FltkResult>>,
+    tx: chan::Sender<Act>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn title(&self) -> String {
+        self.window.label()
+    }
+
+    fn set_title(&self, text: &str) {
+        self.window.clone().set_label(text);
+    }
+
+    fn script(&self) -> String {
+        self.buffer.text()
+    }
+
+    fn set_script(&self, text: &str) {
+        self.buffer.clone().set_text(text);
+    }
+
+    fn selection(&self) -> Option<(usize, usize)> {
+        match self.buffer.selection_position() {
+            Some((a, b)) if a != b => Some((
+                usize::try_from(a).unwrap_or(0),
+                usize::try_from(b).unwrap_or(0),
+            )),
+            _ => None,
+        }
+    }
+
+    fn cursor(&self) -> usize {
+        usize::try_from(self.editor.insert_position()).unwrap_or(0)
+    }
+
+    fn cursor_line_col(&self) -> (usize, usize) {
+        let pos = self.editor.insert_position();
+        let buf = &self.buffer;
+        let line = buf.count_lines(0, pos) + 1;
+        let start = buf.line_start(pos);
+        let col = buf.text_range(start, pos).map_or(0, |t| t.chars().count()) + 1;
+        (usize::try_from(line).unwrap_or(1), col)
+    }
+
+    fn insert(&self, text: &str) {
+        let mut e = self.editor.clone();
+        e.insert(text);
+        let _ = e.take_focus();
+    }
+
+    fn focus_script(&self) {
+        let _ = self.editor.clone().take_focus();
+    }
+
+    fn set_buttons(&self, b: Buttons) {
+        for (w, on) in [
+            (&self.commit, b.commit),
+            (&self.rollback, b.rollback),
+            (&self.run, b.run),
+            (&self.cancel, b.cancel),
+            (&self.run_all, b.run_all),
+        ] {
+            let mut w = w.clone();
+            if on {
+                w.activate();
+            } else {
+                w.deactivate();
+            }
+        }
+    }
+
+    fn set_options(&self, level: usize, naming: usize, schema: &str) {
+        self.commit_level.clone().set_value(level as i32);
+        self.naming.clone().set_value(naming as i32);
+        self.schema.clone().set_value(schema);
+    }
+
+    fn options(&self) -> (usize, usize, String) {
+        (
+            usize::try_from(self.commit_level.value()).unwrap_or(0),
+            usize::try_from(self.naming.value()).unwrap_or(0),
+            self.schema.value().unwrap_or_default(),
+        )
+    }
+
+    fn set_schemas(&self, names: &[String]) {
+        let mut c = self.schema.clone();
+        let keep = c.value().unwrap_or_default();
+        c.clear();
+        for n in names {
+            c.add(&menu_text(n));
+        }
+        c.set_value(&keep);
+    }
+
+    fn add_message(&self, row: Vec<Cell>) {
+        self.messages.clone().append_rows(vec![row]);
+    }
+
+    fn selected_message(&self) -> Option<usize> {
+        self.messages.selected()
+    }
+
+    fn clear(&self) {
+        self.tabs.clone().truncate(1);
+        self.messages.clone().set_rows(Vec::new());
+        self.results.borrow_mut().clear();
+    }
+
+    fn add_result(&self, title: &str, columns: &[ResultColumn]) {
+        let cols: Vec<(&str, i32)> = columns.iter().map(|(t, w, _)| (t.as_str(), *w)).collect();
+        let tips: Vec<Option<String>> = columns.iter().map(|(_, _, t)| Some(t.clone())).collect();
+        let tx = self.tx;
+        let mut parts = None;
+        let mut tabs = self.tabs.clone();
+        let page = tabs.len();
+        tabs.add_page(title, |r| {
+            let bh = theme::BUTTON_H;
+            let mut list = ListTable::new(r.x, r.y, r.w, r.h - bh - 6, &cols);
+            list.set_header_tooltips(&tips);
+            list.on_context(move |row| {
+                if row.is_none() {
+                    return;
+                }
+                let items = [("Copy Cell", Act::CopyCell), ("Copy Row", Act::CopyRow)];
+                let labels: Vec<&str> = items.iter().map(|(l, _)| *l).collect();
+                if let Some(item) = MenuItem::new(&labels).popup(app::event_x(), app::event_y())
+                    && let Some((_, a)) = items
+                        .iter()
+                        .find(|(l, _)| item.label().as_deref() == Some(*l))
+                {
+                    tx.send(*a);
+                }
+            });
+            let by = r.y + r.h - bh;
+            let mut more = controls::button(r.x, by, theme::BUTTON_W + 10, bh, "Fetch More");
+            more.emit_to(tx, Act::FetchMore);
+            let mut all = controls::button(
+                r.x + theme::BUTTON_W + 16,
+                by,
+                theme::BUTTON_W,
+                bh,
+                "Fetch All",
+            );
+            all.emit_to(tx, Act::FetchAll);
+            let mut info = Frame::new(
+                r.x + 2 * theme::BUTTON_W + 30,
+                by,
+                r.w - 2 * theme::BUTTON_W - 30,
+                bh,
+                None,
+            );
+            info.set_align(Align::Left | Align::Inside);
+            info.set_label_size(theme::UI_SIZE);
+            parts = Some(FltkResult {
+                list,
+                more,
+                all,
+                info,
+            });
+        });
+        tabs.select(page);
+        self.results
+            .borrow_mut()
+            .push(parts.expect("the result page is built"));
+    }
+
+    fn append_rows(&self, result: usize, rows: Vec<Vec<Cell>>) {
+        if let Some(r) = self.results.borrow().get(result) {
+            r.list.clone().append_rows(rows);
+        }
+    }
+
+    fn set_rows(&self, result: usize, rows: Vec<Vec<Cell>>) {
+        if let Some(r) = self.results.borrow().get(result) {
+            r.list.clone().set_rows(rows);
+        }
+    }
+
+    fn set_result_info(&self, result: usize, text: &str) {
+        if let Some(r) = self.results.borrow().get(result) {
+            let mut i = r.info.clone();
+            i.set_label(text);
+            i.redraw();
+        }
+    }
+
+    fn set_result_title(&self, result: usize, text: &str) {
+        self.tabs.clone().set_title(result + 1, text);
+    }
+
+    fn set_fetch(&self, result: usize, on: bool) {
+        if let Some(r) = self.results.borrow().get(result) {
+            for b in [&r.more, &r.all] {
+                let mut b = b.clone();
+                if on {
+                    b.activate();
+                } else {
+                    b.deactivate();
+                }
+            }
+        }
+    }
+
+    fn page(&self) -> usize {
+        self.tabs.current()
+    }
+
+    fn select_page(&self, page: usize) {
+        self.tabs.clone().select(page);
+    }
+
+    fn selected_row(&self, result: usize) -> Option<usize> {
+        self.results.borrow().get(result)?.list.selected()
+    }
+
+    fn clicked_column(&self, result: usize) -> usize {
+        self.results
+            .borrow()
+            .get(result)
+            .and_then(|r| r.list.clicked_column())
+            .unwrap_or(0)
+    }
+
+    fn message_text(&self) -> String {
+        self.message.text()
+    }
+
+    fn set_message(&self, text: &str, status: Status) {
+        self.message.clone().set(text, status);
+    }
+
+    fn set_position(&self, text: &str) {
+        self.position.clone().set(text, Status::Neutral);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
+    fn set_recent(&self, paths: &[String]) {
+        let mut menu = self.menu.clone();
+        while let Some(i) = (0..menu.size()).find(|&i| {
+            menu.at(i)
+                .and_then(|m| menu.item_pathname(Some(&m)).ok())
+                .is_some_and(|p| p.starts_with("&File/Recent &Scripts/"))
+        }) {
+            menu.remove(i);
+        }
+        let at = menu.find_index("&File/&Close");
+        for (n, p) in paths.iter().enumerate() {
+            let label = format!("&File/Recent &Scripts/&{} {}", n + 1, menu_text(p));
+            let tx = self.tx;
+            menu.insert(at, &label, Shortcut::None, MenuFlag::Normal, move |_| {
+                tx.send(Act::Recent(n))
+            });
+        }
+    }
+
+    fn set_bit_data(&self, on: bool, ccsid: u16) {
+        let menu = self.menu.clone();
+        let idx = (0..menu.size()).find(|&i| {
+            menu.at(i)
+                .and_then(|m| m.label())
+                .is_some_and(|l| l.starts_with("Show CCSID 65535"))
+        });
+        if let Some(i) = idx
+            && let Some(mut item) = menu.at(i)
+        {
+            item.set_label(&format!("Show CCSID 65535 Data as &Text (CCSID {ccsid})"));
+            if on {
+                item.set();
+            } else {
+                item.clear();
+            }
+        }
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// What the window keeps.
@@ -215,8 +596,7 @@ struct State {
 
 /// One Run SQL window.
 pub struct RunSql {
-    pub w: Widgets,
-    tx: chan::Sender<Act>,
+    w: Box<dyn View>,
     rx: chan::Receiver<Act>,
     st: RefCell<State>,
     state: Option<Shared>,
@@ -232,17 +612,17 @@ thread_local! {
 const POLL: f64 = 0.05;
 
 /// A menu label with `/`, `&` and `\` kept as they are.
+#[cfg_attr(windows, allow(dead_code))]
 fn menu_text(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('/', "\\/")
         .replace('&', "&&")
 }
 
-fn build_widgets(
-    system: &str,
-    stop_on_error: bool,
-) -> (Widgets, chan::Sender<Act>, chan::Receiver<Act>) {
-    let (tx, rx) = chan::channel::<Act>();
+/// The FLTK window for `system`, Stop at First Error ticked when
+/// `stop_on_error`; its controls send `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, stop_on_error: bool, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::RUN_SQL);
     window.set_label(&qap::window_title("Run SQL", system, None));
@@ -411,7 +791,7 @@ fn build_widgets(
     window.resizable(tabs.group());
     window.end();
     window.set_callback(move |_| tx.send(Act::Close));
-    let w = Widgets {
+    FltkView {
         window,
         menu,
         editor,
@@ -429,8 +809,9 @@ fn build_widgets(
         message,
         position,
         status,
-    };
-    (w, tx, rx)
+        results: RefCell::new(Vec::new()),
+        tx,
+    }
 }
 
 /// The commit level at `i` in [`COMMIT_LEVELS`].
@@ -541,7 +922,11 @@ impl RunSql {
         let stop = state
             .as_ref()
             .is_some_and(|s| s.borrow().settings.run_sql.stop_on_error);
-        let (w, tx, rx) = build_widgets(&system.name, stop);
+        let (tx, rx) = chan::channel::<Act>();
+        #[cfg(windows)]
+        let w: Box<dyn View> = win::build(&system.name, stop, tx);
+        #[cfg(not(windows))]
+        let w: Box<dyn View> = Box::new(build_fltk(&system.name, stop, tx));
         let st = State {
             system: system.clone(),
             job: None,
@@ -566,7 +951,6 @@ impl RunSql {
         };
         let r = RunSql {
             w,
-            tx,
             rx,
             st: RefCell::new(st),
             state,
@@ -599,9 +983,8 @@ impl RunSql {
                 ..Style::default()
             };
         }
-        let mut w = r.w.window.clone();
-        w.set_label(&qap::window_title("Run SQL", &system.name, job));
-        r.w.buffer.clone().set_text(script);
+        r.w.set_title(&qap::window_title("Run SQL", &system.name, job));
+        r.w.set_script(script);
         for l in lines {
             r.add_line(l.clone());
         }
@@ -612,22 +995,34 @@ impl RunSql {
         }
         r.show_options();
         r.buttons();
-        r.w.status
-            .clone()
-            .set(&format!("{}: {}", system.name, "BOB"), Status::Active);
+        r.w.set_status(&format!("{}: {}", system.name, "BOB"), Status::Active);
         r
     }
 
-    pub fn window(&self) -> &Window {
-        &self.w.window
+    /// Shows page `page` (screenshots).
+    pub fn select_page(&self, page: usize) {
+        self.w.select_page(page);
+    }
+
+    /// Says `text` in the status bar (screenshots).
+    pub fn set_message(&self, text: &str, status: Status) {
+        self.report(text, status);
+    }
+
+    /// The window as a screenshot view; the window stays for the capture,
+    /// which is taken later.
+    pub fn into_view(self) -> qsa_ui::goldens::View {
+        let v = self.w.view();
+        std::mem::forget(self);
+        v
     }
 
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.w.owner())
     }
 
     fn report(&self, text: &str, status: Status) {
-        self.w.message.clone().set(text, status);
+        self.w.set_message(text, status);
     }
 
     /// Enables what the state allows.
@@ -636,48 +1031,27 @@ impl RunSql {
         let connected = st.cmd.is_some() && !st.ended;
         let under_control = st.options.commit != CommitLevel::None;
         let idle = !st.running;
-        let set = |b: &Button, on: bool| {
-            let mut b = b.clone();
-            if on {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
-        };
         let preview = st.cmd.is_none() && !st.ended;
-        set(
-            &self.w.commit,
-            (connected || preview) && under_control && idle,
-        );
-        set(
-            &self.w.rollback,
-            (connected || preview) && under_control && idle,
-        );
-        set(&self.w.run, (connected || preview) && idle);
-        set(&self.w.cancel, st.running);
-        set(&self.w.run_all, (connected || preview) && idle);
-        for r in &st.results {
-            let more = idle && r.standing == Standing::More;
-            set(&r.more, more);
-            set(&r.all, more);
+        self.w.set_buttons(Buttons {
+            commit: (connected || preview) && under_control && idle,
+            rollback: (connected || preview) && under_control && idle,
+            run: (connected || preview) && idle,
+            cancel: st.running,
+            run_all: (connected || preview) && idle,
+        });
+        for (i, r) in st.results.iter().enumerate() {
+            self.w.set_fetch(i, idle && r.standing == Standing::More);
         }
     }
 
     /// The options row as the connection has them.
     fn show_options(&self) {
         let st = self.st.borrow();
-        self.w
-            .commit_level
-            .clone()
-            .set_value(level_index(st.options.commit));
-        self.w
-            .naming
-            .clone()
-            .set_value(naming_index(st.options.naming));
-        self.w
-            .schema
-            .clone()
-            .set_value(st.options.default_schema.as_deref().unwrap_or(""));
+        self.w.set_options(
+            level_index(st.options.commit) as usize,
+            naming_index(st.options.naming) as usize,
+            st.options.default_schema.as_deref().unwrap_or(""),
+        );
     }
 
     fn send(&self, c: Cmd) -> bool {
@@ -689,75 +1063,23 @@ impl RunSql {
     }
 
     fn add_line(&self, l: Line) {
-        let mut m = self.w.messages.clone();
-        m.append_rows(vec![message_row(&l)]);
+        self.w.add_message(message_row(&l));
         self.st.borrow_mut().lines.push(l);
     }
 
     fn add_result(&self, index: usize, columns: Vec<Column>) {
-        let titles: Vec<(String, i32)> = columns
+        let cols: Vec<ResultColumn> = columns
             .iter()
-            .map(|c| (c.name.clone(), column_width(c)))
+            .map(|c| (c.name.clone(), column_width(c), header_tip(c)))
             .collect();
-        let cols: Vec<(&str, i32)> = titles.iter().map(|(t, w)| (t.as_str(), *w)).collect();
-        let tips: Vec<Option<String>> = columns.iter().map(|c| Some(header_tip(c))).collect();
-        let tx = self.tx();
-        let mut parts = None;
-        let mut tabs = self.w.tabs.clone();
-        let page = tabs.len();
-        tabs.add_page(&result_title(index, &Standing::More), |r| {
-            let bh = theme::BUTTON_H;
-            let mut list = ListTable::new(r.x, r.y, r.w, r.h - bh - 6, &cols);
-            list.set_header_tooltips(&tips);
-            list.on_context(move |row| {
-                if row.is_none() {
-                    return;
-                }
-                let items = [("Copy Cell", Act::CopyCell), ("Copy Row", Act::CopyRow)];
-                let labels: Vec<&str> = items.iter().map(|(l, _)| *l).collect();
-                if let Some(item) = MenuItem::new(&labels).popup(app::event_x(), app::event_y())
-                    && let Some((_, a)) = items
-                        .iter()
-                        .find(|(l, _)| item.label().as_deref() == Some(*l))
-                {
-                    tx.send(*a);
-                }
-            });
-            let by = r.y + r.h - bh;
-            let mut more = controls::button(r.x, by, theme::BUTTON_W + 10, bh, "Fetch More");
-            more.emit_to(tx, Act::FetchMore);
-            let mut all = controls::button(
-                r.x + theme::BUTTON_W + 16,
-                by,
-                theme::BUTTON_W,
-                bh,
-                "Fetch All",
-            );
-            all.emit_to(tx, Act::FetchAll);
-            let mut info = Frame::new(
-                r.x + 2 * theme::BUTTON_W + 30,
-                by,
-                r.w - 2 * theme::BUTTON_W - 30,
-                bh,
-                None,
-            );
-            info.set_align(Align::Left | Align::Inside);
-            info.set_label_size(theme::UI_SIZE);
-            parts = Some((list, more, all, info));
-        });
-        let (list, more, all, info) = parts.expect("the result page is built");
-        tabs.select(page);
+        self.w
+            .add_result(&result_title(index, &Standing::More), &cols);
         let mut st = self.st.borrow_mut();
         debug_assert_eq!(st.results.len(), index, "results arrive in order");
         st.results.push(ResultTab {
-            list,
             columns,
             rows: Vec::new(),
             standing: Standing::More,
-            more,
-            all,
-            info,
-            page,
         });
     }
 
@@ -771,28 +1093,28 @@ impl RunSql {
             .iter()
             .map(|row| value_cells(row, &r.columns, &style))
             .collect();
-        r.list.append_rows(cells);
         r.rows.extend(rows);
         let info = result_info(r.rows.len(), &r.standing);
-        r.info.set_label(&info);
+        drop(st);
+        self.w.append_rows(index, cells);
+        self.w.set_result_info(index, &info);
     }
 
     fn set_standing(&self, index: usize, standing: Standing) {
-        let (title, page, incomplete) = {
+        let (title, info, incomplete) = {
             let mut st = self.st.borrow_mut();
             let Some(r) = st.results.get_mut(index) else {
                 return;
             };
             r.standing = standing.clone();
-            r.info.set_label(&result_info(r.rows.len(), &standing));
-            r.info.redraw();
             (
                 result_title(index, &standing),
-                r.page,
+                result_info(r.rows.len(), &standing),
                 matches!(standing, Standing::Incomplete(_)),
             )
         };
-        self.w.tabs.clone().set_title(page, &title);
+        self.w.set_result_info(index, &info);
+        self.w.set_result_title(index, &title);
         if let Standing::Incomplete(why) = &standing
             && incomplete
         {
@@ -802,38 +1124,19 @@ impl RunSql {
         self.buttons();
     }
 
-    fn tx(&self) -> chan::Sender<Act> {
-        self.tx
-    }
-
     /// The menu's Recent items, from the settings.
     fn refresh_recent(&self) {
         let Some(state) = &self.state else { return };
-        let recent = state.borrow().settings.run_sql.recent.clone();
-        let mut menu = self.w.menu.clone();
-        while let Some(i) = (0..menu.size()).find(|&i| {
-            menu.at(i)
-                .and_then(|m| menu.item_pathname(Some(&m)).ok())
-                .is_some_and(|p| p.starts_with("&File/Recent &Scripts/"))
-        }) {
-            menu.remove(i);
-        }
-        let at = menu.find_index("&File/&Close");
-        for (n, p) in recent
+        let recent: Vec<String> = state
+            .borrow()
+            .settings
+            .run_sql
+            .recent
             .iter()
-            .enumerate()
             .take(qsa_config::settings::RECENT_MAX)
-        {
-            let label = format!(
-                "&File/Recent &Scripts/&{} {}",
-                n + 1,
-                menu_text(&p.display().to_string())
-            );
-            let tx = self.tx;
-            menu.insert(at, &label, Shortcut::None, MenuFlag::Normal, move |_| {
-                tx.send(Act::Recent(n))
-            });
-        }
+            .map(|p| p.display().to_string())
+            .collect();
+        self.w.set_recent(&recent);
     }
 
     /// Takes in what the controls asked for and what the worker said;
@@ -845,26 +1148,17 @@ impl RunSql {
         self.drain();
         self.track_cursor();
         self.take_schemas();
-        self.w.window.shown()
+        self.w.shown()
     }
 
     /// The editor's cursor, as line and column in the status bar.
     fn track_cursor(&self) {
-        let pos = self.w.editor.insert_position();
-        let buf = &self.w.buffer;
-        let line = buf.count_lines(0, pos) + 1;
-        let start = buf.line_start(pos);
-        let col = buf
-            .text_range(start, pos)
-            .map_or(0, |t| t.chars().count() as i32)
-            + 1;
+        let (line, col) = self.w.cursor_line_col();
+        let (line, col) = (line as i32, col as i32);
         let mut st = self.st.borrow_mut();
         if st.position != (line, col) {
             st.position = (line, col);
-            self.w
-                .position
-                .clone()
-                .set(&format!("Ln {line}, Col {col}"), Status::Neutral);
+            self.w.set_position(&format!("Ln {line}, Col {col}"));
         }
     }
 
@@ -875,13 +1169,7 @@ impl RunSql {
         };
         if let Some(names) = got {
             self.st.borrow_mut().schemas = None;
-            let mut c = self.w.schema.clone();
-            let keep = c.value().unwrap_or_default();
-            c.clear();
-            for n in names {
-                c.add(&menu_text(&n));
-            }
-            c.set_value(&keep);
+            self.w.set_schemas(&names);
         }
     }
 
@@ -921,7 +1209,7 @@ impl RunSql {
                 self.st.borrow_mut().running = false;
                 if cancelled {
                     self.report("Cancelled.", Status::Neutral);
-                } else if self.w.message.text().starts_with("Running") {
+                } else if self.w.message_text().starts_with("Running") {
                     let failed = self
                         .st
                         .borrow()
@@ -1004,8 +1292,8 @@ impl RunSql {
         let x = qap::ended(&sys, why);
         crate::log!("{}", x.line());
         self.report(&x.line(), Status::Error);
-        let mut status = self.w.status.clone();
-        status.set(&format!("{}: Session ended", sys.name), Status::Error);
+        self.w
+            .set_status(&format!("{}: Session ended", sys.name), Status::Error);
         let Some(state) = self.state.clone() else {
             return;
         };
@@ -1087,11 +1375,11 @@ impl RunSql {
             };
         }
         self.bit_data_menu(bits, ccsid);
-        let mut win = self.w.window.clone();
-        win.set_label(&qap::window_title("Run SQL", &sys.name, Some(&job)));
+        self.w
+            .set_title(&qap::window_title("Run SQL", &sys.name, Some(&job)));
         let m = qap::attached_message(&sys.name, "Run SQL", &job);
         self.report(&m.to_string(), Status::Neutral);
-        self.w.status.clone().set(
+        self.w.set_status(
             &format!("{}: {}", sys.name, profile.profile),
             Status::Active,
         );
@@ -1117,22 +1405,7 @@ impl RunSql {
 
     /// The Options menu's CCSID 65535 item, with the job's CCSID.
     fn bit_data_menu(&self, on: bool, ccsid: u16) {
-        let menu = self.w.menu.clone();
-        let idx = (0..menu.size()).find(|&i| {
-            menu.at(i)
-                .and_then(|m| m.label())
-                .is_some_and(|l| l.starts_with("Show CCSID 65535"))
-        });
-        if let Some(i) = idx
-            && let Some(mut item) = menu.at(i)
-        {
-            item.set_label(&format!("Show CCSID 65535 Data as &Text (CCSID {ccsid})"));
-            if on {
-                item.set();
-            } else {
-                item.clear();
-            }
-        }
+        self.w.set_bit_data(on, ccsid);
     }
 }
 
@@ -1142,7 +1415,7 @@ impl RunSql {
             Act::Close => self.close(),
             Act::New => {
                 if self.keep_script() {
-                    self.w.buffer.clone().set_text("");
+                    self.w.set_script("");
                     let mut st = self.st.borrow_mut();
                     st.file = None;
                     st.saved.clear();
@@ -1238,25 +1511,14 @@ impl RunSql {
         if !self.idle() {
             return;
         }
-        let text = self.w.buffer.text();
+        let text = self.w.script();
         let statements = match which {
-            Which::AtCursor => match self.w.buffer.selection_position() {
-                Some((a, b)) if a != b => script::selected(
-                    &text,
-                    usize::try_from(a).unwrap_or(0),
-                    usize::try_from(b).unwrap_or(0),
-                ),
-                _ => {
-                    let at = usize::try_from(self.w.editor.insert_position()).unwrap_or(0);
-                    script::at(&text, at).into_iter().collect()
-                }
+            Which::AtCursor => match self.w.selection() {
+                Some((a, b)) => script::selected(&text, a, b),
+                None => script::at(&text, self.w.cursor()).into_iter().collect(),
             },
-            Which::Selected => match self.w.buffer.selection_position() {
-                Some((a, b)) if a != b => script::selected(
-                    &text,
-                    usize::try_from(a).unwrap_or(0),
-                    usize::try_from(b).unwrap_or(0),
-                ),
+            Which::Selected => match self.w.selection() {
+                Some((a, b)) => script::selected(&text, a, b),
                 _ => {
                     self.report("Select the statements to run.", Status::Error);
                     return;
@@ -1332,13 +1594,9 @@ impl RunSql {
         if !self.idle() {
             return;
         }
-        let result = {
-            let st = self.st.borrow();
-            let page = self.w.tabs.current();
-            st.results
-                .iter()
-                .position(|r| r.page == page && r.standing == Standing::More)
-        };
+        let result = self
+            .shown_result()
+            .filter(|&i| self.st.borrow().results[i].standing == Standing::More);
         let Some(result) = result else {
             return;
         };
@@ -1354,8 +1612,8 @@ impl RunSql {
 
     /// The result on the tab shown.
     fn shown_result(&self) -> Option<usize> {
-        let page = self.w.tabs.current();
-        self.st.borrow().results.iter().position(|r| r.page == page)
+        let i = self.w.page().checked_sub(1)?;
+        (i < self.st.borrow().results.len()).then_some(i)
     }
 
     /// Copies the selected cell or row as tab-separated text, as shown
@@ -1367,7 +1625,7 @@ impl RunSql {
         let (out, incomplete) = {
             let st = self.st.borrow();
             let r = &st.results[i];
-            let Some(sel) = r.list.selected() else {
+            let Some(sel) = self.w.selected_row(i) else {
                 return;
             };
             let Some(values) = r.rows.get(sel) else {
@@ -1384,7 +1642,7 @@ impl RunSql {
                     .collect::<Vec<_>>()
                     .join("\t")
             } else {
-                let col = r.list.clicked_column().unwrap_or(0);
+                let col = self.w.clicked_column(i);
                 match (values.get(col), r.columns.get(col)) {
                     (Some(v), Some(c)) => text(v, c),
                     _ => return,
@@ -1404,7 +1662,7 @@ impl RunSql {
 
     /// The selected message's second-level text.
     fn details(&self) {
-        let Some(i) = self.w.messages.selected() else {
+        let Some(i) = self.w.selected_message() else {
             return;
         };
         let detail = self.st.borrow().lines.get(i).map(|l| l.detail.clone());
@@ -1419,8 +1677,7 @@ impl RunSql {
 
     /// Every result tab goes, and the messages with them.
     fn clear_results(&self) {
-        self.w.tabs.clone().truncate(1);
-        self.w.messages.clone().set_rows(Vec::new());
+        self.w.clear();
         let mut st = self.st.borrow_mut();
         st.results.clear();
         st.lines.clear();
@@ -1451,30 +1708,23 @@ impl RunSql {
         self.bit_data_menu(on, ccsid);
         // Every result again, in the new form.
         let st = self.st.borrow();
-        for r in &st.results {
+        for (i, r) in st.results.iter().enumerate() {
             let cells = r
                 .rows
                 .iter()
                 .map(|row| value_cells(row, &r.columns, &st.style))
                 .collect();
-            r.list.clone().set_rows(cells);
+            self.w.set_rows(i, cells);
         }
     }
 
     /// The options row as it stands now.
     fn options_shown(&self) -> SetOptions {
-        let schema = self
-            .w
-            .schema
-            .value()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_uppercase();
+        let (level, naming, schema) = self.w.options();
+        let schema = schema.trim().to_ascii_uppercase();
         SetOptions {
-            commit: level_at(self.w.commit_level.value()),
-            naming: NAMINGS
-                .get(usize::try_from(self.w.naming.value()).unwrap_or(0))
-                .map_or(Naming::Sql, |(_, n)| *n),
+            commit: level_at(level as i32),
+            naming: NAMINGS.get(naming).map_or(Naming::Sql, |(_, n)| *n),
             default_schema: (!schema.is_empty()).then_some(schema),
         }
     }
@@ -1515,7 +1765,7 @@ impl RunSql {
     /// `QAD7021`: Commit, Roll Back or Cancel. `Some(true)` to commit,
     /// `Some(false)` to roll back, `None` to cancel.
     fn ask_uncommitted(&self) -> Option<bool> {
-        let what = self.w.window.label();
+        let what = self.w.title();
         let m = qsa_msg::message(id::UNCOMMITTED_CHANGES, &[&what]);
         match msgdetails::ask_message(self.parent(), &m, &["Commit", "Roll Back", "Cancel"]) {
             0 => Some(true),
@@ -1545,13 +1795,13 @@ impl RunSql {
         st.cmd = None;
         st.events = None;
         drop(st);
-        self.w.window.clone().hide();
+        self.w.hide();
     }
 
     /// Whether the script may be replaced or closed: unchanged, saved now,
     /// or the user does not want it kept.
     fn keep_script(&self) -> bool {
-        let text = self.w.buffer.text();
+        let text = self.w.script();
         let (changed, name) = {
             let st = self.st.borrow();
             let name = st.file.as_ref().and_then(|p| p.file_name()).map_or_else(
@@ -1585,7 +1835,7 @@ impl RunSql {
             Ok(bytes) => {
                 let b = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
                 let text = String::from_utf8_lossy(b).into_owned();
-                self.w.buffer.clone().set_text(&text);
+                self.w.set_script(&text);
                 let mut st = self.st.borrow_mut();
                 st.file = Some(p.to_owned());
                 st.saved = text;
@@ -1623,7 +1873,7 @@ impl RunSql {
     }
 
     fn save_file(&self, p: &Path) -> bool {
-        let text = self.w.buffer.text();
+        let text = self.w.script();
         match std::fs::write(p, &text) {
             Ok(()) => {
                 let mut st = self.st.borrow_mut();
@@ -1671,10 +1921,12 @@ impl RunSql {
             .rev()
             .cloned()
             .collect();
-        if let Some(s) = history_dialog(self.parent(), &sys, &items) {
-            let mut e = self.w.editor.clone();
-            e.insert(&format!("{s};\n"));
-            let _ = e.take_focus();
+        #[cfg(windows)]
+        let chosen = win::history(self.parent(), &sys, &items);
+        #[cfg(not(windows))]
+        let chosen = history_dialog(self.parent(), &sys, &items);
+        if let Some(s) = chosen {
+            self.w.insert(&format!("{s};\n"));
         }
     }
 }
@@ -1690,6 +1942,7 @@ enum Which {
 }
 
 /// The history list: a statement to insert, or `None`.
+#[cfg_attr(windows, allow(dead_code))]
 fn history_dialog(parent: Option<&dyn Owner>, system: &str, items: &[String]) -> Option<String> {
     let (w, h) = (640, 400);
     let mut win = Window::new(0, 0, w, h, None);
@@ -1761,12 +2014,10 @@ pub fn open(
         return;
     }
     if let Some(s) = sql {
-        r.w.buffer.clone().set_text(s);
+        r.w.set_script(s);
     }
-    let mut win = r.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
-    let _ = r.w.editor.clone().take_focus();
+    r.w.show(parent);
+    r.w.focus_script();
     if run && let Some(s) = sql {
         r.run_statements(script::split(s), first_rows.max(1));
     }
@@ -1822,7 +2073,7 @@ pub fn pump() {
 
 /// Whether any Run SQL window is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.shown()))
 }
 
 impl RunSql {

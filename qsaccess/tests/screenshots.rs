@@ -952,10 +952,7 @@ fn run_sql_views() -> Vec<(String, View)> {
     let mut out = Vec::new();
     out.push((
         "run-sql".to_owned(),
-        RunSql::build(&sys, Some(&job), "", &[], &[], &none, false)
-            .window()
-            .clone()
-            .into(),
+        RunSql::build(&sys, Some(&job), "", &[], &[], &none, false).into_view(),
     ));
     out.push((
         "run-sql-results".to_owned(),
@@ -974,9 +971,7 @@ fn run_sql_views() -> Vec<(String, View)> {
             &none,
             false,
         )
-        .window()
-        .clone()
-        .into(),
+        .into_view(),
     ));
     let mut failed = ok(1, 1, "Token SELEKT was not valid.", None);
     failed.failed = true;
@@ -992,12 +987,12 @@ fn run_sql_views() -> Vec<(String, View)> {
         &none,
         false,
     );
-    error.w.tabs.clone().select(0);
-    error.w.message.clone().set(
+    error.select_page(0);
+    error.set_message(
         "SQL0104: Token SELEKT was not valid.",
         qsa_ui::Status::Error,
     );
-    out.push(("run-sql-error".to_owned(), error.window().clone().into()));
+    out.push(("run-sql-error".to_owned(), error.into_view()));
     let mut cancelled = ok(1, 1, "Processing of the SQL statement ended.", None);
     cancelled.id = "SQL0952".into();
     cancelled.sqlstate = "57014".into();
@@ -1015,14 +1010,11 @@ fn run_sql_views() -> Vec<(String, View)> {
         &none,
         false,
     );
-    incomplete.w.message.clone().set(
+    incomplete.set_message(
         &qsa_msg::message(qsa_msg::id::RESULT_INCOMPLETE, &["cancelled"]).to_string(),
         qsa_ui::Status::Error,
     );
-    out.push((
-        "run-sql-incomplete".to_owned(),
-        incomplete.window().clone().into(),
-    ));
+    out.push(("run-sql-incomplete".to_owned(), incomplete.into_view()));
     let mut changed = ok(1, 1, "1 rows changed.", Some(1));
     changed.id = "QAD7020".into();
     let committed = SetOptions {
@@ -1041,9 +1033,7 @@ fn run_sql_views() -> Vec<(String, View)> {
             &committed,
             true,
         )
-        .window()
-        .clone()
-        .into(),
+        .into_view(),
     ));
     out.push((
         "run-sql-uncommitted".to_owned(),

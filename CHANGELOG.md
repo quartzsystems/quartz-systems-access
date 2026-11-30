@@ -81,6 +81,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   controls, with the same tabs and fields.
 - Windows: Schemas is a window of the common controls, its catalog in a
   tree view read a level at a time as before.
+- Windows: Run SQL is a window of the common controls, with the same
+  menus and keys, options row, script editor, result tabs and History.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

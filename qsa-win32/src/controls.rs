@@ -96,6 +96,47 @@ pub fn edit(parent: Hwnd, id: u16, digits_only: bool) -> Hwnd {
     )
 }
 
+/// An edit control's selection, in UTF-16 units of its text: where it
+/// starts and ends (the same, with nothing selected, at the caret).
+pub fn edit_selection(edit: Hwnd) -> (usize, usize) {
+    /// EM_GETSEL.
+    const GET_SEL: u32 = 0x00B0;
+    let (mut start, mut end) = (0u32, 0u32);
+    // The two places are valid for the call to write.
+    edit.send(GET_SEL, (&raw mut start) as usize, (&raw mut end) as isize);
+    (start as usize, end as usize)
+}
+
+/// Selects from `start` to `end`, in UTF-16 units of an edit control's
+/// text, and scrolls the caret into view.
+pub fn edit_set_selection(edit: Hwnd, start: usize, end: usize) {
+    /// EM_SETSEL and EM_SCROLLCARET.
+    const SET_SEL: u32 = 0x00B1;
+    const SCROLL_CARET: u32 = 0x00B7;
+    edit.send(SET_SEL, start, end as isize);
+    edit.send(SCROLL_CARET, 0, 0);
+}
+
+/// Puts `text` in place of an edit control's selection, or at its caret.
+pub fn edit_replace_selection(edit: Hwnd, text: &str) {
+    /// EM_REPLACESEL; with TRUE the change can be undone.
+    const REPLACE_SEL: u32 = 0x00C2;
+    let text = wide(text);
+    // The text is terminated and valid for the call, which copies it.
+    edit.send(REPLACE_SEL, 1, text.as_ptr() as isize);
+}
+
+/// The line and column of an edit control's caret, from 1.
+pub fn edit_caret(edit: Hwnd) -> (usize, usize) {
+    /// EM_LINEFROMCHAR and EM_LINEINDEX.
+    const LINE_FROM_CHAR: u32 = 0x00C9;
+    const LINE_INDEX: u32 = 0x00BB;
+    let (_, caret) = edit_selection(edit);
+    let line = edit.send(LINE_FROM_CHAR, caret, 0).max(0) as usize;
+    let start = edit.send(LINE_INDEX, line, 0).max(0) as usize;
+    (line + 1, caret.saturating_sub(start) + 1)
+}
+
 /// A single-line field to read, select and copy, not change.
 pub fn read_only_edit(parent: Hwnd, id: u16) -> Hwnd {
     /// ES_READONLY.
@@ -452,6 +493,35 @@ impl Tabs {
     /// Brings a tab to the front.
     pub fn select(self, index: usize) {
         self.0.send(TCM_SETCURSEL, index, 0);
+    }
+
+    /// How many tabs there are.
+    pub fn count(self) -> usize {
+        /// TCM_GETITEMCOUNT.
+        const GET_ITEM_COUNT: u32 = 0x1304;
+        usize::try_from(self.0.send(GET_ITEM_COUNT, 0, 0)).unwrap_or(0)
+    }
+
+    /// Takes tab `index` away.
+    pub fn remove(self, index: usize) {
+        /// TCM_DELETEITEM.
+        const DELETE_ITEM: u32 = 0x1308;
+        self.0.send(DELETE_ITEM, index, 0);
+    }
+
+    /// Changes tab `index`'s text.
+    pub fn set_title(self, index: usize, text: &str) {
+        /// TCM_SETITEMW.
+        const SET_ITEM: u32 = 0x133D;
+        let mut text = wide(text);
+        let mut item = TCITEMW {
+            mask: TCIF_TEXT,
+            pszText: PWSTR(text.as_mut_ptr()),
+            ..TCITEMW::default()
+        };
+        // The structure and the text it points at are valid for the length
+        // of the call, which copies them.
+        self.0.send(SET_ITEM, index, (&raw mut item) as isize);
     }
 
     /// The part of a rectangle given to the tab control that is left for

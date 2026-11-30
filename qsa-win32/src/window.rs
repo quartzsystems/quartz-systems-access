@@ -312,6 +312,16 @@ pub enum Event<'a> {
         /// The id of the tree view.
         id: u16,
     },
+    /// A list view was clicked: the row (none below the last) and the
+    /// column.
+    ListClick {
+        /// The id of the list view.
+        id: u16,
+        /// The row.
+        row: Option<usize>,
+        /// The column.
+        column: usize,
+    },
     /// A list view asks whether a row is drawn in bold. Left as it is, it
     /// is not.
     ListRowBold {
@@ -512,6 +522,11 @@ impl Hwnd {
         // parameters must point at depends on the message, and each caller
         // in this crate passes what its message documents.
         unsafe { SendMessageW(self.0, message, Some(WPARAM(wparam)), Some(LPARAM(lparam))) }.0
+    }
+
+    /// The id of a control: the one it was made with.
+    pub fn id(self) -> u16 {
+        u16::try_from(self.control_id()).unwrap_or(0)
     }
 
     /// The id of a control: the one it was made with.
@@ -1702,6 +1717,16 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
             let event = Event::Command {
                 id,
                 code: code::CLICKED,
+            };
+            reply(handler.event(hwnd, event), 0)
+        }
+        NM_CLICK if Hwnd(header.hwndFrom).class_name() == "SysListView32" => {
+            // SAFETY: from a list view the structure is an NMITEMACTIVATE.
+            let info = unsafe { &*(lparam.0 as *const NMITEMACTIVATE) };
+            let event = Event::ListClick {
+                id,
+                row: usize::try_from(info.iItem).ok(),
+                column: info.iSubItem.max(0) as usize,
             };
             reply(handler.event(hwnd, event), 0)
         }

@@ -22,7 +22,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     ACCEL, ACCEL_VIRT_FLAGS, AppendMenuW, CheckMenuItem, CheckMenuRadioItem,
     CreateAcceleratorTableW, CreateMenu, CreatePopupMenu, DI_NORMAL, DestroyAcceleratorTable,
-    DestroyIcon, DestroyMenu, DrawIconEx, DrawMenuBar, EnableMenuItem, FCONTROL, FVIRTKEY,
+    DestroyIcon, DestroyMenu, DrawIconEx, DrawMenuBar, EnableMenuItem, FCONTROL, FSHIFT, FVIRTKEY,
     GetCursorPos, GetMenu, GetMenuItemCount, GetMenuItemID, GetMenuState, GetMenuStringW,
     GetSubMenu, GetSystemMetrics, HACCEL, HMENU, MENUITEMINFOW, MF_BYCOMMAND, MF_BYPOSITION,
     MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
@@ -410,6 +410,12 @@ pub enum Key {
     CtrlHome,
     /// Ctrl and End.
     CtrlEnd,
+    /// Ctrl, Shift and a letter.
+    CtrlShift(char),
+    /// Ctrl and Enter.
+    CtrlEnter,
+    /// Ctrl, Shift and Enter.
+    CtrlShiftEnter,
 }
 
 /// A table of accelerators: keys that send commands to the main window.
@@ -441,6 +447,13 @@ impl Accelerators {
                     Key::PageDown => (FVIRTKEY, 0x22),
                     Key::CtrlHome => (FVIRTKEY | FCONTROL, 0x24),
                     Key::CtrlEnd => (FVIRTKEY | FCONTROL, 0x23),
+                    Key::CtrlShift(letter) => (
+                        FVIRTKEY | FCONTROL | FSHIFT,
+                        letter.to_ascii_uppercase() as u16,
+                    ),
+                    // VK_RETURN.
+                    Key::CtrlEnter => (FVIRTKEY | FCONTROL, 0x0D),
+                    Key::CtrlShiftEnter => (FVIRTKEY | FCONTROL | FSHIFT, 0x0D),
                 };
                 ACCEL {
                     fVirt: ACCEL_VIRT_FLAGS(flags.0),
