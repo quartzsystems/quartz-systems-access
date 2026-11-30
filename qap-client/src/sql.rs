@@ -66,16 +66,21 @@ const LOOK: Duration = Duration::from_millis(50);
 fn sql_refused(mut reply: Reply) -> Error {
     if reply.status == Status::SqlError {
         let message = reply.message.take();
-        return match reply.body_as::<SqlFailure>() {
-            Ok(Some(failure)) => Error::Sql {
+        if reply.body.is_empty() {
+            return Error::Sql {
+                failure: Box::default(),
+                message,
+            };
+        }
+        // The body has `position` from version 13 on.
+        let decoded = SqlFailure::decode_for(&reply.body, reply.version);
+        reply.body.fill(0);
+        return match decoded {
+            Ok(failure) => Error::Sql {
                 failure: Box::new(failure),
                 message,
             },
-            Ok(None) => Error::Sql {
-                failure: Box::default(),
-                message,
-            },
-            Err(e) => e,
+            Err(e) => Error::Protocol(e.to_string()),
         };
     }
     reply.body.fill(0);

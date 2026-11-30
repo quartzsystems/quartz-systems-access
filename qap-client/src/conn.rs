@@ -132,6 +132,9 @@ pub struct Reply {
     pub status: Status,
     pub message: Option<ServerMessage>,
     pub body: Vec<u8>,
+    /// The version its connection's `Hello` agreed (0 for `Hello`'s own
+    /// reply): some bodies are encoded by it (`SqlFailure` from 13).
+    pub version: u16,
 }
 
 impl Reply {
@@ -190,6 +193,8 @@ struct Shared {
     /// `Debug` events that came before a session's receiver was handed
     /// out (between `Start`'s reply and its taking).
     debug_backlog: VecDeque<DebugEvent>,
+    /// The version `Hello` agreed; 0 until it has.
+    version: u16,
 }
 
 impl Shared {
@@ -328,6 +333,7 @@ impl Pending {
             status: env.status,
             message: env.message,
             body: env.body,
+            version: lock(&self.shared).version,
         }
     }
 
@@ -542,6 +548,7 @@ impl Connection {
             pings_held: hold_pings,
             debug: None,
             debug_backlog: VecDeque::new(),
+            version: 0,
         }));
         let (out, rx) = mpsc::channel();
         let pump = Pump {
@@ -590,6 +597,7 @@ impl Connection {
                 hello.version
             )));
         }
+        lock(&shared).version = hello.version;
         qsa_net::debug!(
             "qap: {} port {}: version {}, system {} {}",
             target.host,

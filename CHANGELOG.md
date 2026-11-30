@@ -69,6 +69,20 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: a dialog opened with no window to centre on opens in the middle
   of the main monitor.
 
+- QAP is pinned to QS/400 `ba88b53b` (was `7f82a43f`), which has the
+  server's side of what Run SQL found: `QCMDEXC` fails when its command
+  does, `CPYF TOFILE(*PRINT)` spools for the signed-on user, the
+  `QSYS2.NETSTAT_*` services no longer fail at random with SQL0443,
+  `schema.table.column` references, the built-in `QSYS2` services in the
+  routine catalog, and `RUNSQL` sends the failing statement's message
+  before SQL9010. The program still offers QAP version 6.
+
+### qap-client
+
+- **Breaking:** `Reply` has `version`, the version its connection's `Hello`
+  agreed. An `SqlError` body is decoded for it (`SqlFailure::decode_for`):
+  from version 13 it carries the position the database stopped at.
+
 ### qsa-win32
 
 - New: safe wrappers over the Windows common controls (windows, dialogs

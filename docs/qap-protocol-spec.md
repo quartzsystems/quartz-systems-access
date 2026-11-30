@@ -1,4 +1,4 @@
-<!-- Read-only copy of quartz-systems-400 docs/QAP.md at commit 7f82a43fc5edfb8bfd7a84753d6e77e23704fffb. Do not edit: change the spec in QS/400 first, then re-pin (ci/spec-mirror.sh). -->
+<!-- Read-only copy of quartz-systems-400 docs/QAP.md at commit ba88b53b7218a9fc301681ff933d93060e8d39e2. Do not edit: change the spec in QS/400 first, then re-pin (ci/spec-mirror.sh). -->
 # QAP: Quartz Access Protocol, version 1 (draft)
 
 QAP is how QS/400 Access talks to QS/400 for everything except display and printer sessions, which stay on the system's Telnet server. It is an original Quartz design.
@@ -393,7 +393,7 @@ Every operation runs as the signed-on profile, concurrently on the connection's 
 **Exit point.** Every `Manage` request passes the exit point `QS400_QAP_MGMT`, format `QAPX0100`, before it runs, as the host servers' requests pass theirs:
 
 - registered at the first IPL with the shipped points (`WRKREGINF`); no deregistration, change allowed, at most one program, as the host servers' points;
-- the program gets two parameters, the return code (CHAR(1), `1` allows, anything else refuses) and the request: user CHAR(10), server CHAR(10) `*QAPMGMT`, format CHAR(8) `QAPX0100`, operation BINARY(4) (the `Manage` op code), operation name CHAR(20) (`EndSubsystem`), target CHAR(64) (`LIB/SBSD`, `*ALL`, a system value's name, a product, a `*CMN`-style type; blank when none), detail length BINARY(4), detail CHAR(*) (`*CNTRLD 600`, the new value, `*IMMED *NOLIMIT RESTART(*YES)`); big-endian, CCSID 37;
+- the program gets two parameters, the return code (CHAR(1), `1` allows, anything else refuses) and the request: user CHAR(10), server CHAR(10) `*QAPMGMT` (`*QAPNETSVR` for the `NetServer` service, version 10; `*QAPNFS` for `Nfs`, version 11; `*QAPDIRSRV` for `Dirsrv`, version 12), format CHAR(8) `QAPX0100`, operation BINARY(4) (the op code within its service), operation name CHAR(20) (`EndSubsystem`), target CHAR(64) (`LIB/SBSD`, `*ALL`, a system value's name, a product, a `*CMN`-style type; blank when none), detail length BINARY(4), detail CHAR(*) (`*CNTRLD 600`, the new value, `*IMMED *NOLIMIT RESTART(*YES)`); big-endian, CCSID 37;
 - a refusal is `NotAuthorized` with `TCP1A5E` naming the program, audited `GR` (`F`, the function refused), and the operation does nothing; a program that cannot be called or ends in an exception refuses, as for the host servers. A point with no program allows everything.
 
 **Audit journal.** Beside the `AF` and `GR` entries above, the entries are the commands' own: `SV` for a system value changed (old and new value, as `CHGSYSVAL` writes it), and the job entries the subsystem and power commands write with `*JOBDTA` and `*SYSMGT` auditing. QAP adds no entry type and no entry of its own.
@@ -509,6 +509,16 @@ Every operation runs as the signed-on profile and does what the command named be
 
 Statuses as `ListSchemas` to `ListColumns`: `Ok`; `NotFound`; `NotAuthorized`. Both read the catalog (`QSYS2.SYSROUTINES`, `SYSINDEXES`, `SYSKEYS`) with the user's authority, keep no state and run concurrently, as operations 9 to 11 do.
 
+### `Sql` addition (version 13, draft)
+
+Where a statement failed, so a client can put its cursor there (QS/400 Access for Desktop's Run SQL asked for it).
+
+- `SqlPosition` = { `line` u32 (from 1), `column` u32 (from 1) }: a place in the statement's text as the client sent it. Lines end at LF, CR LF or CR; a column counts characters (Unicode scalar values) from the start of its line.
+- `SqlFailure` from version 13 = { `sqlstate` String, `sqlcode` i32, `row` Option of u32, `position` Option of `SqlPosition` }: version 4's fields, then `position`, the place the database stopped. It is given when the statement does not parse (`SQL0104`, `SQL0007`, `SQL0010` and the other syntax errors: the token the parser stopped at, or the end of the text); otherwise none. A later version may give it for more failures without a new field.
+- The SQL message from version 13 is the message description formatted with its own substitution data (for `SQL0104`: line, column and token), and the message's `data` is that substitution data. Versions 4 to 12 keep the engine's text in its place, as today.
+- A peer at version 12 or below gets `SqlFailure` in version 4's form (three fields) and the message as before: Wire structs are positional, so the server encodes `SqlFailure` by the connection's version.
+- No new operation, status or event. `Prepare`, `Execute`, `Fetch`, `Commit` and `Rollback` all answer the new form at version 13; a dynamic statement's text is the one `Prepare` was given.
+
 ### Service 11 `Debug`: the source debugger (version 9, draft)
 
 **Draft until QS/400 ships it.** Version 9 is the debugger Code for QS/400 needs: the system's own source debugger (`STRDBG`), its stops reported over QAP instead of on a display. Nothing in versions 1 to 8 changes; a peer that negotiates 8 or less never sees `Debug`, its bodies or its events.
@@ -572,6 +582,177 @@ Every operation but `Start` answers `Error` with `TCP1A71` when no session is ac
 - `End`, a sign-off and the connection's close end the session: a stopped job goes on, an attached job is let go, the service entry points are removed.
 
 `ServerMessage`s in bodies are in the job's language, as every message is.
+
+### Service 12 `NetServer`: NetServer administration (version 10, draft)
+
+**Draft until QS/400 ships it.** Version 10 is what a client needs to administer NetServer (docs/NETSERVER.md): its file and print shares, sessions, attributes and the users disabled for it. Nothing in versions 1 to 9 changes; a peer that negotiates 9 or less never sees `NetServer`.
+
+Every operation runs as the signed-on profile, concurrently on the connection's secondary threads (never in the lane), and is the `QZLS*` API a program would call (`netsvrcfg::client`): the API checks the authority, validates the values and words the refusal, exactly as for a program. Every request passes the exit point `QS400_QAP_MGMT` first, as `Manage`'s do, with server `*QAPNETSVR` and the operation's code below.
+
+- `ShareKind` enum: `File` 0, `Print` 1. `SpoolType` enum: `Auto` 0 (`*AUTO`), `UserAscii` 1, `Afp` 2, `Scs` 3. `ConnectionKind` enum: `Disk` 0, `Print` 1, `Ipc` 2. `Dialect` enum: `Smb202` 0, `Smb21` 1, `Smb30` 2, `Smb302` 3, `Smb311` 4.
+- `FileShare` = { `path` String, `read_only` flag, `max_users` Option of u32 (none: no maximum), `text_conversion` flag, `text_ccsid` u32 (0: the client's), `extensions` list of String }.
+- `PrintShare` = { `output_queue` ObjectName, `driver` String, `spool_type` SpoolType, `printer_file` Option of ObjectName }.
+- `ShareDetail` enum: `File` 0 { `file` FileShare }, `Print` 1 { `print` PrintShare }.
+- `Share` = { `name` String, `text` String, `encryption_required` flag, `authorization_list` Option of String, `current_users` u32 (connections now; ignored in requests), `detail` ShareDetail }.
+- `Connection` = { `share` String, `kind` ConnectionKind, `open_files` u32, `since` i64 }. `NetSession` = { `id` u64, `workstation` String, `expanded` String, `user` String, `guest` flag, `job` Option of JobId (the `QZLSFILE` job serving it), `since` i64, `last_active` i64, `connections` list of Connection }.
+- `ServerAttributes` = { `server_name` String, `domain` String, `text` String, `allow_system_name` flag, `guest` Option of String, `code_page` i32, `idle_timeout` i32 (-1 never), `oplock_timeout` i32 (-1 no leases), `browse_interval` i32, `message_auth` u8, `encryption_required` flag, `authorization_list` Option of String, `allow_netbios` flag, `min_dialect` Dialect, `log_signon` flag }.
+- `DisabledUser` = { `user` String, `since` i64 }.
+
+| Service | Op | Request body | Reply body | Allowed before sign-on |
+| --- | --- | --- | --- | --- |
+| NetServer | 1 `ListShares` | `kind` Option of ShareKind, `start` u32, `max` u32 | `total` u32, `shares` list of `Share` (by name) | no |
+| NetServer | 2 `GetShare` | `name` String | `Share` | no |
+| NetServer | 3 `AddShare` | `share` Share | — | no |
+| NetServer | 4 `ChangeShare` | `share` Share (the share whole, as it is to be) | — | no |
+| NetServer | 5 `RemoveShare` | `name` String | — | no |
+| NetServer | 6 `ListSessions` | `start` u32, `max` u32 | `total` u32, `sessions` list of `NetSession` (by identifier) | no |
+| NetServer | 7 `EndSession` | `id` u64 | — | no |
+| NetServer | 8 `GetServerAttributes` | — | `active` flag, `job` Option of JobId (`QZLSSERVER`), `current` ServerAttributes, `pending` ServerAttributes | no |
+| NetServer | 9 `ChangeServerAttributes` | `pending` ServerAttributes | `ServerAttributes` (the pending side as it now is) | no |
+| NetServer | 10 `ListDisabledUsers` | — | `users` list of `DisabledUser` (by name) | no |
+| NetServer | 11 `EnableUser` | `user` String | — | no |
+| NetServer | 12 `StartServer` | `reset` flag | — | no |
+| NetServer | 13 `EndServer` | — | — | no |
+
+| Op | Stands for | Statuses |
+| --- | --- | --- |
+| `ListShares`, `GetShare` | `QZLSOLST` `ZLSL0101` | `Ok`; `NotFound` (`GetShare`: `CPFB68A` reason 2) |
+| `AddShare` | `QZLSADFS`, `QZLSADPS` | `Ok`; `Exists` (`CPFB68A` 1); `NotAuthorized` (`CPFB684`: no `*IOSYSCFG` and not the owner of the directory or output queue); `Error` (the API's other messages: `CPFB68A`, `CPFB68B`, `CPFB68D`, `CPFB683`, `CPF2283`) |
+| `ChangeShare` | `QZLSCHFS`, `QZLSCHPS` | `Ok`; `NotFound` (`CPFB68A` 2); `NotAuthorized` (`CPFB684`); `Error` (`CPFB68A` 8: the share is of the other kind; the rest as `AddShare`) |
+| `RemoveShare` | `QZLSRMS` | `Ok`; `NotFound` (`CPFB68A` 2); `NotAuthorized` (`CPFB684`) |
+| `ListSessions` | the session table (`ZLSL0300`, `ZLSL0600`) | `Ok` |
+| `EndSession` | `QZLSENSS *SESSID` | `Ok`; `NotFound` (`CPFB68E` 5); `NotAuthorized` (`CPFB684`, `*IOSYSCFG`); `Error` (`CPFB68E` 2: the server is not active; `CPFB680`) |
+| `GetServerAttributes` | `QZLSOLST` `ZLSL0201` and `QSLL0100` | `Ok` |
+| `ChangeServerAttributes` | `QZLSCHSN`, `QZLSCHSG`, `QZLSCHSI` `ZLSS0100` and `QSLS0100`, each only when what it changes differs | `Ok`; `NotAuthorized` (`CPFB684`: `*IOSYSCFG`, and `*SECADM` for the guest); `Error` (`CPFB686` and its reason, `CPFB68B`, `CPFB687`, `CPFB68C`, `CPF2283`); what was called before a refusal stays |
+| `ListDisabledUsers` | `ZLSL0900`, with the time | `Ok` |
+| `EnableUser` | `QZLSCHSI` `ZLSS0200` | `Ok`; `Error` (`CPFB694`: not enabled, for want of `*OBJMGT` and `*USE` to the profile, or no such profile) |
+| `StartServer` | `QZLSSTRS` | `Ok`; `NotAuthorized` (`CPFB684`); `Error` (`CPFB685` 2: active already; `CPFB680` while the server control cannot start the jobs) |
+| `EndServer` | `QZLSENDS` | `Ok`; `NotAuthorized` (`CPFB684`); `Error` (`CPFB680`) |
+
+**Rules.**
+
+- Messages are the APIs' from `QCPFMSG`, their data laid out as the API lays it out (the API's name first).
+- `ChangeServerAttributes` takes the pending side whole: the attributes the protocol has no field for (WINS, the logon server role, the authentication method, minimum message severity, LAN Manager authentication) keep their pending values. Changes take effect at a `StartServer` with `reset`, or at the next IPL.
+- Share changes take effect at once, as the APIs make them.
+- The exit request's target is the share's name (`*ALL`, `*FILE` or `*PRINT` for `ListShares`), the session's identifier, the user, or blank; its detail the path or `LIB/OUTQ` of an added or changed share, `RESET(0)` or `RESET(1)` for `StartServer`.
+- No event: a client that follows sessions asks again.
+
+### Service 13 `Nfs`: NFS administration (version 11, draft)
+
+**Draft until QS/400 ships it.** Version 11 is what a client needs to administer NFS (docs/NFS.md): the export table, the daemon jobs, the mount table and the NFS options. Nothing in versions 1 to 10 changes; a peer that negotiates 10 or less never sees `Nfs`.
+
+Every operation runs as the signed-on profile, concurrently on the connection's secondary threads (never in the lane). Reads are the storage service's tables (the export table, the daemon registry, the mount table, the NFS options); every change is the command a program would run (`EXPORTFS`, `STRNFSSVR`, `ENDNFSSVR`, `MOUNT TYPE(*NFS)`, `UNMOUNT`) or `QZNFNFSO`'s set, so it checks the authority (`*IOSYSCFG`), validates and words the refusal exactly as for a program. Every request passes the exit point `QS400_QAP_MGMT` first, with server `*QAPNFS` and the operation's code below.
+
+- `HostOption` = { `host` String, `data_ccsid` u32 (65535: `*BINARY`), `path_ccsid` u32 (0 in a request: `*ASCII`), `sync` flag }.
+- `ExportOptions` = { `read_only` flag, `rw_hosts` list of String, `access_hosts` Option of list of String (none: every host), `root_hosts` list of String, `anon` Option of i64 (none: `QNFSANON`'s UID; -1 refuses unknown users), `nosuid` flag, `v3` flag, `v4` flag, `public` flag, `pseudo_root` flag, `nfsroot` Option of String, `exname` Option of String }.
+- `Export` = { `id` u32, `path` String, `options` ExportOptions, `hosts` list of HostOption (at most 10), `anon_uid` Option of u32, `anon_user` Option of String, `exported_by` Option of JobId, `since` i64 } (`id`, `anon_uid`, `anon_user`, `exported_by` and `since` are ignored in requests).
+- `DaemonType` enum: `Rpc` 0, `Bio` 1, `Rgy` 2, `Svr` 3, `Mnt` 4, `Nsm` 5, `Nlm` 6 (`*GSS` is refused by the commands and has no value). `Registration` = { `program` u32, `version` u32, `proto` String, `port` u16 }. `DaemonJob` = { `daemon` DaemonType, `job` JobId, `ready` flag, `ending` flag, `registrations` list of Registration, `since` i64 }.
+- `MountedFs` = { `id` u32, `kind` String (`/etc/vfs`'s names: `root`, `qopensys`, `qsys`, `udfs`, `nfs3`, `nfs4` ...), `over` String, `source` String, `options` String, `read_only` flag, `responding` Option of flag (none for a local file system) }. `UnmountKind` enum: `Nfs` 0, `Udfs` 1.
+- `NfsOptions` = { `flavors` list of u32, `domain` String (empty: the TCP/IP domain name), `max_threads` u32 (0: no limit), `handle_cache` u32, `utf8_validation` flag }.
+
+| Service | Op | Request body | Reply body | Allowed before sign-on |
+| --- | --- | --- | --- | --- |
+| Nfs | 1 `ListExports` | `start` u32, `max` u32 | `total` u32, `exports` list of `Export` (in the order exported) | no |
+| Nfs | 2 `GetExport` | `path` String | `Export` | no |
+| Nfs | 3 `PutExport` | `export` Export (as it is to be), `update_file` flag | — | no |
+| Nfs | 4 `RemoveExport` | `path` String, `update_file` flag | — | no |
+| Nfs | 5 `ExportAll` | — | — | no |
+| Nfs | 6 `ListDaemons` | — | `jobs` list of `DaemonJob` (by type, then job) | no |
+| Nfs | 7 `StartDaemons` | `daemon` Option of DaemonType (none: `*ALL`), `servers` u16, `block_io` u16 (0: the default), `retrieve_registrations` flag, `timeout` Option of u32 (none: `*NOMAX`) | — | no |
+| Nfs | 8 `EndDaemons` | `daemon` Option of DaemonType, `timeout` Option of u32 | — | no |
+| Nfs | 9 `ListMounts` | — | `mounts` list of `MountedFs` | no |
+| Nfs | 10 `MountNfs` | `host` String, `path` String, `over` String, `options` Option of String (none: `*DFT`) | — | no |
+| Nfs | 11 `Unmount` | `kind` UnmountKind, `over` String | — | no |
+| Nfs | 12 `GetNfsOptions` | — | `NfsOptions` | no |
+| Nfs | 13 `SetNfsOptions` | `NfsOptions` | `NfsOptions` (as they now are) | no |
+
+| Op | Stands for | Statuses |
+| --- | --- | --- |
+| `ListExports`, `GetExport` | the export table (`NfsOp::Exports`) | `Ok`; `NotFound` (`GetExport`: `CPDA1C5` reason 20, not exported) |
+| `PutExport` | `EXPORTFS OPTIONS('-I [-F] -O list') DIR() HOSTOPT()` | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (the command's escape: `CPFA1C7` after `CPDA1C5`, `CPFA1B0`, `CPFA1B1`, `CPFA1BB`, `CPDA1CA`) |
+| `RemoveExport` | `EXPORTFS OPTIONS('-U' or '-U -I -F') DIR()` | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (`CPFA1C7`: not exported) |
+| `ExportAll` | `EXPORTFS OPTIONS('-A')` | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (`CPFA1C7` with `-E`, no `/etc/exports`) |
+| `ListDaemons` | the daemon registry (`NfsOp::Daemons`) | `Ok` |
+| `StartDaemons` | `STRNFSSVR SERVER() NBRSVR() NBRBIO() RTVRPCREG() STRJOBTIMO()` as the job runs it, waiting on the thread | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (`CPFA1BC`, `CPFA1B9`) |
+| `EndDaemons` | `ENDNFSSVR SERVER() ENDJOBTIMO()` | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (`CPFA1BD`, `CPFA1BE`) |
+| `ListMounts` | the IFS mount table | `Ok`; `Error` (the `errno` message of a mount table that cannot be read) |
+| `MountNfs` | `MOUNT TYPE(*NFS) MFS('host:path') MNTOVRDIR() OPTIONS()` | `Ok`; `NotAuthorized`; `Error` (the command's escape) |
+| `Unmount` | `UNMOUNT TYPE(*NFS or *UDFS) MNTOVRDIR()` | `Ok`; `NotAuthorized`; `Error` (the command's escape) |
+| `GetNfsOptions` | `QZNFNFSO` options 1, 3, 5 (`NfsOp::Options`) | `Ok` |
+| `SetNfsOptions` | `QZNFNFSO` options 2, 4, 6 (`NfsOp::SetOptions`) | `Ok`; `NotAuthorized` (`CPFA1B8`); `Error` (`CPFA1BB`: a flavor other than 1) |
+
+**Rules.**
+
+- Messages are the commands' from `QCPFMSG`, their data laid out as the command lays it out.
+- `PutExport` takes the export whole, as `EXPORTFS -I` does: the options not given take their defaults. With `update_file` the entry is also written to `/etc/exports` (`-F`), as `RemoveExport` takes it out.
+- Exports and mounts last until the next IPL, as the commands' do.
+- The exit request's target is the path (`*ALL` for `ListExports`, `/etc/exports` for `ExportAll`), the daemon type (`*ALL` when none), the mounted-over directory, or blank; its detail the options list of a `PutExport`, or `host:path` of a `MountNfs`.
+- No event: a client that follows the daemons asks again.
+
+### Service 14 `Dirsrv`: directory server administration (version 12, draft)
+
+**Draft until QS/400 ships it.** Version 12 is what a client needs to administer the directory server (docs/DIRSRV.md): its instances, their properties, suffixes, indexes, administrator, schema and entry access, the publishing agents and the counters of `cn=monitor`. Nothing in versions 1 to 11 changes; a peer that negotiates 11 or less never sees `Dirsrv`.
+
+Every operation runs as the signed-on profile, concurrently on the connection's secondary threads (never in the lane), through the storage service's directory administration (`dirsrv::admin::DirAdmin`, request 1568 `dir_admin`), the same interface Navigator's Directory server pages use: it checks the authority (`*IOSYSCFG` to read; `*ALLOBJ` and `*IOSYSCFG` to change, as `CHGDIRSVRA`; `*IOSYSCFG` to start or end an instance), validates and words the refusal. Every request passes the exit point `QS400_QAP_MGMT` first, with server `*QAPDIRSRV` and the operation's code below.
+
+- `InstanceState` enum: `Stopped` 0, `Starting` 1, `Running` 2, `Ending` 3. `Instance` = { `name` String, `description` String, `autostart` flag, `state` InstanceState, `job` Option of JobId, `port` u16, `secure_port` u16, `security` String (`none`, `SSL`, `TLS`, `SSLTLS`), `certificate` Option of String (the label assigned to `QS400_DIRECTORY_SERVER`), `version` String, `since` i64 }. `InstanceRef` = { `instance` String } (case ignored).
+- `DirProperties` = { `port` u16, `secure_port` u16, `security` String, `size_limit` u32, `time_limit` u32, `idle_timeout` u32, `write_timeout` u32, `allow_anonymous` flag, `deref_aliases` String, `schema_check` String, `password_encryption` String, `read_only` flag, `log_options` String, `audit` flag, `persistent_search` flag, `max_persistent_searches` u32, `paged_for_all` flag, `paged_limit` u32, `sorted_for_all` flag, `sort_key_limit` u32, `changelog_max` u32 (0: no change log), `password_policy` flag, `profiles_read_only` flag, `referrals` list of String }: the honoured attributes of the instance's configuration file (docs/DIRSRV.md §10 names the file and each attribute), in that order of `dirsrv::admin::conf::PROPERTIES`.
+- `SuffixKind` enum: `User` 0, `Local` 1 (the local suffixes: the policy and host entries; docs/DIRSRV.md names them), `Projected` 2, `Schema` 3, `Config` 4. `Suffix` = { `dn` String, `kind` SuffixKind, `entries` Option of u64 }. `DnRef` = { `instance` String, `dn` String }.
+- `DirIndex` = { `attribute` String, `presence` flag, `equality` flag, `substring` flag, `always` flag (ignored in requests) }. `DirIndexRef` = { `instance` String, `attribute` String }.
+- `DirAdmin` = { `dn` String, `password_set` flag, `update_dn` Option of String }. `AdminTarget` enum: `Password` 0 (`*ADMINDN`), `NewDn` 1, `UpdatePassword` 2 (`*UPDATEDN`).
+- `SchemaKind` enum: `AttributeType` 0, `ObjectClass` 1. `SchemaDefinition` = { `kind` SchemaKind, `oid` String, `names` list of String, `description` String, `superior` list of String, `syntax` String, `single_value` flag, `access_class` String, `class_kind` String, `must` list of String, `may` list of String, `added` flag, `protected` flag, `text` String (the RFC 4512 description) }.
+- `EntryAccess` = { `dn` String, `own_acl` flag, `acl` list of String, `acl_propagate` flag, `acl_source` String, `own_owners` flag, `owners` list of String, `owner_propagate` flag, `owner_source` String } (the sources are ignored in requests; `default` when nothing above sets one).
+- `AgentKind` enum: `Users` 0, `Printers` 1. `PublishAgent` = { `kind` AgentKind, `enabled` flag, `server` String (empty: this system's default instance), `port` u16, `tls` flag (LDAPS, or StartTLS with `start_tls`), `bind_dn` String (empty: anonymous), `password_set` flag (ignored in requests), `parent_dn` String (empty: the agent's default), `start_tls` flag, `create_parent` flag, `retry` u32 (seconds, 10 to 86400), `resync` u32 (seconds, 0 for none, else 60 or more), `publisher` String (empty: `QS400 ` and the system name) }: `publish.conf`'s agent (DIRSRV.md 10.1). `AgentStatus` = { `kind` AgentKind, `job` Option of JobId, `active` flag, `published` u64, `failed` u64, `last` i64, `message_id` Option of String, `message_text` String }.
+- `DirCounters` = { `started` i64, `connections` u32, `total_connections` u64, `operations_started` u64, `operations_completed` u64, `binds` u64, `searches` u64, `compares` u64, `adds` u64, `modifies` u64, `deletes` u64, `modify_dns` u64, `extended` u64, `abandons` u64, `entries_sent` u64, `persistent_searches` u32 }.
+
+| Service | Op | Request body | Reply body | Allowed before sign-on |
+| --- | --- | --- | --- | --- |
+| Dirsrv | 1 `ListDirInstances` | — | `instances` list of `Instance` (the instance list's order) | no |
+| Dirsrv | 2 `SetDirAutostart` | `instance` String, `autostart` flag | — | no |
+| Dirsrv | 3 `StartDirInstance` | `InstanceRef` | — | no |
+| Dirsrv | 4 `EndDirInstance` | `InstanceRef` | — | no |
+| Dirsrv | 5 `RestartDirInstance` | `InstanceRef` | — | no |
+| Dirsrv | 6 `GetDirProperties` | `InstanceRef` | `DirProperties` | no |
+| Dirsrv | 7 `SetDirProperties` | `instance` String, `properties` DirProperties (whole) | `attributes` list of String (those written) | no |
+| Dirsrv | 8 `ListDirSuffixes` | `InstanceRef` | `suffixes` list of `Suffix` | no |
+| Dirsrv | 9 `AddDirSuffix` | `DnRef` | — | no |
+| Dirsrv | 10 `RemoveDirSuffix` | `DnRef` | — | no |
+| Dirsrv | 11 `ListDirIndexes` | `InstanceRef` | `indexes` list of `DirIndex` (the six always there first) | no |
+| Dirsrv | 12 `PutDirIndex` | `instance` String, `index` DirIndex | — | no |
+| Dirsrv | 13 `RemoveDirIndex` | `DirIndexRef` | — | no |
+| Dirsrv | 14 `GetDirAdmin` | `InstanceRef` | `DirAdmin` | no |
+| Dirsrv | 15 `SetDirAdmin` | `instance` String, `target` AdminTarget, `dn` String (for `NewDn`), `password` String | — | no |
+| Dirsrv | 16 `ListDirSchema` | `instance` String, `kind` SchemaKind, `contains` String, `added_only` flag, `start` u32, `max` u32 | `total` u32, `definitions` list of `SchemaDefinition` (by primary name) | no |
+| Dirsrv | 17 `AddDirSchema` | `instance` String, `kind` SchemaKind, `description` String | — | no |
+| Dirsrv | 18 `RemoveDirSchema` | `instance` String, `kind` SchemaKind, `id` String (a name or the OID) | — | no |
+| Dirsrv | 19 `GetDirAccess` | `DnRef` | `EntryAccess` | no |
+| Dirsrv | 20 `SetDirAccess` | `instance` String, `access` EntryAccess | — | no |
+| Dirsrv | 21 `GetPublishing` | — | `agents` list of `PublishAgent` | no |
+| Dirsrv | 22 `SetPublishing` | `agent` PublishAgent, `password` Option of String (none keeps it; empty removes it) | — | no |
+| Dirsrv | 23 `GetPublishingStatus` | — | `agents` list of `AgentStatus` | no |
+| Dirsrv | 24 `GetDirCounters` | `InstanceRef` | `DirCounters` | no |
+
+| Op | Stands for | Statuses |
+| --- | --- | --- |
+| every operation | the authority | `NotAuthorized` (`CPF222E` naming the special authority missing) |
+| `ListDirInstances`, `SetDirAutostart` | `idsinstances.ldif` | `Ok`; `NotFound` (`GLD0201`); `Error` (`GLD0127`) |
+| `StartDirInstance`, `EndDirInstance`, `RestartDirInstance` | `STRTCPSVR`/`ENDTCPSVR SERVER(*DIRSRV) INSTANCE()` | `Ok`; `NotFound` (`GLD0203`); `Error` (`GLD0126`, `GLD0232`: the configuration stops the start) |
+| `GetDirProperties`, `SetDirProperties` | the instance's configuration file (docs/DIRSRV.md §10), changed in place | `Ok`; `NotFound` (`GLD0201`); `Error` (`GLD0232`: a value not taken, nothing written) |
+| `ListDirSuffixes`, `AddDirSuffix`, `RemoveDirSuffix` | the backends' suffix attribute (docs/DIRSRV.md §10) | `Ok`; `Exists` (`CPF9898`, already a suffix); `NotFound`; `Error` (`GLD0224`; `CPF9898`: overlapping, or not a user suffix) |
+| `ListDirIndexes`, `PutDirIndex`, `RemoveDirIndex` | the backends' index attribute (docs/DIRSRV.md §10) | `Ok`; `NotFound` (`CPF9898`: no such attribute type or index); `Error` (`CPF9898`: always indexed) |
+| `GetDirAdmin`, `SetDirAdmin` | `CHGDIRSVRA DN()` | `Ok`; `Error` (`GLD0202`, `GLD0224`, `GLD0215`) |
+| `ListDirSchema`, `AddDirSchema`, `RemoveDirSchema` | `cn=schema` and `V3.modifiedschema` | `Ok`; `Exists` (`CPF9898`); `NotFound` (`CPF9898`); `Error` (`CPF9898` with the schema's reason: a description that does not parse, protected, in use) |
+| `GetDirAccess`, `SetDirAccess` | the entry's `aclEntry`, `aclPropagate`, `entryOwner`, `ownerPropagate` | `Ok`; `NotFound` (`CPF9898`: no such entry); `Error` (`CPF9898`: a value that is not valid) |
+| `GetPublishing`, `SetPublishing`, `GetPublishingStatus` | `publish.conf` (docs/DIRSRV.md §10.1) and the agents' jobs | `Ok`; `Error` (`GLD0224`; `CPF9898`) |
+| `GetDirCounters` | `cn=monitor` | `Ok`; `NotFound` (`GLD0201`); `Error` (`CPF9898`: the instance is not active) |
+
+**Rules.**
+
+- Messages are `QGLDMSG`'s where the configuration has one, else `CPF9898` with Quartz's text as its one value.
+- `SetDirProperties` takes the properties whole, as `GetDirProperties` gave them: only those that differ are written; a value one of them does not take refuses the whole request. The file changes at once; the instance uses it at its next start, except the limits and logging.
+- Passwords (`SetDirAdmin`, `SetPublishing`) are kept as `{SSHA512}` and never answered; replies say only whether one is set.
+- The exit request's target is the instance's name (`*ALL` for `ListDirInstances` and the publishing reads, `USERS` or `PRINTERS` for `SetPublishing`); its detail the DN, attribute, schema description or search text the request names, `*ADMINDN`, the new DN or `*UPDATEDN` for `SetDirAdmin`, `AUTOSTART(0|1)`.
+- No event: a client that follows an instance's state asks again.
 
 ### `SignOn` additions (version 2)
 
@@ -669,6 +850,22 @@ It introduces no status and no event: every status these operations answer exist
 ### Version 9 (draft)
 
 Version 9 is `Debug` (service 11) operations 1 `Start` to 10 `RemoveServiceEntry` and the events `Stopped` (100) and `DebugEnded` (101), with the types and rules above. It introduces no status: every status these operations answer exists in an earlier version. A version 1 to 8 peer never receives the `Debug` service, its events or any of its bodies, and its requests for them get `InvalidRequest`. The server accepts versions 1 to 9 and picks the highest both sides support. Until QS/400 ships version 9 its operations and bodies may still change.
+
+### Version 10 (draft)
+
+Version 10 is `NetServer` (service 12) operations 1 `ListShares` to 13 `EndServer`, with the types and rules above. It introduces no status and no event: every status these operations answer exists in an earlier version (`Exists` is version 5's). A version 1 to 9 peer never receives the `NetServer` service or any of its bodies, and its requests for them get `InvalidRequest`; `Hello` lists service 12 only at version 10 and above. The server accepts versions 1 to 10 and picks the highest both sides support. Until QS/400 ships version 10 its operations and bodies may still change.
+
+### Version 11 (draft)
+
+Version 11 is `Nfs` (service 13) operations 1 `ListExports` to 13 `SetNfsOptions`, with the types and rules above. It introduces no status and no event. A version 1 to 10 peer never receives the `Nfs` service or any of its bodies, and its requests for them get `InvalidRequest`; `Hello` lists service 13 only at version 11 and above. The server accepts versions 1 to 11 and picks the highest both sides support. Until QS/400 ships version 11 its operations and bodies may still change.
+
+### Version 12 (draft)
+
+Version 12 is `Dirsrv` (service 14) operations 1 `ListDirInstances` to 24 `GetDirCounters`, with the types and rules above. It introduces no status and no event: every status these operations answer exists in an earlier version (`Exists` is version 5's). A version 1 to 11 peer never receives the `Dirsrv` service or any of its bodies, and its requests for them get `InvalidRequest`; `Hello` lists service 14 only at version 12 and above. The server accepts versions 1 to 12 and picks the highest both sides support. Until QS/400 ships version 12 its operations and bodies may still change.
+
+### Version 13 (draft)
+
+Version 13 is the `Sql` addition above: `SqlFailure`'s `position` and the SQL message formatted from its substitution data. It introduces no service, operation, status or event. A version 1 to 12 peer gets `SqlFailure` and the SQL message as version 4 defined them. The server accepts versions 1 to 13 and picks the highest both sides support. Until QS/400 ships version 13 its bodies may still change.
 
 ## Open questions
 
@@ -1461,6 +1658,110 @@ Version 9, as built on 2026-11-07 (draft; decisions made in the build, for Cody 
 - QEMU steps 162 (`Own`, a version 8 connection's gate) and 163 (a
   service entry point stopping a 5250 session's job) run it end to end
   as `QAPTEST`.
+
+Version 10, as built on 2026-11-09 (draft; decisions made in the build, for Cody to review):
+
+- `qap-proto` speaks 1 to 10 (`VERSION` 10, the `qap` lock bumped with
+  it, `ops/netserver.rs` the draft format `qap-netserver`). NetServer is
+  a version of its own, not an addition to version 9: the frozen `qap`
+  files (`kinds.rs`, `ops/mod.rs`) change with every new service, and
+  the format check takes that only with a version bump, as `Debug`'s
+  did for 9.
+- `net/qapd/src/netserver.rs` holds the whole service over the host's
+  `NetServerHost` (the API call, the session table, the disabled users,
+  `QZLSSERVER`'s job, a message by its data): the conversions between
+  the protocol's types and `netsvrcfg`'s model, the statuses from the
+  APIs' messages (`status_of`), and the calls through
+  `netsvrcfg::client`. The job's host
+  (`work/qsjob/src/work/qap/netserver.rs`) is the storage service's
+  `netsvr_api` (as the thread's profile), `netsvr` `List` and
+  `netsvr_disabled_users` (`work/qsjob/src/work/nsadmin.rs`, shared with
+  Navigator).
+- The exit point's request gains a server field: `*QAPMGMT` for
+  `Manage`, `*QAPNETSVR` for `NetServer`, whose operation codes are its
+  own 1 to 13.
+- The test system (`qapd::testing::netserver`) is the APIs over
+  `netsvrcfg::api::MemHost`, called as the signed-on profile;
+  `net/qapd/tests/netserver.rs` runs each operation, the authority
+  refusals, the exit point and version 9 without the service.
+
+Version 11, as built on 2026-11-13 (draft; decisions made in the build, for Cody to review):
+
+- `qap-proto` speaks 1 to 11 (`VERSION` 11, the `qap` lock bumped with
+  it, `ops/nfs.rs` the draft format `qap-nfs`). `Nfs` is a version of
+  its own rather than an addition to version 10 for the reason
+  `NetServer` was one: the frozen `kinds.rs` and `ops/mod.rs` change
+  with every new service, and the format check takes that only with a
+  version bump.
+- `net/qapd/src/nfs.rs` holds the service over the host's `NfsHost`
+  (the export table as `/etc/exports` lines, the registry, the mount
+  table, the options, one CL command, a message): the conversions, the
+  commands each change is (`export_command`, `start_command` ...) and
+  the statuses of their messages (`status_of`). The job's host
+  (`work/qsjob/src/work/qap/nfs.rs`) reads through the storage
+  service's `nfs` request, runs `EXPORTFS`, `MOUNT` and `UNMOUNT`
+  through the analyzer to the service, and `STRNFSSVR`/`ENDNFSSVR` as
+  `command::nfs` runs them, waiting on the thread's own link.
+  `ListMounts` is the thread's IFS client's mount table
+  (`IfsClient::mounts`), each kind named as `/etc/vfs` names it
+  (`stg::nfs::vfs_name`).
+- The test system (`qapd::testing::nfs`) keeps the tables in memory and
+  runs the five commands on them as `SECOFR` (`*IOSYSCFG`) or refuses
+  with `CPFA1B8`; `net/qapd/tests/nfs.rs` runs each operation, the
+  authority refusals, the exit point and version 10 without the
+  service.
+
+Version 12, as built on 2026-11-14 (draft; decisions made in the build, for Cody to review):
+
+- `qap-proto` speaks 1 to 12 (`VERSION` 12, the `qap` lock bumped with
+  it, `ops/dirsrv.rs` the draft format `qap-dirsrv`). `Dirsrv` is a
+  version of its own for the reason `NetServer` and `Nfs` were: the
+  frozen `kinds.rs` and `ops/mod.rs` change with every new service.
+  The operation names carry `Dir` (`ListDirIndexes`, `AddDirSuffix`)
+  where `Develop` or `Sql` already has the plain name, as `Op` is one
+  enumeration.
+- `net/qapd/src/dirsrv.rs` holds the service over the host's
+  `dirsrv::admin::DirAdmin` (`ThreadHost::dirsrv`): the conversions
+  both ways and the statuses of the interface's refusal kinds
+  (`status_of`). The interface is the one Navigator's pages use; QAP
+  has no host trait of its own for it.
+- The job's host (`work/qsjob/src/work/qap/host.rs`) answers with
+  `stg::diradmin::Remote` over `ThreadDir`: request 1568 `dir_admin` on
+  the secondary thread's link, which runs as the signed-on profile.
+- The test system (`qapd::testing`) is `dirsrv::admin::MemAdmin`'s
+  sample, with `SECOFR` alone holding `*ALLOBJ` and `*IOSYSCFG`;
+  `net/qapd/tests/dirsrv.rs` runs each group of operations, the
+  authority refusals, the exit point and version 11 without the
+  service.
+
+Version 13, as built on 2026-11-30 (draft; decisions made in the build, for Cody to review):
+
+- `qap-proto` speaks 1 to 13 (`VERSION` 13, the `qap` lock bumped with
+  it for `SqlFailure`'s new field; `ops/sqlfail.rs` the draft format
+  `qap-v13`). `SqlFailure` no longer implements `Wire`: both sides go
+  through `SqlFailure::encode_for(version)` and `decode_for(body,
+  version)`, so neither can send or read it without naming the
+  connection's version. A client that once decoded it with `body_as`
+  now decodes it with the version `Hello` agreed.
+- The engine keeps the place on the SQLCA: `Sqlca::position` (line and
+  column) from a `SQL0104` or `SQL0199` the parser raised, never from a
+  syntax error raised later without a place (line 0), and
+  `Sqlca::values`, the message's values as `sql::run::values` gives
+  them, none when the error does not hold the values its description
+  declares. Both cross between the job and the storage service in the
+  embedded reply. The lexer counts columns in characters, and now ends
+  a line at a CR alone too (a `--` comment as well), as the draft says.
+- The SQL message at version 13 is the description over those values
+  (the job looks it up as for any message, so `data` is laid out as
+  the description declares); when the SQLCA holds no values, the
+  engine's text as before. `SIGNAL`'s text is `SQL0438`'s one value.
+  `qapd::sql::SqlFailed` carries both messages and picks by the
+  connection's version (`for_version`), as it encodes the body.
+- The test system's parser keeps no places; it gives the first place
+  the token stands in the text. `net/qapd/tests/sql.rs` asks the same
+  statement at versions 12 and 13; `work/qsjob/src/qapsql/tests.rs`
+  checks the engine's place (CR LF, a two-byte character before the
+  error) and the formatted text; step 89 checks a place over the wire.
 
 ## Frozen at V1R1M0
 
