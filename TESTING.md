@@ -334,9 +334,8 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `system-configurations` (its columns fit the list),
-  `start-5250`, `start-5250-printer`, `verify-connection`, `keyboard-map`,
-  `keyboard-map-loaded`, `load-keyboard-map`: dialogs of the common controls.
+- Windows only: `keyboard-map`, `keyboard-map-loaded`, `verify-connection`:
+  their columns fit their lists.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
