@@ -6,6 +6,7 @@
 //! library (`*ALL`, `*LIBL` or a name), paged as the file list is. A
 //! double-click opens Printer Output on that queue.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -283,7 +284,7 @@ impl QueuesWindow {
                         (st.state.clone(), st.system.name.clone(), q)
                     };
                     if let (Some(state), Some(q)) = (state, q) {
-                        let parent = Some(&self.window as &dyn WindowExt);
+                        let parent = Some(&self.window as &dyn Owner);
                         super::open(parent, &state, &system, Some(&q.outq));
                     }
                 }
@@ -329,7 +330,7 @@ impl QueuesWindow {
 
 /// Opens Output Queues for `system` (whose session Printer Output has),
 /// or brings an open one to the front.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let existing = WINDOWS.with(|v| {
         v.borrow()
             .iter()

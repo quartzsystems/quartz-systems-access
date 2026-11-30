@@ -17,6 +17,7 @@ use fltk::prelude::*;
 use fltk::window::Window;
 use qap_client::proto::ops::spool::{OutputQueue, SpooledFile};
 use qap_client::proto::types::ObjectName;
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::listtable::{Cell, ListTable};
 use qsa_ui::propdialog::{center_on, show_placed};
@@ -56,7 +57,7 @@ fn text(x: i32, y: i32, w: i32, h: i32, s: &str) -> Frame {
 /// the window closes (`None`).
 fn run<T>(
     mut win: Window,
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     mut answer: impl FnMut() -> Option<Option<T>>,
 ) -> Option<T> {
     center_on(&mut win, parent);
@@ -85,7 +86,7 @@ pub fn hold_box(files: &[SpooledFile]) -> MessageBox {
 
 /// Asks how to hold `files`: `Some(true)` immediately, `Some(false)` at
 /// the end of the page.
-pub fn ask_hold(parent: Option<&dyn WindowExt>, files: &[SpooledFile]) -> Option<bool> {
+pub fn ask_hold(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> Option<bool> {
     match hold_box(files).run(parent) {
         0 => Some(true),
         1 => Some(false),
@@ -142,7 +143,7 @@ pub fn build_move(files: &[SpooledFile], queues: &[OutputQueue], current: &str) 
 
 /// Asks where to move `files`: the queue and whether to its top.
 pub fn ask_move(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     files: &[SpooledFile],
     queues: &[OutputQueue],
     current: &str,
@@ -225,7 +226,7 @@ pub fn build_delete(files: &[SpooledFile]) -> DeleteDialog {
 }
 
 /// Asks before deleting `files`; true to delete.
-pub fn ask_delete(parent: Option<&dyn WindowExt>, files: &[SpooledFile]) -> bool {
+pub fn ask_delete(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> bool {
     let d = build_delete(files);
     run(d.window.clone(), parent, || d.rx.recv().map(Some)).unwrap_or(false)
 }
@@ -254,7 +255,7 @@ pub fn build_properties(
     (win, rx)
 }
 
-pub fn show_properties(parent: Option<&dyn WindowExt>, f: &SpooledFile) {
+pub fn show_properties(parent: Option<&dyn Owner>, f: &SpooledFile) {
     let (win, rx) = build_properties(f, &model::local_time);
     run::<()>(win, parent, || rx.recv().map(|_| None));
 }
@@ -302,7 +303,7 @@ pub fn build_print(f: &SpooledFile, printers: &[String], default: Option<&str>) 
 
 /// Asks which printer to print `f` on.
 pub fn ask_print(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     f: &SpooledFile,
     printers: &[String],
     default: Option<&str>,
@@ -359,7 +360,7 @@ pub fn build_summary(done: &[Done]) -> SummaryWindow {
 
 /// Shows the summary until closed; a refusal's row opens the system's
 /// message as it sent it.
-pub fn show_summary(parent: Option<&dyn WindowExt>, done: &[Done]) {
+pub fn show_summary(parent: Option<&dyn Owner>, done: &[Done]) {
     let d = build_summary(done);
     let win = d.window.clone();
     run::<()>(win.clone(), parent, || match d.rx.recv()? {

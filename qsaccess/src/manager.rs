@@ -16,6 +16,7 @@
 //! - The folders are looked at every five seconds, and the list follows
 //!   files added, changed or removed by anything else.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -422,7 +423,7 @@ pub fn build(state: &Shared) -> Rc<Manager> {
 }
 
 /// Shows Session Manager, building it the first time, and raises it.
-pub fn open(state: &Shared, parent: Option<&dyn WindowExt>) {
+pub fn open(state: &Shared, parent: Option<&dyn Owner>) {
     let existing = MANAGER.with(|m| m.borrow().clone());
     let mgr = match existing {
         Some(m) => m,

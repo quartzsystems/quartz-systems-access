@@ -6,6 +6,7 @@
 //! (Welcome, Licence, Install for, Location, Options, Ready, Progress,
 //! Finish), and the Uninstall and Repair dialogs.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -564,7 +565,7 @@ impl Wizard {
 
 /// Asks to close a running QS/400 Access for Desktop and closes it. False
 /// if it is still running (the user said no, or it did not close).
-pub fn close_running(parent: Option<&dyn WindowExt>, ask: bool) -> bool {
+pub fn close_running(parent: Option<&dyn Owner>, ask: bool) -> bool {
     if !crate::running::is_running() {
         return true;
     }

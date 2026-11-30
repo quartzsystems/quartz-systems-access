@@ -15,9 +15,9 @@
 //!
 //! A file with another extension is recognised by its `[qsaccess]` kind.
 
+use qsa_ui::Owner;
 use std::path::Path;
 
-use fltk::prelude::*;
 use qsa_config::doc::{self, FileError};
 use qsa_config::{qkm, qsd, qsm, qsp};
 
@@ -66,7 +66,7 @@ pub fn kind_of(path: &Path) -> Result<Kind, FileError> {
 }
 
 /// Opens `path` as its kind says. Problems are shown to the user.
-pub fn open_path(state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) {
+pub fn open_path(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     crate::log!("opening {}", path.display());
     match kind_of(&path) {

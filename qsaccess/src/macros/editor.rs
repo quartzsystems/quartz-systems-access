@@ -7,6 +7,7 @@
 //! step that waits for text can take its row and column from a click on a
 //! live session's screen.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -190,7 +191,7 @@ pub fn build(m: MacroFile, file: Option<PathBuf>) -> Rc<Editor> {
 }
 
 /// Opens a macro file in a new editor window.
-pub fn open(path: &Path, parent: Option<&dyn WindowExt>) {
+pub fn open(path: &Path, parent: Option<&dyn Owner>) {
     match MacroFile::load(path) {
         Ok(m) => show(m, Some(path.to_owned()), parent),
         Err(e) => {
@@ -202,7 +203,7 @@ pub fn open(path: &Path, parent: Option<&dyn WindowExt>) {
 }
 
 /// Shows an editor for `m`.
-pub fn show(m: MacroFile, file: Option<PathBuf>, parent: Option<&dyn WindowExt>) {
+pub fn show(m: MacroFile, file: Option<PathBuf>, parent: Option<&dyn Owner>) {
     let e = build(m, file);
     let mut w = e.window.clone();
     center_on(&mut w, parent);

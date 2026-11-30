@@ -14,6 +14,7 @@ use fltk::prelude::*;
 use qap_client::Files;
 use qap_client::ifs::{join, parent};
 use qsa_config::System;
+use qsa_ui::Owner;
 use qsa_ui::{PropertyDialog, controls, theme};
 
 use super::model::{self, Row, Target};
@@ -98,7 +99,7 @@ pub fn build(row: &Row) -> (PropertyDialog, Input) {
 
 /// Shows `row`'s Properties over `parent`. A new name renames it on the
 /// system when OK is chosen; the new path then, else `None`.
-pub fn run(parent: Option<&dyn WindowExt>, h: &Handle, sys: &System, row: &Row) -> Option<String> {
+pub fn run(parent: Option<&dyn Owner>, h: &Handle, sys: &System, row: &Row) -> Option<String> {
     let (mut d, name) = build(row);
     let mut renamed = None;
     let ok = d.run(parent, || {

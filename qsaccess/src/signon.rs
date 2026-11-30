@@ -16,6 +16,7 @@ use qap_client::{Error, Secret, Status};
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_net::{ConnectError, TlsError};
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::msgdetails;
@@ -88,7 +89,7 @@ pub fn build(system: &str, user: &str) -> (SignOnDialog, chan::Receiver<bool>) {
 
 /// Asks for a user ID and password and signs on to `system`. True once
 /// signed on (here or through Change Password).
-pub fn run(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) -> bool {
+pub fn run(parent: Option<&dyn Owner>, state: &Shared, system: &str) -> bool {
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
         msgdetails::show_message(
             parent,
@@ -152,7 +153,7 @@ fn attempt(d: &mut SignOnDialog, state: &Shared, mut sys: System) -> bool {
             }
             Err(e) => e,
         };
-        let parent = Some(&d.window as &dyn WindowExt);
+        let parent = Some(&d.window as &dyn Owner);
         match e {
             Error::Connect(ConnectError::Tls(TlsError::Untrusted {
                 reason,

@@ -42,6 +42,7 @@ use qap_client::{CheckOutcome, ServerMessage, Status as QapStatus};
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_ui::MessageBox;
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::listtable::ListTable;
@@ -243,7 +244,7 @@ pub fn help_box(title: &str, text: &str) -> MessageBox {
 }
 
 /// Shows [`help_box`], and Help at Prompting a command when asked for.
-fn show_help(parent: &dyn WindowExt, title: &str, text: &str) {
+fn show_help(parent: &dyn Owner, title: &str, text: &str) {
     if help_box(title, text).run(Some(parent)) == 1 {
         crate::help::show_at(
             crate::help::topic::RUN_COMMAND,
@@ -547,7 +548,7 @@ fn definition(
 /// Prompts the command `typed` names on `sys`, its values taken from
 /// `typed`, until OK with a valid command or Cancel.
 pub fn run(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     sys: &System,
     h: &Handle,

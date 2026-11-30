@@ -24,6 +24,7 @@
 //!   stored. Over 64 MiB the editor refuses with `QAD8012` and offers
 //!   Download.
 
+use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -373,8 +374,8 @@ impl Editor {
         e
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.window as &dyn Owner)
     }
 
     fn title(&self) {
@@ -794,7 +795,7 @@ pub enum Asked {
 }
 
 /// Edit: opens `path` in an editor, reading it on `h`'s shared connection.
-pub fn open(parent: Option<&dyn WindowExt>, h: &Handle, sys: &System, path: &str) -> Asked {
+pub fn open(parent: Option<&dyn Owner>, h: &Handle, sys: &System, path: &str) -> Asked {
     let p = path.to_owned();
     let loaded = qap::busy(|| load(&mut *qap::lock(h), &p));
     let (text, entry, stamp, notice) = match loaded {

@@ -5,6 +5,7 @@
 //! The printer session's Settings dialog: the device and message queue,
 //! and where and how received output goes.
 
+use qsa_ui::Owner;
 use std::path::PathBuf;
 
 use fltk::app;
@@ -283,7 +284,7 @@ pub fn build(f: &PrinterFile) -> SettingsDialog {
 }
 
 /// Runs the dialog over `parent`; on OK, the changed session.
-pub fn run(parent: Option<&dyn WindowExt>, f: &PrinterFile) -> Option<PrinterFile> {
+pub fn run(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> {
     let (mut d, rx) = build_with(f);
     center_on(&mut d.window, parent);
     d.window.show();

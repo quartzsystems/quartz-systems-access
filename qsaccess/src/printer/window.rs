@@ -10,6 +10,7 @@
 //! drops connects again by itself, after 5 seconds, then twice as long each
 //! time up to 5 minutes, so that it can run unattended for days.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -396,7 +397,7 @@ impl PrinterWindow {
     }
 
     /// Centres the window on `parent`, or on the main screen.
-    pub fn place(&self, parent: Option<&dyn WindowExt>) {
+    pub fn place(&self, parent: Option<&dyn Owner>) {
         let mut w = self.window.clone();
         qsa_ui::propdialog::center_on(&mut w, parent);
     }

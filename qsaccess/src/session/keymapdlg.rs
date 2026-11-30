@@ -6,6 +6,7 @@
 //! with Change... and Reset to defaults. Functions without a key are listed
 //! too, as `(none)`, so they can be given one.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -158,7 +159,7 @@ pub fn build(title: &str, map: &KeyMap) -> KeymapDialog {
 }
 
 /// Runs the dialog over `parent`. `Some` with the new map on OK.
-pub fn run(parent: Option<&dyn WindowExt>, title: &str, map: &KeyMap) -> Option<KeyMap> {
+pub fn run(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<KeyMap> {
     let (mut d, rx) = build_with(title, map);
     center_on(&mut d.window, parent);
     d.window.show();

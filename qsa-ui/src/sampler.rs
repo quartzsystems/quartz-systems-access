@@ -254,12 +254,17 @@ pub fn build() -> Window {
                 MessageBox::new("Help", "Help is not available in the sampler.").run(None);
             });
             let parent = b.window();
-            d.run(parent.as_deref(), || Err("Name is required.".to_owned()));
+            let owner = parent.as_deref().map(crate::owner::Dyn);
+            d.run(owner.as_ref().map(|o| o as &dyn crate::Owner), || {
+                Err("Name is required.".to_owned())
+            });
         });
         let mut mb = controls::button(r.x + 146, r.y + 30, 100, theme::BUTTON_H, "Message...");
         mb.set_callback(|b| {
             let m = qsa_msg::message(qsa_msg::id::NOT_AVAILABLE, &[]);
-            crate::msgdetails::show_message(b.window().as_deref(), &m);
+            let parent = b.window();
+            let owner = parent.as_deref().map(crate::owner::Dyn);
+            crate::msgdetails::show_message(owner.as_ref().map(|o| o as &dyn crate::Owner), &m);
         });
     });
     tabs.add_page("Output", |r| {

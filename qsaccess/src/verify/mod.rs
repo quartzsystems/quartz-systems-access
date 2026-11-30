@@ -11,6 +11,7 @@
 
 pub mod checks;
 
+use qsa_ui::Owner;
 use std::sync::mpsc;
 
 use fltk::app;
@@ -171,7 +172,7 @@ fn shown(m: &qsa_msg::Message) -> Status {
 }
 
 /// Opens Verify Connection for `system` and runs it until closed.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let Some(mut sys) = state.borrow().systems.get(system).cloned() else {
         return;
     };
@@ -287,7 +288,7 @@ fn details(d: &VerifyDialog, results: &[(Check, Outcome)]) {
     let Some(check) = d.list.selected().and_then(|i| Check::ALL.get(i)) else {
         return;
     };
-    let parent = Some(&d.window as &dyn WindowExt);
+    let parent = Some(&d.window as &dyn Owner);
     if let Some((
         _,
         Outcome::Failed {

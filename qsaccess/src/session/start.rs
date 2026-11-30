@@ -6,6 +6,7 @@
 //! TLS and colour map. It opens with the selected system and the values last
 //! used for it, and remembers them per system in `settings.toml`.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -226,7 +227,7 @@ pub fn build(state: &Shared, system: Option<&str>) -> StartDialog {
 /// Runs the dialog over `parent`. On Start, remembers the values for the
 /// system and returns them.
 pub fn run(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: Option<&str>,
 ) -> Option<StartOptions> {

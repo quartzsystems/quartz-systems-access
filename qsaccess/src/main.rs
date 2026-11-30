@@ -6,6 +6,7 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+use qsa_ui::Owner;
 use std::path::{Path, PathBuf};
 
 use fltk::{app, prelude::*};
@@ -106,12 +107,19 @@ fn main() {
 
     if let Some(part) = &args.ui_sampler {
         let m = qsa_msg::message(qsa_msg::id::NOT_AVAILABLE, &[]);
-        // On Windows a message box is the system's task dialog, which runs
-        // itself.
+        // On Windows a message box and the details dialog are the common
+        // controls', which run themselves.
         #[cfg(windows)]
-        if part == "message" {
-            qsa_ui::msgdetails::message_box(&m).run(None);
-            return;
+        match part.as_str() {
+            "message" => {
+                qsa_ui::msgdetails::message_box(&m).run(None);
+                return;
+            }
+            "details" => {
+                qsa_ui::msgdetails::show_details(None, &m);
+                return;
+            }
+            _ => {}
         }
         let mut win = match part.as_str() {
             "details" => qsa_ui::msgdetails::details_window(&m),
@@ -260,7 +268,7 @@ fn serve(ui: &Ui, state: &Shared, r: &Request, link: Option<ipc::Link>, main_sho
     }
     let parent = ui.window.shown().then_some(&ui.window);
     for p in &r.open {
-        qsaccess::open::open_path(state, p, parent.map(|w| w as &dyn WindowExt));
+        qsaccess::open::open_path(state, p, parent.map(|w| w as &dyn Owner));
     }
     if r.session_manager {
         ui.run(Task::SessionManager);

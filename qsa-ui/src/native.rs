@@ -21,8 +21,8 @@
 use std::ffi::c_void;
 
 use fltk::app;
-use fltk::prelude::WindowExt;
 
+use crate::owner::Owner;
 use crate::snapshot::Rgb;
 
 /// Sets up the common controls and joins native windows to FLTK's loop.
@@ -53,15 +53,36 @@ pub fn after_modal() {
     app::awake();
 }
 
-/// The native handle of an FLTK window, to own a native window: `None`
-/// for no window, or one not shown (it has no handle yet).
-pub fn owner(parent: Option<&dyn WindowExt>) -> Option<qsa_win32::Hwnd> {
-    let p = parent?;
-    if !p.shown() {
-        return None;
-    }
-    let raw = p.raw_handle() as isize;
+/// The native handle of a dialog's owner: `None` for no owner, or one not
+/// shown (it has no handle yet).
+pub fn owner(parent: Option<&dyn Owner>) -> Option<qsa_win32::Hwnd> {
+    let raw = parent?.native_handle();
     (raw != 0).then(|| qsa_win32::Hwnd::from_raw(raw))
+}
+
+/// A window of the common controls, as the owner of a dialog: it owns
+/// dialogs as an FLTK window does. Its place is given in FLTK's
+/// coordinates: Windows gives pixels, FLTK divides them by its scale for
+/// the screen the window is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Native(pub qsa_win32::Hwnd);
+
+impl Owner for Native {
+    fn is_shown(&self) -> bool {
+        self.0.exists() && self.0.visible()
+    }
+
+    fn rect(&self) -> (i32, i32, i32, i32) {
+        let r = self.0.screen_rect();
+        let n = app::screen_num(r.x + r.width / 2, r.y + r.height / 2);
+        let scale = f64::from(app::screen_scale(n)).max(0.1);
+        let f = |v: i32| (f64::from(v) / scale).round() as i32;
+        (f(r.x), f(r.y), f(r.width), f(r.height))
+    }
+
+    fn native_handle(&self) -> isize {
+        self.0.raw()
+    }
 }
 
 /// A native window's capture as a golden's pixels.
@@ -98,4 +119,71 @@ pub fn capture_task_dialog(dialog: &qsa_win32::TaskDialog, close: u16) -> Rgb {
         h: 1,
         px: vec![0, 0, 0],
     })
+}
+
+/// Shows `template` as a modal dialog owned by `parent` (centred on it, or
+/// on the main monitor without one) with `handler`, and returns the id it
+/// ended with: `qsa_win32::id::OK`, `CANCEL`, or one of the handler's.
+pub fn modal(
+    template: &qsa_win32::DialogTemplate,
+    parent: Option<&dyn Owner>,
+    handler: std::rc::Rc<dyn qsa_win32::Handler>,
+) -> u16 {
+    let r = template.show_modal(owner(parent), handler);
+    after_modal();
+    r
+}
+
+/// A dialog's handler with a camera: it lets `inner` set the dialog up,
+/// waits until the dialog has drawn, captures it and closes it.
+struct Capturing {
+    inner: std::rc::Rc<dyn qsa_win32::Handler>,
+    picture: std::cell::RefCell<Option<qsa_win32::Image>>,
+}
+
+/// The timer [`Capturing`] waits on; clear of the ones a dialog uses.
+const CAPTURE_TIMER: usize = 0xC0DE;
+
+impl qsa_win32::Handler for Capturing {
+    fn event(&self, window: qsa_win32::Hwnd, event: qsa_win32::Event<'_>) -> qsa_win32::Reply {
+        match event {
+            qsa_win32::Event::Timer { id: CAPTURE_TIMER } => {
+                window.kill_timer(CAPTURE_TIMER);
+                *self.picture.borrow_mut() = qsa_win32::capture(window);
+                window.end_dialog(qsa_win32::id::CANCEL);
+                qsa_win32::Reply::Handled
+            }
+            qsa_win32::Event::InitDialog => {
+                window.set_timer(CAPTURE_TIMER, 300);
+                self.inner.event(window, qsa_win32::Event::InitDialog)
+            }
+            e => self.inner.event(window, e),
+        }
+    }
+}
+
+/// Shows `template` with `handler` as a modal dialog, captures it once it
+/// has drawn, and closes it, for a golden.
+pub fn capture_modal(
+    template: &qsa_win32::DialogTemplate,
+    handler: std::rc::Rc<dyn qsa_win32::Handler>,
+) -> Rgb {
+    let capturing = std::rc::Rc::new(Capturing {
+        inner: handler,
+        picture: std::cell::RefCell::new(None),
+    });
+    template.show_modal(None, capturing.clone());
+    after_modal();
+    let picture = capturing.picture.borrow_mut().take();
+    picture.map(|p| to_rgb(&p)).unwrap_or(Rgb {
+        w: 1,
+        h: 1,
+        px: vec![0, 0, 0],
+    })
+}
+
+/// `text` for a dialog's static text: a `&` shows as itself instead of
+/// marking a mnemonic.
+pub fn literal(text: &str) -> String {
+    text.replace('&', "&&")
 }

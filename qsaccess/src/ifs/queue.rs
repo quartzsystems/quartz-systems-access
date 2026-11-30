@@ -21,6 +21,7 @@
 //!   transfer either way and a text download (`QAD8023`); a text upload
 //!   starts again.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
@@ -950,7 +951,7 @@ impl OptionsDialog {
     }
 
     /// Shows the dialog over `parent` until a button is chosen.
-    pub fn run(&mut self, parent: Option<&dyn WindowExt>) -> Asked {
+    pub fn run(&mut self, parent: Option<&dyn Owner>) -> Asked {
         self.answer.set(None);
         qsa_ui::propdialog::center_on(&mut self.window, parent);
         self.window.show();
@@ -978,7 +979,7 @@ fn existing_buttons(keep_both: bool) -> &'static [&'static str] {
 
 /// Asks about an existing file: the answer, and whether it holds for the
 /// rest of the batch.
-pub fn existing_prompt(parent: Option<&dyn WindowExt>, c: &Conflict) -> Option<(Choice, bool)> {
+pub fn existing_prompt(parent: Option<&dyn Owner>, c: &Conflict) -> Option<(Choice, bool)> {
     let i = existing_box(c).run(parent);
     Some(match i {
         0 => (Choice::Replace, false),
@@ -995,7 +996,7 @@ pub fn existing_prompt(parent: Option<&dyn WindowExt>, c: &Conflict) -> Option<(
 /// (`QAD8030`, said once by the caller). `None` after another failure,
 /// shown.
 pub fn connect(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     h: &Handle,
     system: &qsa_config::System,
 ) -> Option<(Conn, bool)> {

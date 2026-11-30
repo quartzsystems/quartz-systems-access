@@ -33,6 +33,7 @@ pub mod model;
 pub mod props;
 pub mod queue;
 
+use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -475,8 +476,8 @@ impl Ifs {
         self.w.show_queue(true);
     }
 
-    fn parent_window(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent_window(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn report(&self, text: &str) {
@@ -1476,12 +1477,12 @@ pub fn blocked(system: &str, version: Option<u16>) -> Option<qsa_msg::Message> {
 /// Opens the Integrated File System window for `system`, signing on first
 /// when this program has no session on it. Before QAP version 5:
 /// `QAD5001`.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     open_window(parent, state, system);
 }
 
 /// [`open`], the window it opened.
-fn open_window(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) -> Option<Rc<Ifs>> {
+fn open_window(parent: Option<&dyn Owner>, state: &Shared, system: &str) -> Option<Rc<Ifs>> {
     let sys = state.borrow().systems.get(system).cloned()?;
     let h = qap::session(parent, state, &sys.name)?;
     let (refused, home) = match h.try_lock() {
@@ -1525,7 +1526,7 @@ fn open_window(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) -> 
 /// Opens the Integrated File System window for `system` with the saved
 /// files request `r` in its transfer dialog (a double-click on a files
 /// `.qdx`), run when OK is chosen.
-pub fn open_request(parent: Option<&dyn WindowExt>, state: &Shared, system: &str, r: FilesRequest) {
+pub fn open_request(parent: Option<&dyn Owner>, state: &Shared, system: &str, r: FilesRequest) {
     if let Some(w) = open_window(parent, state, system) {
         w.offer_request(r);
     }

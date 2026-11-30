@@ -30,9 +30,9 @@ use windows::Win32::UI::Controls::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON, BS_DEFPUSHBUTTON, BS_GROUPBOX, BS_PUSHBUTTON,
     CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, CreateDialogIndirectParamW, DLGTEMPLATE,
-    DS_CONTROL, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW, ES_AUTOHSCROLL, ES_NUMBER,
-    ES_READONLY, EndDialog, GW_OWNER, GetWindow, MapDialogRect, SWP_NOACTIVATE, SWP_NOSIZE,
-    SWP_NOZORDER, SetWindowPos, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE,
+    DS_CENTER, DS_CONTROL, DS_MODALFRAME, DS_SETFONT, DialogBoxIndirectParamW, ES_AUTOHSCROLL,
+    ES_NUMBER, ES_READONLY, EndDialog, GW_OWNER, GetWindow, MapDialogRect, SWP_NOACTIVATE,
+    SWP_NOSIZE, SWP_NOZORDER, SetWindowPos, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE,
     WS_EX_STATICEDGE, WS_GROUP, WS_POPUP, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
@@ -512,7 +512,13 @@ impl DialogTemplate {
         let style = if page {
             WS_CHILD.0 | (DS_CONTROL | DS_SETFONT) as u32
         } else {
-            WS_POPUP.0 | WS_CAPTION.0 | WS_SYSMENU.0 | (DS_MODALFRAME | DS_SETFONT) as u32
+            // DS_CENTER: a dialog with no owner opens in the middle of the
+            // main monitor's work area; one with an owner is centred on it
+            // as it starts (`centre_on_owner`).
+            WS_POPUP.0
+                | WS_CAPTION.0
+                | WS_SYSMENU.0
+                | (DS_MODALFRAME | DS_SETFONT | DS_CENTER) as u32
         };
         let (face, points) = message_face_and_points();
         let mut out: Vec<u16> = Vec::new();

@@ -15,6 +15,7 @@ pub mod editor;
 pub mod player;
 pub mod recorder;
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::path::Path;
 
@@ -95,7 +96,7 @@ pub fn build_run(name: &str, sessions: &[(String, String)]) -> (RunDialog, chan:
 
 /// A `.qsm` file opened on its own: asks which open session to run it in,
 /// or opens it in the Macro editor.
-pub fn open_file(_state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) {
+pub fn open_file(_state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     let m = match MacroFile::load(path) {
         Ok(m) => m,
         Err(e) => {

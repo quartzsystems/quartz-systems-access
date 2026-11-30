@@ -50,6 +50,7 @@ pub mod output;
 pub mod queues;
 pub mod viewer;
 
+use qsa_ui::Owner;
 use std::cell::{Cell as StdCell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -614,8 +615,8 @@ impl PrinterOutput {
         self.w.status.clone().set_message(text);
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn handle(&self) -> Option<Handle> {
@@ -1353,7 +1354,7 @@ impl PrinterOutput {
 /// has no session on it; on `outq` when given (from Output Queues). An
 /// open window for the system comes to the front instead.
 pub fn open(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: &str,
     outq: Option<&qap_client::proto::types::ObjectName>,

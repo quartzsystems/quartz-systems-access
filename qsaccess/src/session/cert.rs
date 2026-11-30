@@ -12,6 +12,7 @@ use fltk::frame::Frame;
 use fltk::prelude::*;
 use fltk::window::Window;
 use qsa_net::x509::CertInfo;
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::glyph::{self, Glyph, Size};
@@ -107,7 +108,7 @@ pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Rece
 }
 
 /// Shows the dialog; `true` if the user chose to trust the certificate.
-pub fn ask(parent: Option<&dyn WindowExt>, system: &str, reason: &str, info: &CertInfo) -> bool {
+pub fn ask(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertInfo) -> bool {
     let (mut win, rx) = build(system, reason, info);
     center_on(&mut win, parent);
     win.show();

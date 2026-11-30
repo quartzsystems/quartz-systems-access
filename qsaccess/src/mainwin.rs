@@ -5,6 +5,7 @@
 //! The main window: menu bar, toolbar, task pane with the system selector,
 //! a welcome panel, and the status bar.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit, MenuEmit};
 use std::cell::Cell;
 use std::rc::Rc;
@@ -372,10 +373,8 @@ impl Ui {
     }
 
     /// The window to put dialogs over: this one if it is shown.
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        self.window
-            .shown()
-            .then_some(&self.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        self.window.shown().then_some(&self.window as &dyn Owner)
     }
 }
 

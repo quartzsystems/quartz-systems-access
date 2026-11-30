@@ -11,6 +11,7 @@
 //! new one for a session started from the Start 5250 Display dialog. Save
 //! Session writes it.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, MenuEmit};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -793,7 +794,7 @@ impl SessionWindow {
 
     /// Puts the window where the session file says, with its keypad, or
     /// centres it on `parent`. Call before showing.
-    pub fn place(&self, parent: Option<&dyn WindowExt>) {
+    pub fn place(&self, parent: Option<&dyn Owner>) {
         let (geometry, keypad) = {
             let st = self.st.borrow();
             (st.doc.session.window, st.doc.session.keypad_visible)

@@ -19,11 +19,11 @@
 //!   selected system while it has watches: the inquiries waiting for a
 //!   reply on its watched queues.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use fltk::prelude::*;
 use qap_client::proto::Op;
 use qap_client::proto::ops::messages::Queue;
 use qap_client::watch::{Failure, Watch, WatchEvent};
@@ -155,7 +155,7 @@ fn stopped(ui: &Ui, system: &System, w: &Watch, profile: &str, f: &Failure) {
 
 /// Messages > Options turned `QSYSOPR` on or off for `system`: watched or
 /// no longer, at once. A refusal turns it off again with `QAD9012`.
-pub fn operator(parent: Option<&dyn WindowExt>, state: &Shared, system: &str, on: bool) {
+pub fn operator(parent: Option<&dyn Owner>, state: &Shared, system: &str, on: bool) {
     let Some(h) = state.borrow_mut().qap.signed_on_client(system) else {
         return;
     };

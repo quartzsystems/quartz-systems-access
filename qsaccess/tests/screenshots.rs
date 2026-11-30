@@ -1859,6 +1859,32 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
             .into(),
     ));
     out.push(("message-system".to_owned(), system_message()));
+    out.push((
+        "message-details".to_owned(),
+        qsa_ui::msgdetails::details_view(&qsa_msg::message(
+            qsa_msg::id::SETTINGS_UNREADABLE,
+            &[
+                r"C:\Users\bob\AppData\Roaming\Quartz Systems\settings.toml",
+                "expected `]`",
+            ],
+        )),
+    ));
+    out.push((
+        "message-details-system".to_owned(),
+        qsa_ui::msgdetails::system_details_view(&qsa_ui::msgdetails::SystemMessage {
+            id: "CPF2204",
+            severity: 40,
+            text: "User profile BOB not found.",
+            help: "Cause . . . . . :   The user profile BOB was not found.\n\
+                   Recovery  . . . :   Specify an existing user profile and try the request again.",
+        }),
+    ));
+    out.push((
+        "input-box".to_owned(),
+        qsa_ui::InputBox::new("Rename Session", "New title:")
+            .value("Payroll - sys1")
+            .view(),
+    ));
     out.push(("verify-connection".to_owned(), verify(state).into()));
     out.push((
         "run-command".to_owned(),

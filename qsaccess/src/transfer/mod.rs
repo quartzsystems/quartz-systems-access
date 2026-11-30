@@ -17,6 +17,7 @@ pub mod cli;
 pub mod download;
 pub mod upload;
 
+use qsa_ui::Owner;
 use std::cell::Cell as StdCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -91,7 +92,7 @@ pub fn download_failed(name: &str, file: &str, why: &str) -> Message {
 /// none; `None` (shown) when the user cancels or the system's QAP version
 /// has no `Sql` service (`QAD5001`).
 pub fn session(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: &str,
 ) -> Option<(System, Handle)> {
@@ -119,7 +120,7 @@ pub struct RunConnection {
 }
 
 /// Attaches a connection for a run (`QAD7003` when the session has its 16).
-pub fn attach(parent: Option<&dyn WindowExt>, h: &Handle, sys: &System) -> Option<RunConnection> {
+pub fn attach(parent: Option<&dyn Owner>, h: &Handle, sys: &System) -> Option<RunConnection> {
     let a = qap::attach(parent, h, sys, "Data Transfer")?;
     let p = a.profile().clone();
     let ccsid = match p.ccsid {
@@ -187,7 +188,7 @@ pub fn progress_text(p: Progress) -> String {
 /// `name`; Cancel (or closing the dialog) sets the flag `work` gets. Other
 /// windows go on meanwhile. What `work` returned.
 pub fn with_progress<T: Send + 'static>(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     name: &str,
     work: impl FnOnce(&dyn Fn(Progress), &AtomicBool) -> T + Send + 'static,
 ) -> T {
@@ -197,7 +198,7 @@ pub fn with_progress<T: Send + 'static>(
 /// [`with_progress`] for work whose progress is a `P`, shown as `text`
 /// makes it.
 pub fn with_progress_as<T: Send + 'static, P: Send + 'static>(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     name: &str,
     text: impl Fn(P) -> String,
     work: impl FnOnce(&dyn Fn(P), &AtomicBool) -> T + Send + 'static,
@@ -255,11 +256,7 @@ pub fn with_progress_as<T: Send + 'static, P: Send + 'static>(
 
 /// Picks a schema and a table from the system's catalog, on the shared
 /// connection; `None` when the user cancels.
-pub fn pick_table(
-    parent: Option<&dyn WindowExt>,
-    h: &Handle,
-    title: &str,
-) -> Option<(String, String)> {
+pub fn pick_table(parent: Option<&dyn Owner>, h: &Handle, title: &str) -> Option<(String, String)> {
     let schemas = match qap::busy(|| qap::lock(h).all_schemas("%")) {
         Ok(s) => s,
         Err(e) => {
@@ -370,7 +367,7 @@ pub const REQUEST_PATTERN: &str = "Transfer requests (*.qdx)\tAll Files (*)";
 
 /// Opens the request at `path` (a double-click, File > Open, a window's
 /// Open Request): the window for its direction, filled in, ready to run.
-pub fn open_request(state: &Shared, path: &std::path::Path, parent: Option<&dyn WindowExt>) {
+pub fn open_request(state: &Shared, path: &std::path::Path, parent: Option<&dyn Owner>) {
     match qsa_transfer::request::load(path) {
         Ok(r) => {
             if state.borrow().systems.get(r.system()).is_none() {
@@ -431,7 +428,7 @@ pub fn save_request(r: &qsa_transfer::request::Request) -> Option<Result<Message
 }
 
 /// Open Request: asks for a request file and opens it.
-pub fn choose_request(state: &Shared, parent: Option<&dyn WindowExt>) {
+pub fn choose_request(state: &Shared, parent: Option<&dyn Owner>) {
     if let Some(p) = crate::files::choose_open("Open Transfer Request", REQUEST_PATTERN) {
         open_request(state, &p, parent);
     }

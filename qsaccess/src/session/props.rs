@@ -14,6 +14,7 @@ use fltk::prelude::*;
 use qsa_config::Systems;
 use qsa_config::qsd::{HOTSPOT_FUNCTION_KEYS, HOTSPOT_PAGING, Hotspots, SessionFile};
 use qsa_config::settings::{ColorMap, ScreenSize, check_device};
+use qsa_ui::Owner;
 use qsa_ui::PropertyDialog;
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
@@ -316,7 +317,7 @@ pub fn build(
 
 /// Runs the dialog over `parent`. `Some` with the new values on OK.
 pub fn edit(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     title: &str,
     p: &Props,
     systems: &Systems,

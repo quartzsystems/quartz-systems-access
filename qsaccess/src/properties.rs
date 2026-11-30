@@ -4,6 +4,7 @@
 
 //! The system properties dialog: General, Connection, Ports and Security.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -56,7 +57,7 @@ pub struct SystemForm {
 }
 
 /// Shows the certificate of a row of the Security tab over a window.
-type ShowRow = dyn Fn(Option<usize>, Option<&dyn WindowExt>);
+type ShowRow = dyn Fn(Option<usize>, Option<&dyn Owner>);
 
 /// What to call after the Security tab changed its CA list, once set.
 type Changed = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
@@ -312,7 +313,11 @@ when Use TLS for all connections is selected.",
             let changed = ca_changed.clone();
             add.set_callback(move |b| {
                 let parent = b.window();
-                let added = add_certificate(parent.as_deref(), &mut cas.borrow_mut());
+                let owner = parent.as_deref().map(qsa_ui::owner::Dyn);
+                let added = add_certificate(
+                    owner.as_ref().map(|o| o as &dyn Owner),
+                    &mut cas.borrow_mut(),
+                );
                 if added {
                     fill();
                     tell(&changed);
@@ -351,7 +356,8 @@ when Use TLS for all connections is selected.",
             let show = show.clone();
             view.set_callback(move |b| {
                 let parent = b.window();
-                show(list2.selected(), parent.as_deref());
+                let owner = parent.as_deref().map(qsa_ui::owner::Dyn);
+                show(list2.selected(), owner.as_ref().map(|o| o as &dyn Owner));
             });
         }
         list.on_activate(move |sel| show(sel, None));
@@ -462,7 +468,7 @@ pub fn tab_for(e: &Invalid) -> usize {
 /// Runs the dialog. `original` is the system being edited, or `None` for a
 /// new one. Returns the system to save, or `None` if cancelled.
 pub fn edit(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     systems: &Systems,
     original: Option<&System>,
 ) -> Option<System> {
@@ -482,11 +488,7 @@ pub fn edit(
 
 /// Runs the dialog for a new system filled in from `template` (for "Create
 /// system from session file"). Returns the system to add, or `None`.
-pub fn create(
-    parent: Option<&dyn WindowExt>,
-    systems: &Systems,
-    template: &System,
-) -> Option<System> {
+pub fn create(parent: Option<&dyn Owner>, systems: &Systems, template: &System) -> Option<System> {
     run_form(parent, systems, "New System Configuration", template, None)
 }
 
@@ -529,7 +531,7 @@ pub fn share(state: &crate::app::Shared, system: &str, form: &SystemForm) -> Edi
 /// tab in step with Certificate Management ([`share`]). Returns the system
 /// to save, or `None` if cancelled.
 pub fn edit_shared(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &crate::app::Shared,
     original: &System,
 ) -> Option<System> {
@@ -542,7 +544,7 @@ pub fn edit_shared(
 }
 
 fn run_form(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     systems: &Systems,
     title: &str,
     initial: &System,
@@ -553,7 +555,7 @@ fn run_form(
 }
 
 fn run_built(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     systems: &Systems,
     mut d: PropertyDialog,
     form: SystemForm,
@@ -580,7 +582,7 @@ fn run_built(
 /// reference to it or its certificates themselves, and adds that to
 /// `list`. True when the list changed. A file with no certificate in it is
 /// refused with `QAD0043`.
-fn add_certificate(parent: Option<&dyn WindowExt>, list: &mut Vec<CaCertificate>) -> bool {
+fn add_certificate(parent: Option<&dyn Owner>, list: &mut Vec<CaCertificate>) -> bool {
     let Some(path) = files::choose_open(
         "Add CA Certificate",
         "Certificates (*.{pem,crt,cer,der})\tAll Files (*)",

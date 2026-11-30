@@ -44,6 +44,7 @@ use qap_client::proto::{Op, ServerMessage};
 use qap_client::{Attached, CheckOutcome, CommandOutcome, Error, Pending, Status as QapStatus};
 use qsa_config::settings::redact_command;
 use qsa_msg::{Message, id};
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::listtable::{Cell, ListTable};
@@ -331,7 +332,7 @@ struct Running {
 
 /// Opens Run Command for `system`, signing on first when this program has
 /// no session on it, and runs it until closed.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
         return;
     };
@@ -486,7 +487,7 @@ pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
                     continue;
                 }
                 let typed = d.command.value();
-                let parent = Some(&d.window as &dyn WindowExt);
+                let parent = Some(&d.window as &dyn Owner);
                 match crate::prompt::run(parent, state, &sys, &h, &typed) {
                     crate::prompt::Prompted::Built(command) => {
                         d.command.set_value(&command);

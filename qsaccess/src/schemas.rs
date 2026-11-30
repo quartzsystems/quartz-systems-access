@@ -20,6 +20,7 @@
 //!   sent it, when opened (`NotAuthorized`, `SQL0551`).
 //! - Before QAP version 4 the window does not open: `QAD5001`.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -341,8 +342,8 @@ impl Schemas {
         s
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn report(&self, text: &str) {
@@ -845,7 +846,7 @@ thread_local! {
 
 /// Opens Schemas for `system`, signing on first when this program has no
 /// session on it. Before QAP version 4: `QAD5001`.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
         return;
     };

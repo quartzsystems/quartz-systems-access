@@ -8,12 +8,12 @@
 //! not verify goes through one dialog flow ([`ask_and_trust`]), which adds
 //! it to the system's CA list when the user says so.
 
-use fltk::prelude::*;
 use qsa_config::System;
 use qsa_config::system::CaCertificate;
 use qsa_msg::id;
 use qsa_net::Trust;
 use qsa_net::x509::CertInfo;
+use qsa_ui::Owner;
 
 use crate::app::Shared;
 use crate::session::cert;
@@ -64,7 +64,7 @@ pub fn add(state: &Shared, system: &str, der: &[u8]) -> bool {
 /// `QAD1011` before the dialog and `QAD1012` once trusted. True when the
 /// certificate is now trusted, so the caller can connect again.
 pub fn ask_and_trust(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: &str,
     reason: &str,

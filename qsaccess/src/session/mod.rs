@@ -28,6 +28,7 @@ pub mod start;
 pub mod window;
 pub mod worker;
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -62,7 +63,7 @@ pub fn start(parent: &fltk::window::Window, state: &Shared, system: Option<&str>
 /// the file says to. Every open makes a new window, so the same file can be
 /// open more than once. Problems are reported to the user here; false if
 /// no window was opened.
-pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) -> bool {
+pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn Owner>) -> bool {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let mut doc = match SessionFile::load(&path) {
         Ok(d) => d,
@@ -103,7 +104,7 @@ pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) ->
 pub(crate) fn create_system(
     state: &Shared,
     system: &mut qsa_config::qsd::SystemRef,
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
 ) -> bool {
     let m = qsa_msg::message(id::SYSTEM_NOT_CONFIGURED, &[&system.name]);
     crate::log!("{m}");
@@ -211,7 +212,7 @@ pub fn any_playing() -> bool {
 /// Waits for a click on any open session's screen, for the Macro editor.
 /// Returns the row and column (from 1) of the word clicked, and the word.
 /// `None` if Esc is pressed, or no session is open.
-pub fn pick_position(parent: Option<&dyn WindowExt>) -> Option<(usize, usize, String)> {
+pub fn pick_position(parent: Option<&dyn Owner>) -> Option<(usize, usize, String)> {
     use window::Pick;
     let open = windows();
     if open.is_empty() {

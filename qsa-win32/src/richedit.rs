@@ -10,8 +10,8 @@
 //! is. When it holds more lines than its limit the oldest are removed.
 
 use windows::Win32::UI::Controls::RichEdit::{
-    CFE_AUTOCOLOR, CFE_EFFECTS, CFM_COLOR, CHARFORMATW, CHARRANGE, EM_EXLIMITTEXT, EM_EXSETSEL,
-    EM_SETCHARFORMAT, MSFTEDIT_CLASS, SCF_SELECTION,
+    CFE_AUTOCOLOR, CFE_BOLD, CFE_EFFECTS, CFM_BOLD, CFM_COLOR, CHARFORMATW, CHARRANGE,
+    EM_EXLIMITTEXT, EM_EXSETSEL, EM_SETCHARFORMAT, MSFTEDIT_CLASS, SCF_SELECTION,
 };
 use windows::Win32::UI::Controls::{
     EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_LINEINDEX, EM_LINESCROLL, EM_REPLACESEL,
@@ -172,6 +172,39 @@ impl RichEdit {
             let now = self.0.send(EM_GETFIRSTVISIBLELINE, 0, 0).max(0);
             self.0.send(EM_LINESCROLL, 0, wanted - now);
         }
+        self.0.send(WM_SETREDRAW, 1, 0);
+        self.0.redraw();
+    }
+
+    /// Replaces the text with `pieces`, each bold or not, in the control's
+    /// own colour, and shows the start. For a document read in a dialog,
+    /// such as a message's sections under their headings; the text is the
+    /// pieces as given, so each brings its own line endings.
+    pub fn set_document(self, pieces: &[(&str, bool)]) {
+        self.0.send(WM_SETREDRAW, 0, 0);
+        self.clear();
+        for (text, bold) in pieces {
+            self.select_end();
+            let mut format = CHARFORMATW {
+                cbSize: size_of::<CHARFORMATW>() as u32,
+                dwMask: CFM_COLOR | CFM_BOLD,
+                dwEffects: CFE_EFFECTS(CFE_AUTOCOLOR.0 | if *bold { CFE_BOLD.0 } else { 0 }),
+                ..CHARFORMATW::default()
+            };
+            // As in `append`.
+            self.0.send(
+                EM_SETCHARFORMAT,
+                SCF_SELECTION as usize,
+                (&raw mut format) as isize,
+            );
+            // A rich edit control ends a paragraph with a carriage return.
+            let piece = wide(&text.replace("\r\n", "\n").replace('\n', "\r"));
+            self.0.send(EM_REPLACESEL, 0, piece.as_ptr() as isize);
+        }
+        let mut start = CHARRANGE { cpMin: 0, cpMax: 0 };
+        self.0.send(EM_EXSETSEL, 0, (&raw mut start) as isize);
+        let now = self.0.send(EM_GETFIRSTVISIBLELINE, 0, 0).max(0);
+        self.0.send(EM_LINESCROLL, 0, -now);
         self.0.send(WM_SETREDRAW, 1, 0);
         self.0.redraw();
     }

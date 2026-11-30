@@ -17,6 +17,7 @@
 //!   as they arrive, so page 1 is there before the read ends. Cancel stops
 //!   it; the pages read stay.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -813,12 +814,7 @@ impl Viewer {
 
 /// Opens a viewer for `reading`, an SCS file being read; its pages show as
 /// they arrive.
-pub fn open(
-    parent: Option<&dyn WindowExt>,
-    system: &System,
-    options: scs::Options,
-    reading: Reading,
-) {
+pub fn open(parent: Option<&dyn Owner>, system: &System, options: scs::Options, reading: Reading) {
     let title = reading.file.id.file.clone();
     let v = Viewer::build(system, &title, options);
     v.set_saving(false);

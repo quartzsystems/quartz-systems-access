@@ -4,10 +4,15 @@
 
 //! A small modal box that asks for one line of text, with OK and Cancel.
 //! A hidden box shows the text as it is typed as dots (for passwords).
+//!
+//! On Windows it is a dialog of the common controls ([`InputBox::template`]);
+//! elsewhere it is drawn with FLTK.
 
+use crate::owner::Owner;
 use std::cell::Cell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::enums::Align;
 use fltk::frame::Frame;
@@ -16,6 +21,7 @@ use fltk::prelude::*;
 use fltk::window::Window;
 
 use crate::controls;
+#[cfg(not(windows))]
 use crate::propdialog::center_on;
 use crate::theme::{self, colors};
 
@@ -108,7 +114,58 @@ impl InputBox {
 
     /// Shows the box centred on `parent` and waits. `Some` with the text on
     /// OK.
-    pub fn run(&self, parent: Option<&dyn WindowExt>) -> Option<String> {
+    #[cfg(windows)]
+    pub fn run(&self, parent: Option<&dyn Owner>) -> Option<String> {
+        let h = Rc::new(native::Field::new(&self.value));
+        let r = crate::native::modal(&self.template(), parent, h.clone());
+        (r == qsa_win32::id::OK).then(|| h.typed.take())
+    }
+
+    /// The box as a dialog template (Windows): the prompt, the field
+    /// ([`native::FIELD`]), OK and Cancel.
+    #[cfg(windows)]
+    pub fn template(&self) -> qsa_win32::DialogTemplate {
+        use qsa_win32::DialogTemplate;
+        use qsa_win32::units::{FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
+        let (w, h) = (212, 64);
+        let inner = w - 2 * MARGIN;
+        let t = DialogTemplate::new(&self.title, w, h).label(
+            MARGIN,
+            MARGIN,
+            inner,
+            TEXT_HEIGHT,
+            &crate::native::literal(&self.prompt),
+        );
+        let fy = MARGIN + TEXT_HEIGHT + 3;
+        let t = if self.hidden {
+            t.password(native::FIELD, MARGIN, fy, inner, FIELD_HEIGHT)
+        } else {
+            t.edit(native::FIELD, MARGIN, fy, inner, FIELD_HEIGHT)
+        };
+        t.ok_cancel()
+    }
+
+    /// The box as a screenshot view: on Windows the dialog, shown,
+    /// captured and closed; elsewhere the FLTK window.
+    pub fn view(&self) -> crate::goldens::View {
+        #[cfg(windows)]
+        {
+            let template = self.template();
+            let value = self.value.clone();
+            crate::goldens::View::image(move || {
+                crate::native::capture_modal(&template, Rc::new(native::Field::new(&value)))
+            })
+        }
+        #[cfg(not(windows))]
+        {
+            crate::goldens::View::Fltk(self.build().0)
+        }
+    }
+
+    /// Shows the box centred on `parent` and waits. `Some` with the text on
+    /// OK.
+    #[cfg(not(windows))]
+    pub fn run(&self, parent: Option<&dyn Owner>) -> Option<String> {
         let (mut win, field, answer) = self.build();
         center_on(&mut win, parent);
         crate::propdialog::show_placed(&mut win);
@@ -128,5 +185,53 @@ impl InputBox {
             }
         }
         None
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use std::cell::RefCell;
+
+    use qsa_win32::{Event, Handler, Hwnd, Reply, code, id};
+
+    /// The field's control id.
+    pub const FIELD: u16 = 100;
+
+    /// The dialog's handler: puts the starting text in the field and keeps
+    /// what is typed when OK is pressed.
+    pub struct Field {
+        start: String,
+        pub typed: RefCell<String>,
+    }
+
+    impl Field {
+        pub fn new(start: &str) -> Field {
+            Field {
+                start: start.to_owned(),
+                typed: RefCell::new(String::new()),
+            }
+        }
+    }
+
+    impl Handler for Field {
+        fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                // The dialog manager gives the field the focus and selects
+                // its text, so typing replaces it.
+                Event::InitDialog => {
+                    dialog.item(FIELD).set_text(&self.start);
+                    Reply::Default
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    *self.typed.borrow_mut() = dialog.item(FIELD).text();
+                    dialog.end_dialog(id::OK);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
     }
 }

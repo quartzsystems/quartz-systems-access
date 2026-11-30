@@ -16,6 +16,7 @@
 //! - Run: the rows streamed to a temporary file renamed at the end, with
 //!   progress and Cancel; a cancel or failure leaves nothing behind.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -661,8 +662,8 @@ impl DownloadWindow {
         self.w.status.clone().set(text, s);
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     /// Takes in what the controls asked for; false once closed.
@@ -938,12 +939,7 @@ thread_local! {
 /// Opens Data Transfer from the system for `system`, signing on first when
 /// this program has no session on it, filled from `preset` (Schemas'
 /// Transfer data from..., a `.qdx` request).
-pub fn open(
-    parent: Option<&dyn WindowExt>,
-    state: &Shared,
-    system: &str,
-    preset: Option<&Download>,
-) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, preset: Option<&Download>) {
     let Some((sys, h)) = super::session(parent, state, system) else {
         return;
     };

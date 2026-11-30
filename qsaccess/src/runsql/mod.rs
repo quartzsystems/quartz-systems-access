@@ -47,6 +47,7 @@
 pub mod script;
 pub mod worker;
 
+use qsa_ui::Owner;
 use std::cell::{Cell as StdCell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -621,8 +622,8 @@ impl RunSql {
         &self.w.window
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn report(&self, text: &str, status: Status) {
@@ -1689,11 +1690,7 @@ enum Which {
 }
 
 /// The history list: a statement to insert, or `None`.
-fn history_dialog(
-    parent: Option<&dyn WindowExt>,
-    system: &str,
-    items: &[String],
-) -> Option<String> {
+fn history_dialog(parent: Option<&dyn Owner>, system: &str, items: &[String]) -> Option<String> {
     let (w, h) = (640, 400);
     let mut win = Window::new(0, 0, w, h, None);
     crate::help::attach(&mut win, crate::help::topic::RUN_SQL);
@@ -1749,7 +1746,7 @@ fn history_dialog(
 /// has no session on it. With `sql` the script holds it, and with `run` it
 /// runs at once, fetching `first_rows` first (Schemas' View data).
 pub fn open(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: &str,
     sql: Option<&str>,

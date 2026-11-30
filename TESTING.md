@@ -344,6 +344,9 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `ifs-editor-changed`, `prompt-help`, `certificate-remove`, `macro-unsaved`,
   `password-expiry`: a message box is the system's task dialog, captured with
   its frame (`qsa_ui::goldens::View::Image`).
+- New, on every platform: `message-details`, `message-details-system`,
+  `input-box` (on Windows the dialogs of the common controls, with their
+  frames; elsewhere FLTK's).
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

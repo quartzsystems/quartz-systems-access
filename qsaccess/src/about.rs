@@ -12,6 +12,7 @@ use fltk::frame::Frame;
 use fltk::prelude::*;
 use fltk::widget::Widget;
 use fltk::window::Window;
+use qsa_ui::Owner;
 use qsa_ui::controls;
 use qsa_ui::glyph::{self, Glyph, Size};
 use qsa_ui::propdialog::center_on;
@@ -71,7 +72,7 @@ pub fn build() -> Window {
 }
 
 /// Shows the About box and waits until it is closed.
-pub fn show(parent: Option<&dyn WindowExt>) {
+pub fn show(parent: Option<&dyn Owner>) {
     let mut win = build();
     center_on(&mut win, parent);
     win.show();

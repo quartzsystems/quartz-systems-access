@@ -23,6 +23,7 @@
 //!   cannot use commitment control (`SQL7008`) offers to upload without it
 //!   (`QAD7034`).
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -617,8 +618,8 @@ impl UploadWindow {
         self.w.status.clone().set(text, s);
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn pump(&self) -> bool {
@@ -955,7 +956,7 @@ thread_local! {
 /// Opens Data Transfer to the system for `system`, signing on first when
 /// this program has no session on it, filled from `preset` (Schemas'
 /// Transfer data to..., a `.qdx` request).
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str, preset: Option<&Upload>) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, preset: Option<&Upload>) {
     let Some((sys, h)) = super::session(parent, state, system) else {
         return;
     };

@@ -5,6 +5,7 @@
 //! The modal property dialog: tabs above, a status line and OK / Cancel /
 //! Help at the bottom right.
 
+use crate::owner::Owner;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -124,7 +125,7 @@ impl PropertyDialog {
     /// A failed validation is shown in the status line; the dialog stays open.
     pub fn run(
         &mut self,
-        parent: Option<&dyn WindowExt>,
+        parent: Option<&dyn Owner>,
         mut validate: impl FnMut() -> Result<(), String>,
     ) -> bool {
         self.place(parent);
@@ -150,17 +151,18 @@ impl PropertyDialog {
     }
 
     /// Centres the dialog on `parent`, or on the screen.
-    pub fn place(&mut self, parent: Option<&dyn WindowExt>) {
+    pub fn place(&mut self, parent: Option<&dyn Owner>) {
         center_on(&mut self.window, parent);
     }
 }
 
 /// Centres `win` on `parent`, or on the screen.
-pub fn center_on(win: &mut Window, parent: Option<&dyn WindowExt>) {
+pub fn center_on(win: &mut Window, parent: Option<&dyn Owner>) {
     match parent {
-        Some(p) if p.shown() => {
-            let x = p.x() + (p.w() - win.w()) / 2;
-            let y = p.y() + (p.h() - win.h()) / 2;
+        Some(p) if p.is_shown() => {
+            let (px, py, pw, ph) = p.rect();
+            let x = px + (pw - win.w()) / 2;
+            let y = py + (ph - win.h()) / 2;
             win.set_pos(x.max(0), y.max(0));
         }
         _ => {

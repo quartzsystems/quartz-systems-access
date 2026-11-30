@@ -9,6 +9,8 @@
 //! first-level text in the box, its second-level text in the details dialog,
 //! neither reworded nor split.
 
+use crate::owner::Owner;
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::draw;
 use fltk::enums::{Align, FrameType};
@@ -21,6 +23,7 @@ use crate::controls;
 use crate::glyph::Glyph;
 use crate::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
 use crate::msgbox::MessageBox;
+#[cfg(not(windows))]
 use crate::propdialog::center_on;
 use crate::theme::{self, colors};
 
@@ -80,12 +83,11 @@ pub struct SystemMessage<'a> {
 /// Builds the details dialog for a system's message: its first and second
 /// level as sent. It is not shown.
 pub fn system_details_window(m: &SystemMessage) -> Window {
-    let help = if m.help.trim().is_empty() {
-        "The system sent no second-level text."
-    } else {
-        m.help
-    };
-    details(m.id, m.severity, &[("Message", m.text), ("Help", help)])
+    details(
+        m.id,
+        m.severity,
+        &[("Message", m.text), ("Help", system_help(m))],
+    )
 }
 
 /// The details dialog: the ID and severity, then each section in a group.
@@ -156,11 +158,204 @@ fn details(id: &str, severity: u8, sections: &[(&str, &str)]) -> Window {
 }
 
 /// Shows the details dialog for `m` and waits until it is closed.
-pub fn show_details(parent: Option<&dyn WindowExt>, m: &Message) {
+pub fn show_details(parent: Option<&dyn Owner>, m: &Message) {
+    #[cfg(windows)]
+    native::run(parent, &native::of_message(m));
+    #[cfg(not(windows))]
     run_details(parent, details_window(m));
 }
 
-fn run_details(parent: Option<&dyn WindowExt>, mut win: Window) {
+/// Shows the details dialog for a system's message and waits until it is
+/// closed.
+fn show_system_details(parent: Option<&dyn Owner>, m: &SystemMessage) {
+    #[cfg(windows)]
+    native::run(parent, &native::of_system(m));
+    #[cfg(not(windows))]
+    run_details(parent, system_details_window(m));
+}
+
+/// The details dialog for `m` as a screenshot view: on Windows the
+/// dialog of the common controls, elsewhere the FLTK window.
+pub fn details_view(m: &Message) -> crate::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(native::of_message(m))
+    }
+    #[cfg(not(windows))]
+    {
+        crate::goldens::View::Fltk(details_window(m))
+    }
+}
+
+/// [`details_view`] for a system's message.
+pub fn system_details_view(m: &SystemMessage) -> crate::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(native::of_system(m))
+    }
+    #[cfg(not(windows))]
+    {
+        crate::goldens::View::Fltk(system_details_window(m))
+    }
+}
+
+/// The text of a system's details: its second level, or a line saying it
+/// sent none.
+fn system_help<'a>(m: &SystemMessage<'a>) -> &'a str {
+    if m.help.trim().is_empty() {
+        "The system sent no second-level text."
+    } else {
+        m.help
+    }
+}
+
+/// The details dialog on Windows: the message ID and severity on a line,
+/// then the sections in a read-only rich edit control, each heading in
+/// bold, and Help (for this program's own messages, when Help is there)
+/// and Close at the bottom.
+#[cfg(windows)]
+mod native {
+    use std::rc::Rc;
+
+    use qsa_msg::Message;
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, Reply, RichEdit, code};
+
+    use super::{MESSAGE_HELP, SystemMessage, is_own, system_help};
+    use crate::owner::Owner;
+
+    const TEXT: u16 = 100;
+    const HELP: u16 = 101;
+
+    /// What the dialog shows.
+    pub struct Details {
+        id: String,
+        severity: u8,
+        sections: Vec<(String, String)>,
+    }
+
+    pub fn of_message(m: &Message) -> Details {
+        Details {
+            id: m.id.clone(),
+            severity: m.severity,
+            sections: vec![
+                ("Message".into(), m.text.clone()),
+                ("Cause".into(), m.cause.clone()),
+                ("Recovery".into(), m.recovery.clone()),
+            ],
+        }
+    }
+
+    pub fn of_system(m: &SystemMessage) -> Details {
+        Details {
+            id: m.id.to_owned(),
+            severity: m.severity,
+            sections: vec![
+                ("Message".into(), m.text.to_owned()),
+                ("Help".into(), system_help(m).to_owned()),
+            ],
+        }
+    }
+
+    impl Details {
+        /// Whether Help is offered: for this program's own messages, once
+        /// the application has said how Help opens one.
+        fn help(&self) -> Option<fn(&str)> {
+            MESSAGE_HELP.get().copied().filter(|_| is_own(&self.id))
+        }
+
+        fn template(&self) -> DialogTemplate {
+            let (w, h) = (262, 196);
+            let by = h - MARGIN - BUTTON_HEIGHT;
+            let ty = MARGIN + TEXT_HEIGHT + 5;
+            let t = DialogTemplate::new(&format!("Message Details - {}", self.id), w, h)
+                .label(MARGIN, MARGIN, 44, TEXT_HEIGHT, "Message ID:")
+                .value(0xFFFF, MARGIN + 46, MARGIN, 70, TEXT_HEIGHT, &self.id)
+                .label(MARGIN + 124, MARGIN, 34, TEXT_HEIGHT, "Severity:")
+                .value(
+                    0xFFFF,
+                    MARGIN + 160,
+                    MARGIN,
+                    30,
+                    TEXT_HEIGHT,
+                    &format!("{:02}", self.severity),
+                )
+                .rich_edit(TEXT, MARGIN, ty, w - 2 * MARGIN, by - 6 - ty);
+            let t = if self.help().is_some() {
+                t.button(HELP, MARGIN, by, BUTTON_WIDTH, BUTTON_HEIGHT, "&Help")
+            } else {
+                t
+            };
+            t.close_button()
+        }
+
+        /// The rich edit control's text: each heading in bold on its own
+        /// line, its text under it, a blank line between sections.
+        fn document(&self) -> Vec<(String, bool)> {
+            let mut out = Vec::new();
+            let last = self.sections.len().saturating_sub(1);
+            for (i, (title, text)) in self.sections.iter().enumerate() {
+                out.push((format!("{title}\n"), true));
+                let gap = if i == last { "" } else { "\n\n" };
+                out.push((format!("{}{gap}", text.trim_end()), false));
+            }
+            out
+        }
+    }
+
+    struct Dialog {
+        document: Vec<(String, bool)>,
+        id: String,
+        help: Option<fn(&str)>,
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    let pieces: Vec<(&str, bool)> = self
+                        .document
+                        .iter()
+                        .map(|(t, b)| (t.as_str(), *b))
+                        .collect();
+                    RichEdit::of(dialog.item(TEXT)).set_document(&pieces);
+                    Reply::Default
+                }
+                Event::Command {
+                    id: HELP,
+                    code: code::CLICKED,
+                } => {
+                    if let Some(open) = self.help {
+                        open(&self.id);
+                    }
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn handler(d: &Details) -> Rc<Dialog> {
+        Rc::new(Dialog {
+            document: d.document(),
+            id: d.id.clone(),
+            help: d.help(),
+        })
+    }
+
+    pub fn run(parent: Option<&dyn Owner>, d: &Details) {
+        crate::native::modal(&d.template(), parent, handler(d));
+    }
+
+    pub fn view(d: Details) -> crate::goldens::View {
+        crate::goldens::View::image(move || {
+            crate::native::capture_modal(&d.template(), handler(&d))
+        })
+    }
+}
+
+#[cfg(not(windows))]
+fn run_details(parent: Option<&dyn Owner>, mut win: Window) {
     center_on(&mut win, parent);
     crate::propdialog::show_placed(&mut win);
     while win.shown() {
@@ -183,7 +378,7 @@ pub fn message_box(m: &Message) -> MessageBox {
 
 /// Shows the small message box for `m`. Details... opens the details dialog;
 /// the box stays until OK or Escape.
-pub fn show_message(parent: Option<&dyn WindowExt>, m: &Message) {
+pub fn show_message(parent: Option<&dyn Owner>, m: &Message) {
     while message_box(m).run(parent) == 1 {
         show_details(parent, m);
     }
@@ -207,7 +402,7 @@ pub fn ask_message_box(m: &Message, buttons: &[&str]) -> MessageBox {
 }
 
 /// [`ask_message_box`] until one of `buttons` is chosen; its index.
-pub fn ask_message(parent: Option<&dyn WindowExt>, m: &Message, buttons: &[&str]) -> usize {
+pub fn ask_message(parent: Option<&dyn Owner>, m: &Message, buttons: &[&str]) -> usize {
     loop {
         let i = ask_message_box(m, buttons).run(parent);
         if i < buttons.len() {
@@ -252,7 +447,7 @@ Message ID: {}",
 /// Shows [`system_message_box`] until one of `buttons` is chosen (Details...
 /// opens the system's second-level text) and returns its index.
 pub fn ask_system_message(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     context: Option<&Message>,
     m: &SystemMessage,
     buttons: &[&str],
@@ -262,13 +457,13 @@ pub fn ask_system_message(
         if i < buttons.len() {
             return i;
         }
-        run_details(parent, system_details_window(m));
+        show_system_details(parent, m);
     }
 }
 
 /// Shows a system's message with OK.
 pub fn show_system_message(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     context: Option<&Message>,
     m: &SystemMessage,
 ) {

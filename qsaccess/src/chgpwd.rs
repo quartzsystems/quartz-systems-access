@@ -16,6 +16,7 @@ use qap_client::{Error, Secret};
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_net::{ConnectError, TlsError};
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::msgdetails;
@@ -111,7 +112,7 @@ pub fn build(
 /// current password (after an expired password at sign-on). True once
 /// changed.
 pub fn run(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: &str,
     user: Option<&str>,
@@ -193,7 +194,7 @@ fn attempt(d: &mut ChangePasswordDialog, state: &Shared, mut sys: System) -> boo
             // A signed-on session stays signed on whatever the answer.
             Err(e) => e,
         };
-        let parent = Some(&d.window as &dyn WindowExt);
+        let parent = Some(&d.window as &dyn Owner);
         match e {
             Error::Connect(ConnectError::Tls(TlsError::Untrusted {
                 reason,

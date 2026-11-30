@@ -6,6 +6,7 @@
 //! copied into an open session (kept when that session is saved), or made
 //! the map new sessions start from.
 
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::path::Path;
 use std::rc::Rc;
@@ -103,7 +104,7 @@ pub fn build(file: &Path, sessions: &[(String, String)]) -> LoadMapDialog {
 }
 
 /// Reads `path` and asks where its map goes, then puts it there.
-pub fn run(state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) {
+pub fn run(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     let file = match KeymapFile::load(path) {
         Ok(f) => f,
         Err(e) => {

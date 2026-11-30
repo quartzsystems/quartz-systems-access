@@ -18,6 +18,7 @@ pub mod start;
 pub mod window;
 pub mod worker;
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -46,7 +47,7 @@ pub fn start(parent: &fltk::window::Window, state: &Shared, system: Option<&str>
 }
 
 /// Places and shows a new window, clear of other printer windows.
-fn show(p: &PrinterWindow, parent: Option<&dyn WindowExt>) {
+fn show(p: &PrinterWindow, parent: Option<&dyn Owner>) {
     p.place(parent);
     let others = windows();
     let mut w = p.window.clone();
@@ -66,7 +67,7 @@ fn show(p: &PrinterWindow, parent: Option<&dyn WindowExt>) {
 /// Opens a printer window for the `.qsp` file at `path`, and connects if
 /// the file says to. Problems are reported here; false if no window
 /// opened.
-pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn WindowExt>) -> bool {
+pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn Owner>) -> bool {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
     let mut doc = match PrinterFile::load(&path) {
         Ok(d) => d,

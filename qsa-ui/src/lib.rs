@@ -20,6 +20,7 @@ pub mod msgbox;
 pub mod msgdetails;
 #[cfg(windows)]
 pub mod native;
+pub mod owner;
 pub mod propdialog;
 pub mod sampler;
 pub mod snapshot;
@@ -34,6 +35,7 @@ pub use glyph::Glyph;
 pub use inputbox::InputBox;
 pub use listtable::ListTable;
 pub use msgbox::MessageBox;
+pub use owner::Owner;
 pub use propdialog::PropertyDialog;
 pub use statusbar::{Status, StatusBar};
 pub use tabs::Tabs;

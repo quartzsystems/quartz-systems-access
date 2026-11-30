@@ -13,6 +13,7 @@ use fltk::prelude::*;
 use fltk::window::Window;
 use qsa_config::qsp::{PrinterFile, Target};
 use qsa_config::settings::check_device;
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::propdialog::center_on;
@@ -185,7 +186,7 @@ pub fn build(state: &Shared, system: Option<&str>) -> StartDialog {
 
 /// Runs the dialog over `parent`; on Start, the new printer session.
 pub fn run(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     state: &Shared,
     system: Option<&str>,
 ) -> Option<PrinterFile> {

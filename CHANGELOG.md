@@ -36,6 +36,13 @@ each crate's name. Breaking changes are marked **Breaking**.
   buttons and the error icon for an error, Enter on the default button and
   Escape on Cancel as before. This is the first window of the move to the
   Windows common controls; the others follow one at a time.
+- Windows: the input box (New Folder, Rename, Rename Session, Other Queue,
+  a macro's prompts) and Message Details are dialogs of the common
+  controls. Message Details shows the sections in a read-only text box,
+  each heading in bold, which can be scrolled and copied from; for this
+  program's own messages Help opens the message's topic.
+- Windows: a dialog opened with no window to centre on opens in the middle
+  of the main monitor.
 
 ### qsa-win32
 
@@ -52,6 +59,19 @@ each crate's name. Breaking changes are marked **Breaking**.
   `Goldens::check` takes either. `MessageBox::view` gives a box's view.
 - On Windows, `theme::init` joins native windows to FLTK's message loop
   (`native`), and `MessageBox::run` shows a task dialog.
+- **Breaking:** every function that opens a dialog takes its owner as
+  `Option<&dyn Owner>` instead of `Option<&dyn WindowExt>`. `Owner` is
+  implemented for every FLTK window, for `owner::Dyn` (a `&dyn WindowExt`)
+  and, on Windows, for `native::Native` (a window of the common controls),
+  so a dialog of either kind can be opened from a window of either kind.
+- `InputBox::view`, `msgdetails::details_view` and `system_details_view`;
+  on Windows the input box and the details dialog are dialogs of the
+  common controls.
+
+### qsa-win32
+
+- `RichEdit::set_document`: text in pieces, each bold or not.
+- A dialog with no owner opens centred on the main monitor (`DS_CENTER`).
 
 ## 1.2.0 (2026-11-11)
 

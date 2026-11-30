@@ -18,6 +18,7 @@
 pub mod model;
 pub mod sample;
 
+use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
@@ -846,7 +847,7 @@ pub fn view_text(c: &Certificate, systems: &[String], now: i64) -> String {
 }
 
 /// Shows View's dialog for a certificate and waits until it is closed.
-pub fn show_view(parent: Option<&dyn WindowExt>, c: &Certificate, systems: &[String]) {
+pub fn show_view(parent: Option<&dyn Owner>, c: &Certificate, systems: &[String]) {
     let mut d = view_dialog(c, systems, clock());
     center_on(&mut d, parent);
     show_placed(&mut d);
@@ -1029,7 +1030,7 @@ impl SystemsDialog {
     /// Shows the dialog until OK or Cancel. With `need_one`, OK wants at
     /// least one system ticked. Returns the systems ticked, or `None` if
     /// cancelled.
-    pub fn run(&mut self, parent: Option<&dyn WindowExt>, need_one: bool) -> Option<Vec<String>> {
+    pub fn run(&mut self, parent: Option<&dyn Owner>, need_one: bool) -> Option<Vec<String>> {
         center_on(&mut self.window, parent);
         show_placed(&mut self.window);
         while self.window.shown() {
@@ -1058,7 +1059,7 @@ impl SystemsDialog {
 
 /// Shows Certificate Management, building it the first time, and raises
 /// it.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared) {
     let existing = WINDOW.with(|w| w.borrow().clone());
     let certs = match existing {
         Some(c) => c,

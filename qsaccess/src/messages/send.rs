@@ -14,6 +14,7 @@
 //! dialog does not hold anything up: closing it leaves the reply to arrive
 //! in Messages as any message does.
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -303,7 +304,7 @@ impl SendDialog {
 
 /// Opens Send Message for `system`, to `to` when given, signing on first
 /// when this program has no session on it. Before version 6: `QAD5001`.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str, to: Option<&str>) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str, to: Option<&str>) {
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
         return;
     };

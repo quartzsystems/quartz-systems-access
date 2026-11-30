@@ -8,6 +8,7 @@
 //! own and the error icon for [`Glyph::Cross`]; elsewhere it is drawn with
 //! FLTK.
 
+use crate::owner::Owner;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -188,7 +189,7 @@ impl MessageBox {
 
     /// Shows the box centred on `parent` and waits for an answer.
     #[cfg(windows)]
-    pub fn run(&self, parent: Option<&dyn WindowExt>) -> usize {
+    pub fn run(&self, parent: Option<&dyn Owner>) -> usize {
         let pressed = qsa_win32::task_dialog(crate::native::owner(parent), &self.task_dialog());
         crate::native::after_modal();
         self.answer(pressed)
@@ -243,7 +244,7 @@ impl MessageBox {
 
     /// Shows the box centred on `parent` and waits for an answer.
     #[cfg(not(windows))]
-    pub fn run(&self, parent: Option<&dyn WindowExt>) -> usize {
+    pub fn run(&self, parent: Option<&dyn Owner>) -> usize {
         let (mut win, answer) = self.build();
         center_on(&mut win, parent);
         crate::propdialog::show_placed(&mut win);

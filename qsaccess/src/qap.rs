@@ -19,11 +19,11 @@
 //!   message kept as it was sent; [`pump`] shows `SessionEnded` and
 //!   `ServerEnding` and offers to sign on or reconnect.
 
+use qsa_ui::Owner;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use fltk::app;
-use fltk::prelude::*;
 use qap_client::proto::ops::command::CommandDefinition;
 use qap_client::proto::ops::signon::PasswordStatus;
 use qap_client::proto::types::JobId;
@@ -357,7 +357,7 @@ pub fn expiry_message(user: &str, system: &str, days: u32) -> Message {
 /// After a sign-on or a resume on `system`: asks when the password
 /// expires and, within the system's warning period, shows `QAD4031` with
 /// Change Password..., once per session.
-pub fn warn_expiry(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn warn_expiry(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let Some(h) = state.borrow_mut().qap.signed_on_client(system) else {
         return;
     };
@@ -382,7 +382,7 @@ pub fn warn_expiry(parent: Option<&dyn WindowExt>, state: &Shared, system: &str)
 /// A signed-on session on `system` for a tool: the one this process has,
 /// or, when there is none, one the user signs on to now (Sign On is shown
 /// once; `None` when they cancel it).
-pub fn session(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) -> Option<Handle> {
+pub fn session(parent: Option<&dyn Owner>, state: &Shared, system: &str) -> Option<Handle> {
     let existing = state.borrow_mut().qap.signed_on_client(system);
     if existing.is_some() {
         return existing;
@@ -416,7 +416,7 @@ pub fn attached_message(system: &str, function: &str, job: &JobId) -> Message {
 /// the session's 16 connections in use (`Busy`, `TCP1A59`) as `QAD7003`,
 /// anything else as [`explain`] says. `QAD7001` is logged on success.
 pub fn attach(
-    parent: Option<&dyn WindowExt>,
+    parent: Option<&dyn Owner>,
     h: &Handle,
     system: &System,
     function: &str,
@@ -452,7 +452,7 @@ pub fn ended(system: &System, why: &Ended) -> Explained {
 
 /// Shows `x` with Sign On... and Close; true when the user chose to sign
 /// on.
-pub fn offer_sign_on(parent: Option<&dyn WindowExt>, x: &Explained) -> bool {
+pub fn offer_sign_on(parent: Option<&dyn Owner>, x: &Explained) -> bool {
     crate::log!("{}", x.message);
     let buttons = ["Sign On...", "Close"];
     let choice = match &x.server {
@@ -626,7 +626,7 @@ pub fn no_more_connections(e: &Error) -> bool {
 /// Shows a failure: the system's message alone and as it was sent when there
 /// is one (this program's message goes to the status line and the log), or
 /// this program's message.
-pub fn show(parent: Option<&dyn WindowExt>, x: &Explained) {
+pub fn show(parent: Option<&dyn Owner>, x: &Explained) {
     crate::log!("{}", x.line());
     match &x.server {
         Some(sm) => msgdetails::show_system_message(parent, None, &shown(sm)),
@@ -724,7 +724,7 @@ enum Offer {
 /// Tells the user about one notice; what they chose to do next.
 fn tell(ui: &Ui, system: &System, n: Notice) -> Option<Offer> {
     let sys = system.name.as_str();
-    let parent = Some(&ui.window as &dyn WindowExt);
+    let parent = Some(&ui.window as &dyn Owner);
     let (context, server, buttons, offer): (Message, Option<ServerMessage>, [&str; 2], Offer) =
         match n {
             Notice::Resumed => {

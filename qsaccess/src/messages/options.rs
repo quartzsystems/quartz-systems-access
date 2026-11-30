@@ -20,6 +20,7 @@ use fltk::prelude::*;
 use fltk::window::Window;
 use qap_client::proto::ops::messages::Queue;
 use qsa_config::settings::{Arrival, MessageOptions};
+use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::theme::{self, colors};
 use qsa_ui::{controls, groupbox};
@@ -156,7 +157,7 @@ impl OptionsDialog {
     }
 
     /// Runs the dialog; the options chosen with OK.
-    pub fn run(&self, parent: Option<&dyn WindowExt>) -> Option<MessageOptions> {
+    pub fn run(&self, parent: Option<&dyn Owner>) -> Option<MessageOptions> {
         let mut win = self.window.clone();
         qsa_ui::propdialog::center_on(&mut win, parent);
         qsa_ui::propdialog::show_placed(&mut win);
@@ -185,7 +186,7 @@ impl OptionsDialog {
 /// Messages > Options for `system`: asks whether the profile may read
 /// `QSYSOPR`, shows the dialog, and with OK keeps the options and watches
 /// `QSYSOPR` or stops.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let Some(h) = state.borrow_mut().qap.signed_on_client(system) else {
         return;
     };

@@ -37,6 +37,7 @@ pub mod options;
 pub mod send;
 pub mod watching;
 
+use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -385,8 +386,8 @@ impl MessagesWindow {
         &self.w.window
     }
 
-    fn parent(&self) -> Option<&dyn WindowExt> {
-        Some(&self.w.window as &dyn WindowExt)
+    fn parent(&self) -> Option<&dyn Owner> {
+        Some(&self.w.window as &dyn Owner)
     }
 
     fn queue_name(&self) -> String {
@@ -931,7 +932,7 @@ fn count(n: usize) -> String {
     }
 }
 
-fn ask(parent: Option<&dyn WindowExt>, title: &str, text: &str) -> bool {
+fn ask(parent: Option<&dyn Owner>, title: &str, text: &str) -> bool {
     MessageBox::new(title, text)
         .buttons(&["Remove", "Cancel"], 1, 1)
         .run(parent)
@@ -959,12 +960,12 @@ pub fn remove_waiting_box(waiting: usize, of: usize) -> MessageBox {
     .buttons(&["Remove", "Cancel"], 1, 1)
 }
 
-fn ask_remove_waiting(parent: Option<&dyn WindowExt>, waiting: usize, of: usize) -> bool {
+fn ask_remove_waiting(parent: Option<&dyn Owner>, waiting: usize, of: usize) -> bool {
     remove_waiting_box(waiting, of).run(parent) == 0
 }
 
 /// A message's Details, as the system sent it.
-pub fn details(parent: Option<&dyn WindowExt>, m: &QueuedMessage) {
+pub fn details(parent: Option<&dyn Owner>, m: &QueuedMessage) {
     let id = if m.id.is_empty() {
         model::type_word(m.kind)
     } else {
@@ -1004,7 +1005,7 @@ pub fn whole_queue(h: &Handle, queue: &Queue) -> Result<Vec<QueuedMessage>, Erro
 
 /// Opens Messages for `system`, signing on first when this program has no
 /// session on it. An open window for the system comes to the front.
-pub fn open(parent: Option<&dyn WindowExt>, state: &Shared, system: &str) {
+pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let existing = WINDOWS.with(|v| {
         v.borrow()
             .iter()
