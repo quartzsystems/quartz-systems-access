@@ -24,6 +24,8 @@ pub mod keys;
 pub mod loadmap;
 pub mod pdf;
 pub mod props;
+#[cfg(windows)]
+mod props_win;
 pub mod start;
 pub mod window;
 pub mod worker;

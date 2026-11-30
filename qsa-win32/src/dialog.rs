@@ -190,6 +190,19 @@ impl DialogTemplate {
         )
     }
 
+    /// Static text the program sets, which wraps onto as many lines as the
+    /// control is high: a note, or a reason something is off. No mnemonic.
+    pub fn note(self, id: u16, x: i16, y: i16, w: i16, h: i16, text: &str) -> DialogTemplate {
+        self.item(
+            Class::System(CLASS_STATIC),
+            id,
+            (x, y, w, h),
+            text,
+            SS_NOPREFIX,
+            0,
+        )
+    }
+
     /// Static text that shows a value, set to the right.
     pub fn value_right(
         self,

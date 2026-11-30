@@ -161,13 +161,13 @@ fn session_manager(state: &Shared) -> Window {
 }
 
 /// Session Properties for a session of sys1.
-fn session_properties(state: &Shared, tab: usize) -> Window {
+fn session_properties(state: &Shared, tab: usize) -> View {
     session_properties_with(state, tab, true, false)
 }
 
 /// Session Properties for sys1 (QAP version 2), with TLS and automatic
 /// sign-on as given.
-fn session_properties_with(state: &Shared, tab: usize, tls: bool, auto: bool) -> Window {
+fn session_properties_with(state: &Shared, tab: usize, tls: bool, auto: bool) -> View {
     use qsa_config::qsd::SessionFile;
     use qsaccess::session::props;
     let st = state.borrow();
@@ -176,14 +176,13 @@ fn session_properties_with(state: &Shared, tab: usize, tls: bool, auto: bool) ->
     f.session.title = "Payroll".into();
     f.system.tls = tls;
     f.session.auto_sign_on = auto;
-    let (mut d, _form) = props::build(
+    props::view(
         "Session Properties - Payroll",
         &props::Props::from_file(&f),
         &st.systems,
         Some(2),
-    );
-    d.tabs().select(tab);
-    d.window().clone()
+        tab,
+    )
 }
 
 /// The keyboard map in `tests/data/operations.qkm`, as loaded into a
@@ -1794,19 +1793,19 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     out.push(("session-manager".to_owned(), session_manager(state).into()));
     out.push((
         "session-properties-general".to_owned(),
-        session_properties(state, 0).into(),
+        session_properties(state, 0),
     ));
     out.push((
         "session-properties-hotspots".to_owned(),
-        session_properties(state, 1).into(),
+        session_properties(state, 1),
     ));
     out.push((
         "session-properties-auto-sign-on".to_owned(),
-        session_properties_with(state, 0, true, true).into(),
+        session_properties_with(state, 0, true, true),
     ));
     out.push((
         "session-properties-auto-sign-on-disabled".to_owned(),
-        session_properties_with(state, 0, false, true).into(),
+        session_properties_with(state, 0, false, true),
     ));
     out.push((
         "keyboard-map-loaded".to_owned(),

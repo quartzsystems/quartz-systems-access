@@ -4,7 +4,9 @@
 
 //! Session Properties: the settings a session file keeps. Changes to the
 //! system, screen size, CCSID, device name and TLS take effect at the next
-//! connection; the rest at once.
+//! connection; the rest at once. On Windows the dialog is a property sheet
+//! of the common controls (`props_win`); elsewhere it is drawn with FLTK
+//! ([`build`]).
 
 use fltk::button::CheckButton;
 use fltk::enums::Align;
@@ -317,6 +319,41 @@ pub fn build(
 
 /// Runs the dialog over `parent`. `Some` with the new values on OK.
 pub fn edit(
+    parent: Option<&dyn Owner>,
+    title: &str,
+    p: &Props,
+    systems: &Systems,
+    qap_version: Option<u16>,
+) -> Option<Props> {
+    #[cfg(windows)]
+    return super::props_win::edit(parent, title, p, systems, qap_version);
+    #[cfg(not(windows))]
+    edit_fltk(parent, title, p, systems, qap_version)
+}
+
+/// The dialog open on tab `tab`, as a screenshot view: on Windows the
+/// property sheet, elsewhere the FLTK dialog.
+pub fn view(
+    title: &str,
+    p: &Props,
+    systems: &Systems,
+    qap_version: Option<u16>,
+    tab: usize,
+) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        super::props_win::view(title, p, systems, qap_version, tab)
+    }
+    #[cfg(not(windows))]
+    {
+        let (mut d, _form) = build(title, p, systems, qap_version);
+        d.tabs().select(tab);
+        d.window().clone().into()
+    }
+}
+
+#[cfg(not(windows))]
+fn edit_fltk(
     parent: Option<&dyn Owner>,
     title: &str,
     p: &Props,
