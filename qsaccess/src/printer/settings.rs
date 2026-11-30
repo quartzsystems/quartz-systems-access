@@ -3,11 +3,15 @@
 // root directory of this project.
 
 //! The printer session's Settings dialog: the device and message queue,
-//! and where and how received output goes.
+//! and where and how received output goes. On Windows it is a dialog of the
+//! common controls ([`native`]); elsewhere it is drawn with FLTK
+//! ([`build`]). Both check the fields with [`Fields::read`].
 
 use qsa_ui::Owner;
+#[cfg(not(windows))]
 use std::path::PathBuf;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::button::{Button, CheckButton};
 use fltk::input::Input;
@@ -18,8 +22,11 @@ use qsa_config::qsp::{Paper, PrinterFile, Target};
 use qsa_config::settings::check_device;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::statusbar::{Status, StatusLine};
+#[cfg(not(windows))]
+use qsa_ui::statusbar::Status;
+use qsa_ui::statusbar::StatusLine;
 use qsa_ui::theme::{self, colors};
 
 use super::start::TARGETS;
@@ -33,7 +40,72 @@ const PAPERS: &[(Paper, &str)] = &[
     (Paper::Legal, "Legal (8.5 x 14 in)"),
 ];
 
+/// The fields as typed and chosen.
+pub(crate) struct Fields {
+    pub device: String,
+    pub msgq: String,
+    pub msgq_lib: String,
+    pub title: String,
+    /// Places in [`TARGETS`] and [`PAPERS`].
+    pub target: usize,
+    pub folder: String,
+    pub file_name: String,
+    pub paper: usize,
+    pub margins: String,
+    /// The system printer: empty for the default.
+    pub printer: String,
+    pub open_when_done: bool,
+    pub also_text: bool,
+    pub auto_connect: bool,
+}
+
+impl Fields {
+    /// `base` with the fields' values, or what is wrong with them.
+    pub(crate) fn read(&self, base: &PrinterFile) -> Result<PrinterFile, String> {
+        let mut f = base.clone();
+        if self.device.trim().is_empty() {
+            return Err(qsa_msg::message(qsa_msg::id::PRINTER_DEVICE_REQUIRED, &[]).text);
+        }
+        f.printer.device_name = check_device(&self.device)?;
+        let name_err = |what: &str| {
+            format!(
+                "{what} must be 1 to 10 letters, digits, #, $, @ or _, starting with a letter, #, $ or @."
+            )
+        };
+        f.printer.message_queue =
+            check_device(&self.msgq).map_err(|_| name_err("Message queue"))?;
+        f.printer.message_queue_library =
+            check_device(&self.msgq_lib).map_err(|_| name_err("Library"))?;
+        f.printer.title = self.title.trim().to_owned();
+        f.output.target = TARGETS.get(self.target).map_or(Target::Pdf, |(t, _)| *t);
+        f.output.pdf_folder = self.folder.trim().to_owned();
+        f.output.file_name = self.file_name.trim().to_owned();
+        f.output.paper = PAPERS.get(self.paper).map_or(Paper::Letter, |(p, _)| *p);
+        let m = self.margins.trim();
+        f.output.margins = if m.is_empty() {
+            None
+        } else {
+            match m.trim_end_matches("in").trim().parse::<f64>() {
+                Ok(v) if (0.0..=2.0).contains(&v) => Some(v),
+                _ => {
+                    return Err(
+                        "Margins must be a number of inches from 0 to 2, or empty for the default."
+                            .into(),
+                    );
+                }
+            }
+        };
+        f.output.system_printer = self.printer.clone();
+        f.output.open_pdf_when_done = self.open_when_done;
+        f.output.also_save_text = self.also_text;
+        f.session.auto_connect = self.auto_connect;
+        f.validate().map_err(|e| e.to_string())?;
+        Ok(f)
+    }
+}
+
 /// What the dialog's buttons ask for.
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     Ok,
@@ -55,6 +127,7 @@ fn system_printers() -> Result<Vec<String>, String> {
 }
 
 /// The dialog's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct SettingsDialog {
     pub window: Window,
     device: Input,
@@ -74,58 +147,32 @@ pub struct SettingsDialog {
     status: StatusLine,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl SettingsDialog {
     fn read(&self, base: &PrinterFile) -> Result<PrinterFile, String> {
-        let mut f = base.clone();
-        let device = self.device.value();
-        if device.trim().is_empty() {
-            return Err(qsa_msg::message(qsa_msg::id::PRINTER_DEVICE_REQUIRED, &[]).text);
+        Fields {
+            device: self.device.value(),
+            msgq: self.msgq.value(),
+            msgq_lib: self.msgq_lib.value(),
+            title: self.title.value(),
+            target: self.target.value().max(0) as usize,
+            folder: self.folder.value(),
+            file_name: self.file_name.value(),
+            paper: self.paper.value().max(0) as usize,
+            margins: self.margins.value(),
+            printer: match self.printer.value() {
+                i if i >= 1 => self
+                    .printers
+                    .get(i as usize - 1)
+                    .cloned()
+                    .unwrap_or_default(),
+                _ => String::new(),
+            },
+            open_when_done: self.open_when_done.is_checked(),
+            also_text: self.also_text.is_checked(),
+            auto_connect: self.auto_connect.is_checked(),
         }
-        f.printer.device_name = check_device(&device)?;
-        let name_err = |what: &str| {
-            format!(
-                "{what} must be 1 to 10 letters, digits, #, $, @ or _, starting with a letter, #, $ or @."
-            )
-        };
-        f.printer.message_queue =
-            check_device(&self.msgq.value()).map_err(|_| name_err("Message queue"))?;
-        f.printer.message_queue_library =
-            check_device(&self.msgq_lib.value()).map_err(|_| name_err("Library"))?;
-        f.printer.title = self.title.value().trim().to_owned();
-        f.output.target = TARGETS
-            .get(self.target.value().max(0) as usize)
-            .map_or(Target::Pdf, |(t, _)| *t);
-        f.output.pdf_folder = self.folder.value().trim().to_owned();
-        f.output.file_name = self.file_name.value().trim().to_owned();
-        f.output.paper = PAPERS
-            .get(self.paper.value().max(0) as usize)
-            .map_or(Paper::Letter, |(p, _)| *p);
-        let m = self.margins.value();
-        f.output.margins =
-            if m.trim().is_empty() {
-                None
-            } else {
-                match m.trim().trim_end_matches("in").trim().parse::<f64>() {
-                    Ok(v) if (0.0..=2.0).contains(&v) => Some(v),
-                    _ => return Err(
-                        "Margins must be a number of inches from 0 to 2, or empty for the default."
-                            .into(),
-                    ),
-                }
-            };
-        f.output.system_printer = match self.printer.value() {
-            i if i >= 1 => self
-                .printers
-                .get(i as usize - 1)
-                .cloned()
-                .unwrap_or_default(),
-            _ => String::new(),
-        };
-        f.output.open_pdf_when_done = self.open_when_done.is_checked();
-        f.output.also_save_text = self.also_text.is_checked();
-        f.session.auto_connect = self.auto_connect.is_checked();
-        f.validate().map_err(|e| e.to_string())?;
-        Ok(f)
+        .read(base)
     }
 
     fn select_printer(&mut self, name: &str) {
@@ -285,6 +332,27 @@ pub fn build(f: &PrinterFile) -> SettingsDialog {
 
 /// Runs the dialog over `parent`; on OK, the changed session.
 pub fn run(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> {
+    #[cfg(windows)]
+    return native::run(parent, f);
+    #[cfg(not(windows))]
+    run_fltk(parent, f)
+}
+
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(f: &PrinterFile) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(f)
+    }
+    #[cfg(not(windows))]
+    {
+        build(f).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn run_fltk(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> {
     let (mut d, rx) = build_with(f);
     center_on(&mut d.window, parent);
     d.window.show();
@@ -323,4 +391,318 @@ pub fn run(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> {
         }
     }
     None
+}
+
+/// The dialog on Windows: a dialog of the common controls with the same
+/// fields; Browse... picks the folder and Print Setup... the printer.
+#[cfg(windows)]
+mod native {
+    use std::cell::{Cell, RefCell};
+    use std::path::PathBuf;
+    use std::rc::Rc;
+
+    use qsa_config::qsp::PrinterFile;
+    use qsa_ui::Owner;
+    use qsa_win32::controls::{self, Combo};
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, FIELD_HEIGHT, GAP, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{Colour, DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
+
+    use super::{Fields, PAPERS, TARGETS, system_printers};
+
+    const DEVICE: u16 = 100;
+    const MSGQ: u16 = 101;
+    const LIB: u16 = 102;
+    const TITLE: u16 = 103;
+    const TARGET: u16 = 104;
+    const FOLDER: u16 = 105;
+    const BROWSE: u16 = 106;
+    const FILE_NAME: u16 = 107;
+    const PAPER: u16 = 108;
+    const MARGINS: u16 = 109;
+    const PRINTER: u16 = 110;
+    const SETUP: u16 = 111;
+    const OPEN_WHEN_DONE: u16 = 112;
+    const ALSO_TEXT: u16 = 113;
+    const AUTO_CONNECT: u16 = 114;
+    const STATUS: u16 = 115;
+
+    fn template() -> DialogTemplate {
+        let (w, h) = (276, 266);
+        let lw = 72;
+        let fx = MARGIN + lw;
+        let fw = w - fx - MARGIN;
+        let bw = BUTTON_WIDTH;
+        let row = |i: i16| MARGIN + i * 17;
+        let label = |t: DialogTemplate, i: i16, text: &str| {
+            t.label(MARGIN, row(i) + 3, lw, TEXT_HEIGHT, text)
+        };
+        let by = h - MARGIN - BUTTON_HEIGHT;
+        let cancel_x = w - MARGIN - BUTTON_WIDTH;
+        let t = DialogTemplate::new("Printer Settings", w, h);
+        let t = label(t, 0, "&Device name:").edit(DEVICE, fx, row(0) + 1, 70, FIELD_HEIGHT);
+        let t = label(t, 1, "&Message queue:")
+            .edit(MSGQ, fx, row(1) + 1, 70, FIELD_HEIGHT)
+            .label(
+                fx + 76,
+                row(1) + 3,
+                fw - 76,
+                TEXT_HEIGHT,
+                "(empty: QSYSOPR)",
+            );
+        let t = label(t, 2, "Li&brary:")
+            .edit(LIB, fx, row(2) + 1, 70, FIELD_HEIGHT)
+            .label(fx + 76, row(2) + 3, fw - 76, TEXT_HEIGHT, "(empty: QSYS)");
+        let t = label(t, 3, "&Title:").edit(TITLE, fx, row(3) + 1, fw, FIELD_HEIGHT);
+        let t = label(t, 4, "&Output:").combo(TARGET, fx, row(4) + 1, fw, 60);
+        let t = label(t, 5, "PDF &folder:")
+            .edit(FOLDER, fx, row(5) + 1, fw - bw - GAP, FIELD_HEIGHT)
+            .button(
+                BROWSE,
+                w - MARGIN - bw,
+                row(5) + 1,
+                bw,
+                FIELD_HEIGHT,
+                "B&rowse...",
+            );
+        let t = label(t, 6, "File &name:").edit(FILE_NAME, fx, row(6) + 1, fw, FIELD_HEIGHT);
+        let t = label(t, 7, "&Paper:").combo(PAPER, fx, row(7) + 1, fw, 60);
+        let t = label(t, 8, "M&argins:")
+            .edit(MARGINS, fx, row(8) + 1, 36, FIELD_HEIGHT)
+            .label(
+                fx + 42,
+                row(8) + 3,
+                fw - 42,
+                TEXT_HEIGHT,
+                "(empty: a quarter inch)",
+            );
+        let t = label(t, 9, "&System printer:")
+            .combo(PRINTER, fx, row(9) + 1, fw - bw - GAP, 120)
+            .button(
+                SETUP,
+                w - MARGIN - bw,
+                row(9) + 1,
+                bw,
+                FIELD_HEIGHT,
+                "Print S&etup...",
+            );
+        t.check_box(
+            OPEN_WHEN_DONE,
+            fx,
+            row(10) + 3,
+            fw,
+            10,
+            "Open each PDF &when it is saved",
+        )
+        .check_box(ALSO_TEXT, fx, row(11) + 3, fw, 10, "Also save a te&xt file")
+        .check_box(
+            AUTO_CONNECT,
+            fx,
+            row(12) + 3,
+            fw,
+            10,
+            "&Connect when the session is opened",
+        )
+        .note(
+            STATUS,
+            MARGIN,
+            by - TEXT_HEIGHT - 6,
+            w - 2 * MARGIN,
+            TEXT_HEIGHT,
+            "",
+        )
+        .default_button(
+            id::OK,
+            cancel_x - GAP - BUTTON_WIDTH,
+            by,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+            "OK",
+        )
+        .button(
+            id::CANCEL,
+            cancel_x,
+            by,
+            BUTTON_WIDTH,
+            BUTTON_HEIGHT,
+            "Cancel",
+        )
+    }
+
+    struct Dialog {
+        base: PrinterFile,
+        /// The system's printers; the list shows "Default printer" first.
+        printers: RefCell<Vec<String>>,
+        why_none: Option<String>,
+        chosen: RefCell<Option<PrinterFile>>,
+        error: Cell<bool>,
+    }
+
+    impl Dialog {
+        fn select_printer(&self, d: Hwnd, name: &str) {
+            let list = Combo::of(d.item(PRINTER));
+            if !self.printers.borrow().iter().any(|p| p == name) {
+                self.printers.borrow_mut().push(name.to_owned());
+                list.add(name);
+            }
+            let i = self.printers.borrow().iter().position(|p| p == name);
+            list.select(Some(i.map_or(0, |i| i + 1)));
+        }
+
+        fn fields(&self, d: Hwnd) -> Fields {
+            let chosen = |id: u16| Combo::of(d.item(id)).selected().unwrap_or(0);
+            let text = |id: u16| d.item(id).text();
+            Fields {
+                device: text(DEVICE),
+                msgq: text(MSGQ),
+                msgq_lib: text(LIB),
+                title: text(TITLE),
+                target: chosen(TARGET),
+                folder: text(FOLDER),
+                file_name: text(FILE_NAME),
+                paper: chosen(PAPER),
+                margins: text(MARGINS),
+                printer: match chosen(PRINTER) {
+                    0 => String::new(),
+                    i => self
+                        .printers
+                        .borrow()
+                        .get(i - 1)
+                        .cloned()
+                        .unwrap_or_default(),
+                },
+                open_when_done: controls::checked(d.item(OPEN_WHEN_DONE)),
+                also_text: controls::checked(d.item(ALSO_TEXT)),
+                auto_connect: controls::checked(d.item(AUTO_CONNECT)),
+            }
+        }
+
+        fn fill(&self, d: Hwnd) {
+            let f = &self.base;
+            d.item(DEVICE).set_text(&f.printer.device_name);
+            d.item(MSGQ).set_text(&f.printer.message_queue);
+            d.item(LIB).set_text(&f.printer.message_queue_library);
+            d.item(TITLE).set_text(&f.printer.title);
+            let target = Combo::of(d.item(TARGET));
+            for (_, name) in TARGETS {
+                target.add(name);
+            }
+            target.select(TARGETS.iter().position(|(t, _)| *t == f.output.target));
+            d.item(FOLDER).set_text(&f.output.pdf_folder);
+            d.item(FILE_NAME).set_text(&f.output.file_name);
+            let paper = Combo::of(d.item(PAPER));
+            for (_, name) in PAPERS {
+                paper.add(name);
+            }
+            paper.select(PAPERS.iter().position(|(p, _)| *p == f.output.paper));
+            d.item(MARGINS)
+                .set_text(&f.output.margins.map(|m| m.to_string()).unwrap_or_default());
+            let printer = Combo::of(d.item(PRINTER));
+            printer.add("Default printer");
+            for p in self.printers.borrow().iter() {
+                printer.add(p);
+            }
+            printer.select(Some(0));
+            if let Some(why) = &self.why_none {
+                d.item(PRINTER).set_enabled(false);
+                d.item(STATUS).set_text(why);
+            }
+            if !f.output.system_printer.is_empty() {
+                self.select_printer(d, &f.output.system_printer);
+            }
+            controls::set_checked(d.item(OPEN_WHEN_DONE), f.output.open_pdf_when_done);
+            controls::set_checked(d.item(ALSO_TEXT), f.output.also_save_text);
+            controls::set_checked(d.item(AUTO_CONNECT), f.session.auto_connect);
+        }
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    self.fill(d);
+                    Reply::Default
+                }
+                Event::Command {
+                    id: BROWSE,
+                    code: code::CLICKED,
+                } => {
+                    let start = PathBuf::from(d.item(FOLDER).text());
+                    let start = if start.is_dir() {
+                        start
+                    } else {
+                        self.base
+                            .pdf_folder()
+                            .unwrap_or_else(crate::files::sessions_dir)
+                    };
+                    if let Some(dir) = crate::files::choose_folder(&start, "PDF Folder") {
+                        d.item(FOLDER).set_text(&dir.display().to_string());
+                    }
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: SETUP,
+                    code: code::CLICKED,
+                } => {
+                    if let Some(name) = qsa_print::gdi::print_setup(d.raw()) {
+                        self.select_printer(d, &name);
+                    }
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    match self.fields(d).read(&self.base) {
+                        Ok(f) => {
+                            *self.chosen.borrow_mut() = Some(f);
+                            d.end_dialog(id::OK);
+                        }
+                        Err(e) => {
+                            self.error.set(true);
+                            d.item(STATUS).set_text(&e);
+                        }
+                    }
+                    Reply::Handled
+                }
+                Event::StaticColour { id: STATUS, colour } if self.error.get() => {
+                    let (r, g, b) = qsa_ui::theme::colors::STATUS_ERROR.to_rgb();
+                    *colour = Some(Colour::rgb(r, g, b));
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::PRINTER_5250);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn dialog(f: &PrinterFile) -> Rc<Dialog> {
+        let (printers, why_none) = match system_printers() {
+            Ok(list) => (list, None),
+            Err(why) => (
+                Vec::new(),
+                Some(qsa_msg::message(qsa_msg::id::SYSTEM_PRINTING_UNAVAILABLE, &[&why]).text),
+            ),
+        };
+        Rc::new(Dialog {
+            base: f.clone(),
+            printers: RefCell::new(printers),
+            why_none,
+            chosen: RefCell::new(None),
+            error: Cell::new(false),
+        })
+    }
+
+    pub fn run(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> {
+        let d = dialog(f);
+        qsa_ui::native::modal(&template(), parent, d.clone());
+        d.chosen.borrow_mut().take()
+    }
+
+    pub fn view(f: &PrinterFile) -> qsa_ui::goldens::View {
+        let d = dialog(f);
+        qsa_ui::goldens::View::image(move || qsa_ui::native::capture_modal(&template(), d))
+    }
 }

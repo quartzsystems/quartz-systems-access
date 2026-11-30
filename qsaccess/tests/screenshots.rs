@@ -1819,9 +1819,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     out.push(("printer-session".to_owned(), printer_session(state).into()));
     out.push((
         "printer-settings".to_owned(),
-        qsaccess::printer::settings::build(&printer_file(state))
-            .window
-            .into(),
+        qsaccess::printer::settings::view(&printer_file(state)),
     ));
     out.push(("macro-editor".to_owned(), macro_editor().into()));
     out.push(("macro-step".to_owned(), macro_step().into()));
