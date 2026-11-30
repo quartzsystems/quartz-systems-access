@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["qsaccess", "qsa-ui", "qsa-config", "qsa-msg", "qsa-glyph", "qsa-icons", "qsa-install", "qsa-net", "qap-client", "qsa-sql", "qsa-transfer", "tn5250", "scs", "qsa-print", "xtask"]
+members = ["qsaccess", "qsa-ui", "qsa-win32", "qsa-config", "qsa-msg", "qsa-glyph", "qsa-icons", "qsa-install", "qsa-net", "qap-client", "qsa-sql", "qsa-transfer", "tn5250", "scs", "qsa-print", "xtask"]
 
 [workspace.package]
 # Always VERSION's: change both with ci/version.sh prepare, which CI checks.
@@ -29,7 +29,7 @@ png = "0.17"
 ico = "0.4"
 zstd = "0.13"
 tar = "0.4"
-windows = "0.61"
+windows = "0.62.2"
 printpdf = { version = "0.12.8", default-features = false, features = ["text_layout"] }
 # Data Transfer's spreadsheets: XLSX written, XLSX and ODS read, ODS zipped.
 rust_xlsxwriter = { version = "0.102", default-features = false, features = ["constant_memory"] }
@@ -40,6 +40,7 @@ zip = { version = "9.2", default-features = false, features = ["deflate"] }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 qsa-ui = { path = "qsa-ui" }
+qsa-win32 = { path = "qsa-win32" }
 qsa-glyph = { path = "qsa-glyph" }
 qsa-icons = { path = "qsa-icons" }
 qsa-config = { path = "qsa-config" }

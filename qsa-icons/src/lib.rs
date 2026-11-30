@@ -63,11 +63,25 @@ pub struct VersionInfo {
     pub copyright: String,
 }
 
-/// The manifest every binary carries: run with the rights of whoever
-/// starts it. Without one, Windows guesses from a name such as
-/// `uninstall.exe` that the program needs administrator rights.
+/// The manifest every binary carries:
+///
+/// - run with the rights of whoever starts it (without one, Windows
+///   guesses from a name such as `uninstall.exe` that the program needs
+///   administrator rights);
+/// - version 6 of the common controls, which the native windows are built
+///   from (the task dialog, and the controls' current look, exist only in
+///   it);
+/// - per-monitor (version 2) DPI awareness, `true/pm` for Windows that
+///   does not know that: FLTK asks for the same at run time when no
+///   manifest has, so its windows draw as they did;
+/// - Windows 10 and later, and long paths.
 pub const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <dependency>
+    <dependentAssembly>
+      <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
+    </dependentAssembly>
+  </dependency>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>
@@ -80,6 +94,13 @@ pub const MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="y
       <supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/>
     </application>
   </compatibility>
+  <asmv3:application>
+    <asmv3:windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+      <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+    </asmv3:windowsSettings>
+  </asmv3:application>
 </assembly>
 "#;
 
@@ -267,8 +288,10 @@ pub fn product_version(description: &str, file: &str) -> VersionInfo {
 }
 
 /// Writes a `.res` for a binary into `OUT_DIR` and tells Cargo to link it
-/// into the crate's binaries, when building for Windows with MSVC. For
-/// build scripts.
+/// into the crate's binaries, tests and examples, when building for Windows
+/// with MSVC. For build scripts. The tests need it as much as the program:
+/// without the manifest's common controls a native window's test cannot
+/// open one.
 pub fn link_windows_res(icon: Icon, version: &VersionInfo) {
     let os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     let env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
@@ -278,7 +301,9 @@ pub fn link_windows_res(icon: Icon, version: &VersionInfo) {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").expect("OUT_DIR"));
     let path = out.join("resources.res");
     std::fs::write(&path, windows_res(icon, version)).expect("write resources.res");
-    println!("cargo:rustc-link-arg-bins={}", path.display());
+    // Everything the package links: binaries, tests and examples (a crate
+    // with no binary cannot name them alone).
+    println!("cargo:rustc-link-arg={}", path.display());
 }
 
 #[cfg(test)]
@@ -339,7 +364,15 @@ mod tests {
         ] {
             assert!(text.contains(want), "{want} missing");
         }
-        assert!(String::from_utf8_lossy(&r[7].2).contains("asInvoker"));
+        let manifest = String::from_utf8_lossy(&r[7].2);
+        for needed in [
+            "asInvoker",
+            "Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\"",
+            "PerMonitorV2",
+            "longPathAware",
+        ] {
+            assert!(manifest.contains(needed), "the manifest says {needed}");
+        }
     }
 
     #[test]
