@@ -43,6 +43,13 @@ each crate's name. Breaking changes are marked **Breaking**.
   program's own messages Help opens the message's topic.
 - Windows: Sign On and Change Password are dialogs of the common controls,
   with the same fields, checks and messages; F1 opens Signing On in Help.
+- Windows: the main window is a window of the common controls: the same
+  menus, a toolbar with the same tasks, the task pane as the System list
+  and each group's tasks as links under its name, the welcome panel, and
+  the status bar with the message, Messages waiting (a click opens
+  Messages) and the system's status. A task the system's QAP version
+  cannot do is dimmed, as before; the reason is no longer a tooltip on the
+  link, and the task says it when chosen from the Actions menu.
 - Windows: System Properties (and New System Configuration) is a property
   sheet of the common controls with the same four pages. A value OK cannot
   save opens the page it is on and says why in a message box; the Security
@@ -69,7 +76,10 @@ each crate's name. Breaking changes are marked **Breaking**.
   under a high-contrast theme); `Event::Help` (F1); `Font::heading`;
   `DialogTemplate::rule` (an owner-drawn control with no edge);
   `property_sheet_at` (a sheet opened on a given page);
-  `DialogTemplate::note` (static text with an id that wraps); a page's Apply may
+  `DialogTemplate::note` (static text with an id that wraps);
+  `controls::link`, `controls::rule`, `controls::canvas`; `Event::StatusClick`;
+  `Canvas::text` and `Canvas::program_icon`; `Font::bold`; `Menu::choose`
+  (a popup menu that returns the command); a page's Apply may
   refuse without the sheet changing page (`Reply::Value(2)`); a dialog with
   no owner opens centred on the main monitor (`DS_CENTER`).
 

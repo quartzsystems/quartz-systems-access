@@ -74,6 +74,13 @@ impl Font {
         Font::create(&message_logfont(dpi))
     }
 
+    /// The message font in bold, for a window at `dpi`: a group's heading.
+    pub fn bold(dpi: u32) -> Font {
+        let mut description = message_logfont(dpi);
+        description.lfWeight = 700;
+        Font::create(&description)
+    }
+
     /// The heading font for a window at `dpi`: the message font, bold and
     /// a third as large again, for a product's name or a page's title.
     pub fn heading(dpi: u32) -> Font {

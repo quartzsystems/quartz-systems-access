@@ -222,7 +222,7 @@ fn save(d: &mut ListDialog, state: &Shared) -> bool {
 pub fn open(ui: &Ui) {
     let state = ui.state.clone();
     let (mut d, rx) = build_with(&state);
-    center_on(&mut d.window, Some(&ui.window));
+    center_on(&mut d.window, Some(ui.owner()));
     d.window.show();
     while d.window.shown() {
         app::wait();

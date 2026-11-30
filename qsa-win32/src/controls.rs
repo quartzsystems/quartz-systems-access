@@ -75,6 +75,41 @@ pub fn edit(parent: Hwnd, id: u16, digits_only: bool) -> Hwnd {
     )
 }
 
+/// A link: text that does something when clicked, or when it has the focus
+/// and Enter or Space is pressed, as a task pane's entries do. Its handler
+/// is sent [`crate::Event::Command`] with the id and [`crate::code::CLICKED`].
+pub fn link(parent: Hwnd, id: u16, text: &str) -> Hwnd {
+    let marked = format!("<a>{}</a>", text.replace('<', "&lt;").replace('>', "&gt;"));
+    Window::control(parent, w!("SysLink"), &marked, WS_TABSTOP.0, 0, id)
+}
+
+/// An etched line across the width it is given: a rule between groups.
+pub fn rule(parent: Hwnd) -> Hwnd {
+    /// SS_ETCHEDHORZ: a static control drawn as a sunken line.
+    const SS_ETCHEDHORZ: u32 = 0x0010;
+    Window::control(parent, w!("STATIC"), "", SS_ETCHEDHORZ, 0, id_none())
+}
+
+/// A control the program paints, with a sunken edge: its window is sent
+/// [`crate::Event::Draw`] with the id whenever it is to be painted.
+pub fn canvas(parent: Hwnd, id: u16) -> Hwnd {
+    /// SS_OWNERDRAW: the parent draws the control.
+    const SS_OWNERDRAW: u32 = 0x000D;
+    Window::control(
+        parent,
+        w!("STATIC"),
+        "",
+        SS_OWNERDRAW,
+        WS_EX_CLIENTEDGE.0,
+        id,
+    )
+}
+
+/// The id of a control nothing asks for by its id.
+fn id_none() -> u16 {
+    0xFFFF
+}
+
 /// A push button. With `default` it is the one Enter presses.
 pub fn button(parent: Hwnd, id: u16, text: &str, default: bool) -> Hwnd {
     let kind = if default {
@@ -352,4 +387,14 @@ impl Tabs {
         self.0.send(TCM_ADJUSTRECT, 0, (&raw mut rect) as isize);
         Rect::from_rect(rect)
     }
+}
+
+/// Whether a control is a link ([`link`]).
+pub(crate) fn is_link(control: Hwnd) -> bool {
+    control.class_name().eq_ignore_ascii_case("SysLink")
+}
+
+/// Whether a control is a status bar.
+pub(crate) fn is_status_bar(control: Hwnd) -> bool {
+    control.class_name() == "msctls_statusbar32"
 }

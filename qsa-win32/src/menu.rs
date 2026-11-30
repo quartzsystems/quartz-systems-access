@@ -26,8 +26,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetMenu, GetMenuItemCount, GetMenuItemID, GetMenuState, GetMenuStringW,
     GetSubMenu, GetSystemMetrics, HACCEL, HMENU, MENUITEMINFOW, MF_BYCOMMAND, MF_BYPOSITION,
     MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, MIIM_BITMAP, SM_CXSMICON, SetMenuItemInfoW, TPM_LEFTALIGN, TPM_RIGHTBUTTON,
-    TrackPopupMenu,
+    MF_UNCHECKED, MIIM_BITMAP, SM_CXSMICON, SetMenuItemInfoW, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
 };
 use windows::core::PCWSTR;
 
@@ -230,6 +230,35 @@ impl Menu {
                 None,
             );
         }
+    }
+
+    /// Shows the menu at a place on the screen, or at the pointer, and
+    /// returns the command chosen: `None` when the menu was closed with
+    /// nothing chosen. Nothing is sent to `owner`.
+    pub fn choose(&self, owner: Hwnd, position: Option<(i32, i32)>) -> Option<u16> {
+        let (x, y) = position.unwrap_or_else(|| {
+            let mut point = POINT::default();
+            // SAFETY: `point` is valid for the call to fill.
+            unsafe {
+                let _ = GetCursorPos(&mut point);
+            }
+            (point.x, point.y)
+        });
+        owner.bring_to_front();
+        // SAFETY: as in `show_popup`; with these flags the call returns
+        // the command's id instead of sending it.
+        let chosen = unsafe {
+            TrackPopupMenu(
+                self.handle,
+                TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY,
+                x,
+                y,
+                None,
+                owner.0,
+                None,
+            )
+        };
+        u16::try_from(chosen.0).ok().filter(|c| *c != 0)
     }
 
     /// Has a window draw its menu bar again, after the bar itself (not a

@@ -6,7 +6,6 @@
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use qsa_ui::Owner;
 use std::path::{Path, PathBuf};
 
 use fltk::{app, prelude::*};
@@ -147,20 +146,19 @@ fn main() {
     loaded.follow_documents(&adopted);
     let state = loaded.shared();
     let (ui, rx) = mainwin::build(state.clone());
-    let mut win = ui.window.clone();
     // The main window keeps the size it last had, and always opens in the
     // middle of the screen.
     if let Some(g) = state.borrow().settings.window
         && args.snapshot.is_none()
     {
         let (_, _, sw, sh) = qsa_ui::propdialog::work_area();
-        win.set_size(g.w.clamp(320, sw.max(320)), g.h.clamp(240, sh.max(240)));
+        ui.set_size(g.w.clamp(320, sw.max(320)), g.h.clamp(240, sh.max(240)));
     }
-    qsa_ui::propdialog::center_on(&mut win, None);
+    ui.centre();
 
     if let Some(path) = &args.snapshot {
-        win.show();
-        snapshot(&state, &win, args.view.as_deref(), path);
+        ui.show();
+        snapshot(&state, &ui, args.view.as_deref(), path);
         return;
     }
 
@@ -176,14 +174,11 @@ fn main() {
     // until it is asked for.
     let mut main_shown = false;
     if !request.opens_window() {
-        qsa_ui::propdialog::show_placed(&mut win);
+        ui.show();
         main_shown = true;
+        let (x, y, w, h) = ui.geometry();
         qsaccess::log!(
-            "main window at {},{} {}x{}, in work area {:?}",
-            win.x(),
-            win.y(),
-            win.w(),
-            win.h(),
+            "main window at {x},{y} {w}x{h}, in work area {:?}",
             qsa_ui::propdialog::work_area()
         );
     }
@@ -208,7 +203,7 @@ fn main() {
             let r = Request::parse(&received);
             serve(&ui, &state, &r, Some(link), &mut main_shown);
         }
-        if !win.shown()
+        if !ui.shown()
             && !qsaccess::session::any_open()
             && !qsaccess::printer::any_open()
             && !qsaccess::splf::any_open()
@@ -230,12 +225,8 @@ fn main() {
     qsaccess::splf::output::remove_temporary();
     let mut st = state.borrow_mut();
     if main_shown {
-        st.settings.window = Some(Geometry {
-            x: win.x(),
-            y: win.y(),
-            w: win.w(),
-            h: win.h(),
-        });
+        let (x, y, w, h) = ui.geometry();
+        st.settings.window = Some(Geometry { x, y, w, h });
     }
     if let Some(name) = ui.selected_system() {
         st.settings.last_system = name;
@@ -256,7 +247,7 @@ fn serve(ui: &Ui, state: &Shared, r: &Request, link: Option<ipc::Link>, main_sho
         qsaccess::certs::close();
         qsaccess::help::close();
         qsaccess::macros::editor::close_all();
-        ui.window.clone().hide();
+        ui.hide();
         return;
     }
     if let Some(p) = &r.record {
@@ -266,33 +257,27 @@ fn serve(ui: &Ui, state: &Shared, r: &Request, link: Option<ipc::Link>, main_sho
         qsaccess::transfer::cli::serve(state, path, link, true);
         return;
     }
-    let parent = ui.window.shown().then_some(&ui.window);
     for p in &r.open {
-        qsaccess::open::open_path(state, p, parent.map(|w| w as &dyn Owner));
+        qsaccess::open::open_path(state, p, ui.parent());
     }
     if r.session_manager {
         ui.run(Task::SessionManager);
     }
     if !r.opens_window() {
-        qsa_ui::propdialog::show_placed(&mut ui.window.clone());
+        ui.show();
         *main_shown = true;
     }
 }
 
 /// Draws one view for a screenshot and writes it to `path`.
-fn snapshot(state: &Shared, win: &fltk::window::Window, view: Option<&str>, path: &Path) {
-    match view {
-        Some("about") => {
-            let mut a = about::build();
-            qsa_ui::propdialog::center_on(&mut a, Some(win));
-            a.show();
-            snap(&a, path);
-        }
+fn snapshot(state: &Shared, ui: &mainwin::Ui, view: Option<&str>, path: &Path) {
+    use qsa_ui::goldens::View;
+    let v: View = match view {
+        Some("about") => about::view(),
         Some("sysconfig") => {
             let mut d = qsaccess::sysconfig::build(state);
-            qsa_ui::propdialog::center_on(&mut d.window, Some(win));
-            d.window.show();
-            snap(&d.window, path);
+            qsa_ui::propdialog::center_on(&mut d.window, Some(ui.owner()));
+            d.window.into()
         }
         Some(v) if v.starts_with("properties") => {
             let tab = v
@@ -308,14 +293,23 @@ fn snapshot(state: &Shared, win: &fltk::window::Window, view: Option<&str>, path
                 .cloned()
                 .unwrap_or_default();
             let title = format!("System Properties - {}", sys.name);
-            let (mut d, _form) = qsaccess::properties::build(&title, &sys);
-            d.tabs().select(tab);
-            d.place(Some(win));
-            let mut w = d.window().clone();
-            w.show();
-            snap(&w, path);
+            qsaccess::properties::view(&title, &sys, tab)
         }
-        _ => snap(win, path),
+        _ => ui.view(),
+    };
+    let img = match v {
+        View::Fltk(mut win) => {
+            win.show();
+            for _ in 0..20 {
+                app::wait_for(0.02).ok();
+            }
+            qsa_ui::snapshot::capture(&win)
+        }
+        View::Image(take) => take(),
+    };
+    if let Err(e) = qsa_ui::snapshot::write_png(path, &img) {
+        qsaccess::log!("{}: {e}", path.display());
+        std::process::exit(1);
     }
 }
 

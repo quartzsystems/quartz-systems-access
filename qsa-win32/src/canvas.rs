@@ -13,10 +13,13 @@
 use windows::Win32::Foundation::{COLORREF, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
     BitBlt, COLOR_GRAYTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, CreateCompatibleBitmap,
-    CreateCompatibleDC, CreatePen, CreateSolidBrush, DeleteDC, DeleteObject, FillRect, GetSysColor,
-    HBITMAP, HDC, HGDIOBJ, PS_SOLID, Polyline, SRCCOPY, SYS_COLOR_INDEX, SelectObject,
+    CreateCompatibleDC, CreatePen, CreateSolidBrush, DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE,
+    DT_WORDBREAK, DeleteDC, DeleteObject, DrawTextW, FillRect, GetSysColor, HBITMAP, HDC, HGDIOBJ,
+    PS_SOLID, Polyline, SRCCOPY, SYS_COLOR_INDEX, SelectObject, SetBkMode, SetTextColor,
+    TRANSPARENT,
 };
 use windows::Win32::UI::Controls::DRAWITEMSTRUCT;
+use windows::Win32::UI::WindowsAndMessaging::{DI_NORMAL, DrawIconEx};
 
 use crate::window::Colour;
 
@@ -156,6 +159,59 @@ impl Canvas {
     /// Draws a line one pixel wide from one point to another.
     pub fn line(&mut self, from: (i32, i32), to: (i32, i32), colour: Colour) {
         self.polyline(&[from, to], colour);
+    }
+
+    /// Writes `text` in `font` and `colour` in the rectangle from `left`,
+    /// `top` to `right`, `bottom`, on whatever is there. With `wrap` it
+    /// breaks at words onto as many lines as fit, and a line break starts
+    /// a new line; without, it is one line cut off with an ellipsis.
+    /// Returns the height it took, in pixels.
+    pub fn text(
+        &mut self,
+        area: (i32, i32, i32, i32),
+        text: &str,
+        font: &crate::Font,
+        colour: Colour,
+        wrap: bool,
+    ) -> i32 {
+        let (left, top, right, bottom) = area;
+        let mut rect = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let mut units: Vec<u16> = text.encode_utf16().collect();
+        let flags = DT_NOPREFIX
+            | if wrap {
+                DT_WORDBREAK
+            } else {
+                DT_SINGLELINE | DT_END_ELLIPSIS
+            };
+        // SAFETY: the memory context is this canvas's own; the font is
+        // selected and taken out again here, and outlives the call; the
+        // text and the rectangle are valid for the length of the call.
+        unsafe {
+            let before = SelectObject(self.memory, font.handle().into());
+            SetBkMode(self.memory, TRANSPARENT);
+            SetTextColor(self.memory, colour.colorref());
+            let height = DrawTextW(self.memory, &mut units, &mut rect, flags);
+            SelectObject(self.memory, before);
+            height
+        }
+    }
+
+    /// Draws the program's icon, `size` pixels square, with its top left
+    /// corner at `x`, `y`. A program with no icon draws none.
+    pub fn program_icon(&mut self, x: i32, y: i32, size: i32) {
+        let Some(icon) = crate::window::program_icon_sized(size) else {
+            return;
+        };
+        // SAFETY: the memory context is this canvas's own; the icon is
+        // the program's shared one, not drawn into or freed here.
+        unsafe {
+            let _ = DrawIconEx(self.memory, x, y, icon, size, size, 0, None, DI_NORMAL);
+        }
     }
 }
 

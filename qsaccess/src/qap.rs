@@ -704,11 +704,11 @@ pub fn pump(ui: &Ui) {
             crate::splf::watch_events(&system.name, &events);
         }
         if ui.state.borrow_mut().qap.resumed(&k) {
-            warn_expiry(Some(&ui.window), &ui.state, &system.name);
+            warn_expiry(Some(ui.owner()), &ui.state, &system.name);
         }
         ui.refresh_systems();
         match offer {
-            Some(Offer::SignOn) => crate::signon::run(Some(&ui.window), &ui.state, &system.name),
+            Some(Offer::SignOn) => crate::signon::run(Some(ui.owner()), &ui.state, &system.name),
             Some(Offer::Reconnect) => reconnect(ui, &system),
             None => false,
         };
@@ -724,7 +724,7 @@ enum Offer {
 /// Tells the user about one notice; what they chose to do next.
 fn tell(ui: &Ui, system: &System, n: Notice) -> Option<Offer> {
     let sys = system.name.as_str();
-    let parent = Some(&ui.window as &dyn Owner);
+    let parent = Some(ui.owner());
     let (context, server, buttons, offer): (Message, Option<ServerMessage>, [&str; 2], Offer) =
         match n {
             Notice::Resumed => {
@@ -783,11 +783,11 @@ fn reconnect(ui: &Ui, system: &System) -> bool {
     let h = client(&ui.state, system);
     let r = busy(|| lock(&h).reconnect().map(|_| ()));
     match r {
-        Ok(()) => crate::signon::run(Some(&ui.window), &ui.state, &system.name),
+        Ok(()) => crate::signon::run(Some(ui.owner()), &ui.state, &system.name),
         Err(e) => {
             let x = explain(system, &e);
             report(ui, &x.message);
-            show(Some(&ui.window), &x);
+            show(Some(ui.owner()), &x);
             false
         }
     }

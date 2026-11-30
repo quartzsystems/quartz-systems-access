@@ -35,10 +35,10 @@ use windows::Win32::UI::Controls::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDDS_SUBITEM, CDRF_DODEFAULT, CDRF_NEWFONT,
     CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYSUBITEMDRAW, CLR_DEFAULT, DRAWITEMSTRUCT, LVIF_IMAGE,
     LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVN_COLUMNCLICK, LVN_GETDISPINFOW,
-    LVN_GETINFOTIPW, LVN_ITEMCHANGED, LVN_KEYDOWN, NM_CUSTOMDRAW, NM_DBLCLK, NM_RETURN, NMHDR,
-    NMITEMACTIVATE, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW, NMLVGETINFOTIPW, NMLVKEYDOWN,
-    NMTBGETINFOTIPW, PROPSHEETPAGEW, PSN_APPLY, PSNRET_INVALID, PSNRET_INVALID_NOCHANGEPAGE,
-    PSNRET_NOERROR, TBN_GETINFOTIPW, TCN_SELCHANGE,
+    LVN_GETINFOTIPW, LVN_ITEMCHANGED, LVN_KEYDOWN, NM_CLICK, NM_CUSTOMDRAW, NM_DBLCLK, NM_RETURN,
+    NMHDR, NMITEMACTIVATE, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW, NMLVGETINFOTIPW, NMLVKEYDOWN,
+    NMMOUSE, NMTBGETINFOTIPW, PROPSHEETPAGEW, PSN_APPLY, PSNRET_INVALID,
+    PSNRET_INVALID_NOCHANGEPAGE, PSNRET_NOERROR, TBN_GETINFOTIPW, TCN_SELCHANGE,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -293,6 +293,13 @@ pub enum Event<'a> {
     },
     /// The user asked for help: F1 in the window or a dialog of it.
     Help,
+    /// A part of a status bar was clicked.
+    StatusClick {
+        /// The id of the status bar.
+        id: u16,
+        /// The part, from the left, from 0.
+        part: usize,
+    },
     /// A static control (a label, a value, a status line) is about to be
     /// drawn: give it a colour of its own for its text, or leave it as it
     /// is for the system's. A colour is given up for the system's text
@@ -807,6 +814,12 @@ fn program_icon(small: bool) -> Option<HICON> {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXICON, SM_CXSMICON};
     // SAFETY: the calls take an index and return a number.
     let size = unsafe { GetSystemMetrics(if small { SM_CXSMICON } else { SM_CXICON }) };
+    program_icon_sized(size)
+}
+
+/// The program's icon at `size` pixels square, from the resource file, if
+/// the program has one. Shared: not to be destroyed.
+pub(crate) fn program_icon_sized(size: i32) -> Option<HICON> {
     // SAFETY: the name is an integer resource id, which this form of
     // pointer is how Win32 spells; the handle is shared and not to be
     // destroyed.
@@ -1269,6 +1282,23 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
         Reply::Value(value) => Some(value),
     };
     match header.code {
+        // A link was followed: by the mouse, or by Enter or Space.
+        NM_CLICK | NM_RETURN if crate::controls::is_link(Hwnd(header.hwndFrom)) => {
+            let event = Event::Command {
+                id,
+                code: code::CLICKED,
+            };
+            reply(handler.event(hwnd, event), 0)
+        }
+        NM_CLICK if crate::controls::is_status_bar(Hwnd(header.hwndFrom)) => {
+            // SAFETY: a status bar's click comes with an NMMOUSE.
+            let info = unsafe { &*(lparam.0 as *const NMMOUSE) };
+            let event = Event::StatusClick {
+                id,
+                part: info.dwItemSpec,
+            };
+            reply(handler.event(hwnd, event), 0)
+        }
         LVN_GETDISPINFOW => {
             // SAFETY: the code says the structure is an NMLVDISPINFOW,
             // which the list view lets the receiver write to.

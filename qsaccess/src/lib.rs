@@ -17,6 +17,8 @@ pub mod localtime;
 pub mod log;
 pub mod macros;
 pub mod mainwin;
+#[cfg(windows)]
+mod mainwin_win;
 pub mod manager;
 pub mod messages;
 pub mod open;

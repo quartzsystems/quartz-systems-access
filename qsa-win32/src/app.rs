@@ -8,8 +8,9 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::LoadLibraryW;
 use windows::Win32::UI::Controls::{
-    ICC_BAR_CLASSES, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS, ICC_STANDARD_CLASSES,
-    ICC_TAB_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+    ICC_BAR_CLASSES, ICC_LINK_CLASS, ICC_LISTVIEW_CLASSES, ICC_PROGRESS_CLASS,
+    ICC_STANDARD_CLASSES, ICC_TAB_CLASSES, ICC_UPDOWN_CLASS, INITCOMMONCONTROLSEX,
+    InitCommonControlsEx,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, IsChild, IsDialogMessageW, MSG, PM_REMOVE, PeekMessageW,
@@ -109,7 +110,8 @@ impl App {
                 | ICC_PROGRESS_CLASS
                 | ICC_TAB_CLASSES
                 | ICC_UPDOWN_CLASS
-                | ICC_STANDARD_CLASSES,
+                | ICC_STANDARD_CLASSES
+                | ICC_LINK_CLASS,
         };
         // SAFETY: `classes` is a whole INITCOMMONCONTROLSEX with its size
         // filled in. The library is the one that registers RICHEDIT50W;

@@ -36,7 +36,7 @@ thread_local! {
 }
 
 /// Asks for the options, then opens a printer window and connects.
-pub fn start(parent: &fltk::window::Window, state: &Shared, system: Option<&str>) {
+pub fn start(parent: &dyn qsa_ui::Owner, state: &Shared, system: Option<&str>) {
     let Some(doc) = start::run(Some(parent), state, system) else {
         return;
     };

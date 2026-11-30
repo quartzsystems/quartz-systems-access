@@ -54,6 +54,18 @@ pub fn label(n: usize, p: &Path) -> String {
     format!("{key} {}", escape(&shorten(p)))
 }
 
+/// The label of entry `n` (from 0) for `p` in a menu of the common
+/// controls: its number as the mnemonic, then the shortened path, a `&` in
+/// it shown as itself.
+pub fn native_label(n: usize, p: &Path) -> String {
+    let key = if n < 9 {
+        format!("&{}", n + 1)
+    } else {
+        format!("1&{}", n - 9)
+    };
+    format!("{key} {}", shorten(p).replace('&', "&&"))
+}
+
 /// Rebuilds the submenu at `path` (for example `&File/Recent Se&ssions`)
 /// from `recent`. `add` adds one item: it is given the menu, the item path
 /// and the index.

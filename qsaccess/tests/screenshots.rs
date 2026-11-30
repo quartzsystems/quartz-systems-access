@@ -735,7 +735,7 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
         ),
         (
             "main-messages-waiting".to_owned(),
-            main_messages_waiting(state).into(),
+            main_messages_waiting(state),
         ),
     ]
 }
@@ -778,10 +778,10 @@ fn message_arrived(
 }
 
 /// The main window with "Messages waiting: 3" on its status bar.
-fn main_messages_waiting(state: &Shared) -> Window {
+fn main_messages_waiting(state: &Shared) -> View {
     let (ui, _rx) = mainwin::build(state.clone());
-    ui.status.clone().set_indicator(Some("Messages waiting: 3"));
-    ui.window.clone()
+    ui.set_indicator(Some("Messages waiting: 3"));
+    ui.view()
 }
 
 /// Send Message on sys1.example.net to ANN: as opened (`stage` 0), after an
@@ -1750,7 +1750,7 @@ fn help_views() -> Vec<(String, View)> {
 fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View)> {
     let mut out = Vec::new();
     let (ui, _rx) = mainwin::build(state.clone());
-    out.push(("main".to_owned(), ui.window.clone().into()));
+    out.push(("main".to_owned(), ui.view()));
     out.push((
         "system-configurations".to_owned(),
         sysconfig::build(state).window.into(),
