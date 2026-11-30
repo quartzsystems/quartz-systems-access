@@ -24,8 +24,13 @@ Build with `cargo build --release`; the binary is `qsaccess`, and `qsaccess
 
 ## Look
 
-- **Controls.** Plain Windows-style desktop controls, drawn by the program
-  from a fixed palette on every platform; the desktop theme is never read.
+- **Controls.** On Windows, the system's own common controls (version 6,
+  per-monitor DPI aware), from the `qsa-win32` crate, and so the look of
+  every other Windows program. The Windows build is moving to them a window
+  at a time: message boxes are the system's task dialogs now, and the other
+  windows are still plain Windows-style controls drawn by the program from a
+  fixed palette, as they are on Linux, where the desktop theme is never
+  read.
 - **UI text.** On Windows, the system's own Segoe UI. Elsewhere, the bundled
   Selawik.
 - **System output** (certificate fingerprints and PEM text, Run Command's

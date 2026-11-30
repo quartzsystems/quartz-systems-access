@@ -106,6 +106,13 @@ fn main() {
 
     if let Some(part) = &args.ui_sampler {
         let m = qsa_msg::message(qsa_msg::id::NOT_AVAILABLE, &[]);
+        // On Windows a message box is the system's task dialog, which runs
+        // itself.
+        #[cfg(windows)]
+        if part == "message" {
+            qsa_ui::msgdetails::message_box(&m).run(None);
+            return;
+        }
         let mut win = match part.as_str() {
             "details" => qsa_ui::msgdetails::details_window(&m),
             "message" => qsa_ui::msgdetails::message_box(&m).build().0,

@@ -18,6 +18,8 @@ pub mod inputbox;
 pub mod listtable;
 pub mod msgbox;
 pub mod msgdetails;
+#[cfg(windows)]
+pub mod native;
 pub mod propdialog;
 pub mod sampler;
 pub mod snapshot;

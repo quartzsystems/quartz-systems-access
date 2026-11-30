@@ -28,6 +28,30 @@ each crate's name. Breaking changes are marked **Breaking**.
   statement numbers starting again at 1, a failure in an earlier run made a
   later one say it ended with an error, and an earlier query's result tab
   and "rows fetched" line looked like the next statement's.
+- Windows: the program's manifest asks for version 6 of the common controls
+  and per-monitor DPI awareness (version 2), and allows long paths. FLTK
+  asked for the same DPI awareness at run time, so nothing else draws
+  differently.
+- Windows: message boxes are the system's task dialogs, with the box's
+  buttons and the error icon for an error, Enter on the default button and
+  Escape on Cancel as before. This is the first window of the move to the
+  Windows common controls; the others follow one at a time.
+
+### qsa-win32
+
+- New: safe wrappers over the Windows common controls (windows, dialogs
+  built in memory, property sheets, task dialogs with buttons of their own,
+  list views, menus and accelerators, toolbars, status bars, rich edit, file
+  dialogs, image lists, capture for screenshot tests), from RustModem's
+  `ui/win32`. `pre_translate` and `set_accelerators` let native windows run
+  in another message loop (FLTK's, while both kinds are open).
+
+### qsa-ui
+
+- `goldens::View`: a view is an FLTK window or a native window's capture;
+  `Goldens::check` takes either. `MessageBox::view` gives a box's view.
+- On Windows, `theme::init` joins native windows to FLTK's message loop
+  (`native`), and `MessageBox::run` shows a task dialog.
 
 ## 1.2.0 (2026-11-11)
 

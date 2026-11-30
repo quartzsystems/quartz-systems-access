@@ -3,10 +3,15 @@
 // root directory of this project.
 
 //! A small modal message box with a row of buttons at the bottom right.
+//!
+//! On Windows it is the system's task dialog, with the box's buttons as its
+//! own and the error icon for [`Glyph::Cross`]; elsewhere it is drawn with
+//! FLTK.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::draw;
 use fltk::enums::{Align, FrameType};
@@ -16,8 +21,13 @@ use fltk::window::Window;
 
 use crate::controls;
 use crate::glyph::{self, Glyph, Size};
+#[cfg(not(windows))]
 use crate::propdialog::center_on;
 use crate::theme::{self, colors};
+
+/// The task dialog's id of the first button (Windows); the others follow.
+/// Clear of the system's ids, Cancel's (2) above all, which Escape gives.
+pub const FIRST_BUTTON: u16 = 100;
 
 /// Widest line of text, in pixels; longer lines wrap.
 const WRAP: i32 = 360;
@@ -177,6 +187,62 @@ impl MessageBox {
     }
 
     /// Shows the box centred on `parent` and waits for an answer.
+    #[cfg(windows)]
+    pub fn run(&self, parent: Option<&dyn WindowExt>) -> usize {
+        let pressed = qsa_win32::task_dialog(crate::native::owner(parent), &self.task_dialog());
+        crate::native::after_modal();
+        self.answer(pressed)
+    }
+
+    /// The box as a task dialog: each button's id is [`FIRST_BUTTON`] and
+    /// its place.
+    #[cfg(windows)]
+    pub fn task_dialog(&self) -> qsa_win32::TaskDialog {
+        qsa_win32::TaskDialog {
+            title: self.title.clone(),
+            content: self.text.clone(),
+            icon: match self.glyph {
+                Some(Glyph::Cross) => qsa_win32::TaskIcon::Error,
+                _ => qsa_win32::TaskIcon::None,
+            },
+            custom: self
+                .buttons
+                .iter()
+                .enumerate()
+                .map(|(i, l)| (FIRST_BUTTON + i as u16, l.clone()))
+                .collect(),
+            default: Some(FIRST_BUTTON + self.default as u16),
+            ..qsa_win32::TaskDialog::default()
+        }
+    }
+
+    /// The button a task dialog's answer stands for: Escape and the close
+    /// button are the cancel button.
+    #[cfg(windows)]
+    fn answer(&self, pressed: u16) -> usize {
+        match pressed.checked_sub(FIRST_BUTTON).map(usize::from) {
+            Some(i) if i < self.buttons.len() => i,
+            _ => self.cancel,
+        }
+    }
+
+    /// The box as a screenshot view: on Windows the task dialog, shown,
+    /// captured and closed; elsewhere the FLTK window.
+    pub fn view(&self) -> crate::goldens::View {
+        #[cfg(windows)]
+        {
+            let dialog = self.task_dialog();
+            let close = FIRST_BUTTON + self.cancel as u16;
+            crate::goldens::View::image(move || crate::native::capture_task_dialog(&dialog, close))
+        }
+        #[cfg(not(windows))]
+        {
+            crate::goldens::View::Fltk(self.build().0)
+        }
+    }
+
+    /// Shows the box centred on `parent` and waits for an answer.
+    #[cfg(not(windows))]
     pub fn run(&self, parent: Option<&dyn WindowExt>) -> usize {
         let (mut win, answer) = self.build();
         center_on(&mut win, parent);

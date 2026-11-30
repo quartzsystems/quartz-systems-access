@@ -30,7 +30,7 @@ use qsa_config::KeyMap;
 use qsa_config::settings::{ColorMap, ScreenSize};
 use qsa_config::system::CaCertificate;
 use qsa_config::{AddressLookup, Settings, System, Systems};
-use qsa_ui::goldens::Goldens;
+use qsa_ui::goldens::{Goldens, View};
 use qsaccess::app::{AppState, Shared};
 use qsaccess::session::start::StartOptions;
 use qsaccess::session::window::{Conn, SessionWindow};
@@ -219,10 +219,10 @@ fn macro_step() -> Window {
 }
 
 /// QAD0030 for a settings file with a long path, which must wrap.
-fn long_path_message() -> Window {
+fn long_path_message() -> View {
     let p = r"C:\Users\someone\AppData\Local\Temp\claude\c--Users-someone-Documents-GitHub-example\e77d43e6-eac0-4c01-9379-4ad509a246ef\scratchpad\e2e\cfg\settings.toml";
     let m = qsa_msg::message(qsa_msg::id::SETTINGS_UNREADABLE, &[p, "expected `]`"]);
-    qsa_ui::msgdetails::message_box(&m).build().0
+    qsa_ui::msgdetails::message_box(&m).view()
 }
 
 /// Verify Connection for sys1 after a run: Telnet's TLS certificate not
@@ -268,16 +268,14 @@ fn verify(state: &Shared) -> Window {
 }
 
 /// A refusal from the system's password validation program, as sent.
-fn system_message() -> Window {
+fn system_message() -> View {
     let m = qsa_ui::msgdetails::SystemMessage {
         id: "CPF22C6",
         severity: 40,
         text: "Password validation program PWDVLDPGM in QGPL rejected the new password.",
         help: "",
     };
-    qsa_ui::msgdetails::system_message_box(None, &m, &["OK"])
-        .build()
-        .0
+    qsa_ui::msgdetails::system_message_box(None, &m, &["OK"]).view()
 }
 
 /// A printer session on sys1.example.net, device QSAPRT01.
@@ -438,7 +436,7 @@ fn output_queues(state: &Shared) -> Window {
     w.window.clone()
 }
 
-fn printer_output_views(state: &Shared) -> Vec<(String, Window)> {
+fn printer_output_views(state: &Shared) -> Vec<(String, View)> {
     use qap_client::proto::ops::spool::SpoolStatus;
     use qsaccess::splf::{dialogs, model};
     let bobs: Vec<_> = spooled_files()
@@ -509,57 +507,65 @@ fn printer_output_views(state: &Shared) -> Vec<(String, Window)> {
     vec![
         (
             "printer-output".to_owned(),
-            printer_output(state, model::Filter::default(), first, total),
+            printer_output(state, model::Filter::default(), first, total).into(),
         ),
         (
             "printer-output-held".to_owned(),
-            printer_output(state, held_filter, held, 1),
+            printer_output(state, held_filter, held, 1).into(),
         ),
         (
             "printer-output-empty".to_owned(),
-            printer_output(state, empty_filter, Vec::new(), 0),
+            printer_output(state, empty_filter, Vec::new(), 0).into(),
         ),
-        ("printer-output-live".to_owned(), {
-            use qsaccess::splf::PrinterOutput;
-            let st = state.borrow();
-            let sys = st.systems.get("sys1.example.net").expect("fixture system");
-            let p = PrinterOutput::build(sys, &st.settings.printer_output);
-            let first: Vec<_> = bobs.iter().take(25).cloned().collect();
-            p.show_files(&model::Filter::default(), first, total, &model::utc_time);
-            p.show_live(qap_client::proto::ops::spool::SpoolTarget::User {
-                profile: "*CURRENT".into(),
-            });
-            p.window().clone()
-        }),
+        (
+            "printer-output-live".to_owned(),
+            {
+                use qsaccess::splf::PrinterOutput;
+                let st = state.borrow();
+                let sys = st.systems.get("sys1.example.net").expect("fixture system");
+                let p = PrinterOutput::build(sys, &st.settings.printer_output);
+                let first: Vec<_> = bobs.iter().take(25).cloned().collect();
+                p.show_files(&model::Filter::default(), first, total, &model::utc_time);
+                p.show_live(qap_client::proto::ops::spool::SpoolTarget::User {
+                    profile: "*CURRENT".into(),
+                });
+                p.window().clone()
+            }
+            .into(),
+        ),
         (
             "printer-output-hold".to_owned(),
-            dialogs::hold_box(&picked).build().0,
+            dialogs::hold_box(&picked).view(),
         ),
         (
             "printer-output-move".to_owned(),
-            dialogs::build_move(&picked[..1], &queues, "QGPL/QPRINT").window,
+            dialogs::build_move(&picked[..1], &queues, "QGPL/QPRINT")
+                .window
+                .into(),
         ),
         (
             "printer-output-delete".to_owned(),
-            dialogs::build_delete(&picked).window,
+            dialogs::build_delete(&picked).window.into(),
         ),
         (
             "printer-output-properties".to_owned(),
-            dialogs::build_properties(&spooled("QSYSPRT"), &model::utc_time).0,
+            dialogs::build_properties(&spooled("QSYSPRT"), &model::utc_time)
+                .0
+                .into(),
         ),
         (
             "printer-output-summary".to_owned(),
-            dialogs::build_summary(&done).window,
+            dialogs::build_summary(&done).window.into(),
         ),
-        ("output-queues".to_owned(), output_queues(state)),
-        ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "")),
+        ("output-queues".to_owned(), output_queues(state).into()),
+        ("viewer".to_owned(), viewer(state, "QSYSPRT", 0, "").into()),
         (
             "viewer-landscape".to_owned(),
-            viewer(state, "LANDSCAPE", 1, ""),
+            viewer(state, "LANDSCAPE", 1, "").into(),
         ),
         (
             "viewer-find".to_owned(),
-            viewer(state, "QPJOBLOG", 0, "TEST0"),
+            viewer(state, "QPJOBLOG", 0, "TEST0").into(),
         ),
     ]
 }
@@ -628,7 +634,7 @@ fn messages_window(
     win
 }
 
-fn messages_views(state: &Shared) -> Vec<(String, Window)> {
+fn messages_views(state: &Shared) -> Vec<(String, View)> {
     use qap_client::proto::ops::messages::{MessageType, Queue};
     use qap_client::proto::types::ObjectName;
     let own = queued_messages("QUSRSYS", "BOB");
@@ -653,11 +659,11 @@ fn messages_views(state: &Shared) -> Vec<(String, Window)> {
     vec![
         (
             "messages".to_owned(),
-            messages_window(state, &Queue::Own, &own, 0, None),
+            messages_window(state, &Queue::Own, &own, 0, None).into(),
         ),
         (
             "messages-operator".to_owned(),
-            messages_window(state, &Queue::SystemOperator, &operator, 0, None),
+            messages_window(state, &Queue::SystemOperator, &operator, 0, None).into(),
         ),
         (
             "messages-operator-inquiries".to_owned(),
@@ -667,33 +673,41 @@ fn messages_views(state: &Shared) -> Vec<(String, Window)> {
                 &operator,
                 100,
                 Some(first_inquiry - 100),
-            ),
+            )
+            .into(),
         ),
         (
             "messages-empty".to_owned(),
-            messages_window(state, &team, &[], 0, None),
+            messages_window(state, &team, &[], 0, None).into(),
         ),
         (
             "messages-detail".to_owned(),
-            messages_window(state, &Queue::Own, &own, 0, cpa5305),
+            messages_window(state, &Queue::Own, &own, 0, cpa5305).into(),
         ),
         (
             "messages-invalid-reply".to_owned(),
-            qsa_ui::msgdetails::system_message_box(None, &invalid, &["OK"])
-                .build()
-                .0,
+            qsa_ui::msgdetails::system_message_box(None, &invalid, &["OK"]).view(),
         ),
         (
             "messages-remove-unanswered".to_owned(),
-            qsaccess::messages::remove_waiting_box(1, 3).build().0,
+            qsaccess::messages::remove_waiting_box(1, 3).view(),
         ),
-        ("send-message".to_owned(), send_message(state, 0)),
-        ("send-message-waiting".to_owned(), send_message(state, 1)),
-        ("send-message-reply".to_owned(), send_message(state, 2)),
-        ("message-arrived".to_owned(), message_arrived(&operator, 1)),
+        ("send-message".to_owned(), send_message(state, 0).into()),
+        (
+            "send-message-waiting".to_owned(),
+            send_message(state, 1).into(),
+        ),
+        (
+            "send-message-reply".to_owned(),
+            send_message(state, 2).into(),
+        ),
+        (
+            "message-arrived".to_owned(),
+            message_arrived(&operator, 1).into(),
+        ),
         (
             "message-arrived-several".to_owned(),
-            message_arrived(&operator, 3),
+            message_arrived(&operator, 3).into(),
         ),
         (
             "messages-options".to_owned(),
@@ -706,7 +720,8 @@ fn messages_views(state: &Shared) -> Vec<(String, Window)> {
                 },
                 true,
             )
-            .window,
+            .window
+            .into(),
         ),
         (
             "messages-options-not-authorized".to_owned(),
@@ -716,11 +731,12 @@ fn messages_views(state: &Shared) -> Vec<(String, Window)> {
                 qsa_config::settings::MessageOptions::default(),
                 false,
             )
-            .window,
+            .window
+            .into(),
         ),
         (
             "main-messages-waiting".to_owned(),
-            main_messages_waiting(state),
+            main_messages_waiting(state).into(),
         ),
     ]
 }
@@ -836,7 +852,7 @@ fn run_command_results() -> Window {
 /// Run SQL: empty; with two result tabs; with an error; with a result cut
 /// short by a cancel; under a commit level with Commit and Rollback; and the
 /// uncommitted-changes prompt.
-fn run_sql_views() -> Vec<(String, Window)> {
+fn run_sql_views() -> Vec<(String, View)> {
     use qap_client::proto::ops::sql::{Column, CommitLevel, SetOptions, SqlValue};
     use qsaccess::runsql::RunSql;
     use qsaccess::runsql::worker::{Detail, Line, Standing};
@@ -951,7 +967,8 @@ fn run_sql_views() -> Vec<(String, Window)> {
         "run-sql".to_owned(),
         RunSql::build(&sys, Some(&job), "", &[], &[], &none, false)
             .window()
-            .clone(),
+            .clone()
+            .into(),
     ));
     out.push((
         "run-sql-results".to_owned(),
@@ -971,7 +988,8 @@ fn run_sql_views() -> Vec<(String, Window)> {
             false,
         )
         .window()
-        .clone(),
+        .clone()
+        .into(),
     ));
     let mut failed = ok(1, 1, "Token SELEKT was not valid.", None);
     failed.failed = true;
@@ -992,7 +1010,7 @@ fn run_sql_views() -> Vec<(String, Window)> {
         "SQL0104: Token SELEKT was not valid.",
         qsa_ui::Status::Error,
     );
-    out.push(("run-sql-error".to_owned(), error.window().clone()));
+    out.push(("run-sql-error".to_owned(), error.window().clone().into()));
     let mut cancelled = ok(1, 1, "Processing of the SQL statement ended.", None);
     cancelled.id = "SQL0952".into();
     cancelled.sqlstate = "57014".into();
@@ -1014,7 +1032,10 @@ fn run_sql_views() -> Vec<(String, Window)> {
         &qsa_msg::message(qsa_msg::id::RESULT_INCOMPLETE, &["cancelled"]).to_string(),
         qsa_ui::Status::Error,
     );
-    out.push(("run-sql-incomplete".to_owned(), incomplete.window().clone()));
+    out.push((
+        "run-sql-incomplete".to_owned(),
+        incomplete.window().clone().into(),
+    ));
     let mut changed = ok(1, 1, "1 rows changed.", Some(1));
     changed.id = "QAD7020".into();
     let committed = SetOptions {
@@ -1034,7 +1055,8 @@ fn run_sql_views() -> Vec<(String, Window)> {
             true,
         )
         .window()
-        .clone(),
+        .clone()
+        .into(),
     ));
     out.push((
         "run-sql-uncommitted".to_owned(),
@@ -1045,8 +1067,7 @@ fn run_sql_views() -> Vec<(String, Window)> {
             ),
             &["Commit", "Roll Back", "Cancel"],
         )
-        .build()
-        .0,
+        .view(),
     ));
     out
 }
@@ -1078,7 +1099,7 @@ fn asset_columns() -> Vec<qap_client::proto::ops::sql::Column> {
 
 /// Data Transfer from the system: each page, the fixed-width widths, the
 /// progress dialog and the summary.
-fn download_views() -> Vec<(String, Window)> {
+fn download_views() -> Vec<(String, View)> {
     use qsa_transfer::{Download, FileOptions, Format, Source};
     use qsaccess::transfer::download::DownloadWindow;
     let sys = System::new("sys1.example.net");
@@ -1097,7 +1118,10 @@ fn download_views() -> Vec<(String, Window)> {
     for (i, page) in ["source", "columns", "output"].iter().enumerate() {
         let w = DownloadWindow::build(&sys, &d, &asset_columns());
         w.w.tabs.clone().select(i);
-        out.push((format!("transfer-download-{page}"), w.w.window.clone()));
+        out.push((
+            format!("transfer-download-{page}"),
+            w.w.window.clone().into(),
+        ));
     }
     let fixed = Download {
         options: FileOptions {
@@ -1109,7 +1133,10 @@ fn download_views() -> Vec<(String, Window)> {
     };
     let w = DownloadWindow::build(&sys, &fixed, &asset_columns());
     w.w.tabs.clone().select(2);
-    out.push(("transfer-download-fixed".to_owned(), w.w.window.clone()));
+    out.push((
+        "transfer-download-fixed".to_owned(),
+        w.w.window.clone().into(),
+    ));
     let query = Download {
         source: Source::Query {
             sql: "SELECT ASSET_TAG, COST\n  FROM HLINV.ASSETS\n WHERE COST > 1500".into(),
@@ -1118,29 +1145,31 @@ fn download_views() -> Vec<(String, Window)> {
         ..d
     };
     let w = DownloadWindow::build(&sys, &query, &asset_columns());
-    out.push(("transfer-download-query".to_owned(), w.w.window.clone()));
+    out.push((
+        "transfer-download-query".to_owned(),
+        w.w.window.clone().into(),
+    ));
     let mut p = qsaccess::transfer::progress_dialog("assets.csv");
     p.rows
         .set_label(&qsaccess::transfer::progress_text(qsa_transfer::Progress {
             rows: 1500,
             elapsed: std::time::Duration::from_millis(2500),
         }));
-    out.push(("transfer-progress".to_owned(), p.window));
+    out.push(("transfer-progress".to_owned(), p.window.into()));
     out.push((
         "transfer-summary".to_owned(),
         qsa_ui::msgdetails::ask_message_box(
             &qsaccess::transfer::complete("assets.csv", 12, std::time::Duration::from_millis(400)),
             &["OK"],
         )
-        .build()
-        .0,
+        .view(),
     ));
     out
 }
 
 /// Data Transfer to the system: each page, the mapping grid with a value
 /// that does not fit, and the prompt to upload without commitment control.
-fn upload_views() -> Vec<(String, Window)> {
+fn upload_views() -> Vec<(String, View)> {
     use qsa_transfer::reader::{Row, Sheet, Value};
     use qsa_transfer::{Commit, Map, Mode, SourceColumn, Upload};
     use qsaccess::transfer::upload::UploadWindow;
@@ -1221,7 +1250,7 @@ fn upload_views() -> Vec<(String, Window)> {
     for (i, page) in ["input", "target", "mapping", "commit"].iter().enumerate() {
         let w = UploadWindow::build(&sys, &u, &asset_columns(), preview.clone());
         w.w.tabs.clone().select(i);
-        out.push((format!("transfer-upload-{page}"), w.w.window.clone()));
+        out.push((format!("transfer-upload-{page}"), w.w.window.clone().into()));
     }
     out.push((
         "transfer-no-commitment-control".to_owned(),
@@ -1238,14 +1267,13 @@ fn upload_views() -> Vec<(String, Window)> {
             },
             &["Upload Without Commitment Control", "Cancel"],
         )
-        .build()
-        .0,
+        .view(),
     ));
     out
 }
 
 /// Schemas: the tree of schemas, and a table's columns.
-fn schemas_views() -> Vec<(String, Window)> {
+fn schemas_views() -> Vec<(String, View)> {
     use qap_client::proto::ops::sql::{Table, TableKind};
     use qsaccess::schemas::Schemas;
     let sys = System::new("sys1.example.net");
@@ -1270,15 +1298,18 @@ fn schemas_views() -> Vec<(String, Window)> {
     let cols = asset_columns();
     let columns = Schemas::build(&sys, &schemas, Some((&assets, &cols)));
     vec![
-        ("schemas".to_owned(), tree.w.window.clone()),
-        ("schemas-columns".to_owned(), columns.w.window.clone()),
+        ("schemas".to_owned(), tree.w.window.clone().into()),
+        (
+            "schemas-columns".to_owned(),
+            columns.w.window.clone().into(),
+        ),
     ]
 }
 
 /// The Integrated File System window's views: a home folder with links
 /// (one broken, in red), a large folder's first page, a folder the profile
 /// may not read, and the two delete confirmations.
-fn ifs_views() -> Vec<(String, Window)> {
+fn ifs_views() -> Vec<(String, View)> {
     use qap_client::proto::ops::ifs::EntryKind::{Directory, File, Symlink};
     use qsaccess::ifs::model::{Row, Target};
     use qsaccess::ifs::{Ifs, entry};
@@ -1370,8 +1401,7 @@ fn ifs_views() -> Vec<(String, Window)> {
         qsa_ui::MessageBox::new("Confirm Delete", text)
             .glyph(qsa_ui::Glyph::Cross)
             .buttons(&["Delete", "Cancel"], 1, 1)
-            .build()
-            .0
+            .view()
     };
     // The transfer queue: one running, then failed, then all finished.
     use qap_client::ifs::Progress;
@@ -1441,29 +1471,40 @@ fn ifs_views() -> Vec<(String, Window)> {
         folder: "C:\\Users\\bob\\Downloads".into(),
         keep_both: true,
     })
-    .build()
-    .0;
+    .view();
     vec![
-        ("ifs-home".to_owned(), home_view.w.window.clone()),
-        ("ifs-large-folder".to_owned(), large.w.window.clone()),
-        ("ifs-unauthorized".to_owned(), private.w.window.clone()),
-        ("ifs-broken-link".to_owned(), broken.w.window.clone()),
+        ("ifs-home".to_owned(), home_view.w.window.clone().into()),
+        ("ifs-large-folder".to_owned(), large.w.window.clone().into()),
+        (
+            "ifs-unauthorized".to_owned(),
+            private.w.window.clone().into(),
+        ),
+        ("ifs-broken-link".to_owned(), broken.w.window.clone().into()),
         ("ifs-delete-files".to_owned(), confirm(&files)),
         ("ifs-delete-folder".to_owned(), confirm(&folder)),
-        ("ifs-transfers-running".to_owned(), running.w.window.clone()),
-        ("ifs-transfers-failed".to_owned(), failed.w.window.clone()),
+        (
+            "ifs-transfers-running".to_owned(),
+            running.w.window.clone().into(),
+        ),
+        (
+            "ifs-transfers-failed".to_owned(),
+            failed.w.window.clone().into(),
+        ),
         (
             "ifs-transfers-finished".to_owned(),
-            finished.w.window.clone(),
+            finished.w.window.clone().into(),
         ),
-        ("ifs-transfer-options".to_owned(), options.window.clone()),
+        (
+            "ifs-transfer-options".to_owned(),
+            options.window.clone().into(),
+        ),
         ("ifs-existing-file".to_owned(), exists),
     ]
 }
 
 /// The editor: a text file, a binary one read-only, and the prompt for a
 /// file changed on the system.
-fn ifs_editor_views() -> Vec<(String, Window)> {
+fn ifs_editor_views() -> Vec<(String, View)> {
     use qap_client::proto::ops::ifs::EntryKind::File;
     use qsaccess::ifs::editor::{Editor, changed_prompt};
     use qsaccess::ifs::entry;
@@ -1508,14 +1549,14 @@ fn ifs_editor_views() -> Vec<(String, Window)> {
         d.window().clone()
     };
     vec![
-        ("ifs-properties".to_owned(), props(&file)),
-        ("ifs-properties-link".to_owned(), props(&link)),
-        ("ifs-editor".to_owned(), normal.window.clone()),
-        ("ifs-editor-read-only".to_owned(), read_only.window.clone()),
+        ("ifs-properties".to_owned(), props(&file).into()),
+        ("ifs-properties-link".to_owned(), props(&link).into()),
+        ("ifs-editor".to_owned(), normal.window.clone().into()),
         (
-            "ifs-editor-changed".to_owned(),
-            changed_prompt(&m).build().0,
+            "ifs-editor-read-only".to_owned(),
+            read_only.window.clone().into(),
         ),
+        ("ifs-editor-changed".to_owned(), changed_prompt(&m).view()),
     ]
 }
 
@@ -1539,35 +1580,44 @@ fn node(f: &qsaccess::prompt::form::Form, kwd: &str, nth: Option<usize>) -> u16 
 }
 
 /// The Prompt views: (name, window).
-fn prompt_views() -> Vec<(String, Window)> {
+fn prompt_views() -> Vec<(String, View)> {
     use qsaccess::prompt;
     let mut out = Vec::new();
     let f = prompt_form("CRTLIB");
-    out.push(("prompt-simple".to_owned(), prompt::build(&f, false).window));
+    out.push((
+        "prompt-simple".to_owned(),
+        prompt::build(&f, false).window.into(),
+    ));
 
     let mut f = prompt_form("DSPOBJD");
     f.set(node(&f, "OBJ", Some(0)), 0, "ORDERS");
     f.set(node(&f, "OBJ", Some(1)), 0, "QGPL");
     out.push((
         "prompt-qualifiers".to_owned(),
-        prompt::build(&f, false).window,
+        prompt::build(&f, false).window.into(),
     ));
 
     let ty = node(&f, "OBJTYPE", None);
     f.set(ty, 0, "*FILE");
     f.add_entry(ty);
     f.set(ty, 1, "*PGM");
-    out.push(("prompt-list".to_owned(), prompt::build(&f, false).window));
+    out.push((
+        "prompt-list".to_owned(),
+        prompt::build(&f, false).window.into(),
+    ));
 
     let mut f = prompt_form("CRTPF");
     f.set(node(&f, "FILE", Some(0)), 0, "ORDERS");
     out.push((
         "prompt-additional".to_owned(),
-        prompt::build(&f, true).window,
+        prompt::build(&f, true).window.into(),
     ));
     f.set(node(&f, "SIZE", Some(0)), 0, "20000");
     f.set(node(&f, "SIZE", Some(2)), 0, "10");
-    out.push(("prompt-elements".to_owned(), prompt::build(&f, true).window));
+    out.push((
+        "prompt-elements".to_owned(),
+        prompt::build(&f, true).window.into(),
+    ));
 
     let f = prompt_form("DSPOBJD");
     out.push((
@@ -1579,14 +1629,13 @@ fn prompt_views() -> Vec<(String, Window)> {
                 sent("CPF0006", 30, "Errors occurred in command."),
             ],
         )
-        .window,
+        .window
+        .into(),
     ));
     let lib = node(&f, "OBJ", Some(1));
     out.push((
         "prompt-help".to_owned(),
-        prompt::help_box("Help - OBJ", &prompt::node_help(&f, lib))
-            .build()
-            .0,
+        prompt::help_box("Help - OBJ", &prompt::node_help(&f, lib)).view(),
     ));
     out
 }
@@ -1594,7 +1643,7 @@ fn prompt_views() -> Vec<(String, Window)> {
 /// Certificate Management on 2026-11-01: its list (one certificate
 /// expired, one with 21 days left), the This computer tab, View, Import's
 /// choice of systems and the confirmation Remove asks for.
-fn certs_views() -> Vec<(String, Window)> {
+fn certs_views() -> Vec<(String, View)> {
     use qsaccess::certs::model::{Certificate, Entry, What};
     use qsaccess::certs::{self, SystemsDialog, sample};
     // 2026-11-01 12:00:00 UTC.
@@ -1665,19 +1714,21 @@ fn certs_views() -> Vec<(String, Window)> {
         what: What::Certificate(root),
         systems: names(&["10.1.1.7", "dev.example.net", "sys1.example.net"]),
     })
-    .build()
-    .0;
+    .view();
     vec![
-        ("certificate-management".to_owned(), list.window.clone()),
+        (
+            "certificate-management".to_owned(),
+            list.window.clone().into(),
+        ),
         (
             "certificate-management-this-computer".to_owned(),
-            computer.window.clone(),
+            computer.window.clone().into(),
         ),
-        ("certificate-view".to_owned(), view),
-        ("certificate-view-expired".to_owned(), view_expired),
+        ("certificate-view".to_owned(), view.into()),
+        ("certificate-view-expired".to_owned(), view_expired.into()),
         (
             "certificate-import-systems".to_owned(),
-            import.window.clone(),
+            import.window.clone().into(),
         ),
         ("certificate-remove".to_owned(), remove),
     ]
@@ -1685,7 +1736,7 @@ fn certs_views() -> Vec<(String, Window)> {
 
 /// Help: Contents with the first topic, Search with what it found, and a
 /// topic with a table.
-fn help_views() -> Vec<(String, Window)> {
+fn help_views() -> Vec<(String, View)> {
     use qsaccess::help::{self, topic};
     let contents = help::build();
     let search = help::build();
@@ -1694,19 +1745,19 @@ fn help_views() -> Vec<(String, Window)> {
     let table = help::build();
     table.go(topic::KEYBOARD_REFERENCE, None);
     vec![
-        ("help-contents".to_owned(), contents.window.clone()),
-        ("help-search".to_owned(), search.window.clone()),
-        ("help-topic-table".to_owned(), table.window.clone()),
+        ("help-contents".to_owned(), contents.window.clone().into()),
+        ("help-search".to_owned(), search.window.clone().into()),
+        ("help-topic-table".to_owned(), table.window.clone().into()),
     ]
 }
 
-fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, Window)> {
+fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View)> {
     let mut out = Vec::new();
     let (ui, _rx) = mainwin::build(state.clone());
-    out.push(("main".to_owned(), ui.window.clone()));
+    out.push(("main".to_owned(), ui.window.clone().into()));
     out.push((
         "system-configurations".to_owned(),
-        sysconfig::build(state).window,
+        sysconfig::build(state).window.into(),
     ));
     let sys = state
         .borrow()
@@ -1720,40 +1771,47 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, Wind
     {
         let (mut d, _form) = properties::build("System Properties - dev.example.net", &sys);
         d.tabs().select(i);
-        out.push((format!("properties-{tab}"), d.window().clone()));
+        out.push((format!("properties-{tab}"), d.window().clone().into()));
     }
     out.push((
         "start-5250".to_owned(),
-        start::build(state, Some("sys1.example.net")).window,
+        start::build(state, Some("sys1.example.net")).window.into(),
     ));
-    out.push(("session".to_owned(), session(state, false, keep)));
-    out.push(("session-keypad".to_owned(), session(state, true, keep)));
+    out.push(("session".to_owned(), session(state, false, keep).into()));
+    out.push((
+        "session-keypad".to_owned(),
+        session(state, true, keep).into(),
+    ));
     out.push((
         "keyboard-map".to_owned(),
-        keymapdlg::build("Keyboard Map - sys1.example.net", &KeyMap::defaults()).window,
+        keymapdlg::build("Keyboard Map - sys1.example.net", &KeyMap::defaults())
+            .window
+            .into(),
     ));
-    out.push(("certificate".to_owned(), certificate()));
+    out.push(("certificate".to_owned(), certificate().into()));
     out.push(("message-long-path".to_owned(), long_path_message()));
-    out.push(("session-manager".to_owned(), session_manager(state)));
+    out.push(("session-manager".to_owned(), session_manager(state).into()));
     out.push((
         "session-properties-general".to_owned(),
-        session_properties(state, 0),
+        session_properties(state, 0).into(),
     ));
     out.push((
         "session-properties-hotspots".to_owned(),
-        session_properties(state, 1),
+        session_properties(state, 1).into(),
     ));
     out.push((
         "session-properties-auto-sign-on".to_owned(),
-        session_properties_with(state, 0, true, true),
+        session_properties_with(state, 0, true, true).into(),
     ));
     out.push((
         "session-properties-auto-sign-on-disabled".to_owned(),
-        session_properties_with(state, 0, false, true),
+        session_properties_with(state, 0, false, true).into(),
     ));
     out.push((
         "keyboard-map-loaded".to_owned(),
-        keymapdlg::build("Keyboard Map - sys1.example.net", &loaded_keymap()).window,
+        keymapdlg::build("Keyboard Map - sys1.example.net", &loaded_keymap())
+            .window
+            .into(),
     ));
     out.push((
         "load-keyboard-map".to_owned(),
@@ -1764,44 +1822,54 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, Wind
                 ("Development".to_owned(), "dev.example.net".to_owned()),
             ],
         )
-        .window,
+        .window
+        .into(),
     ));
     out.push((
         "start-5250-printer".to_owned(),
-        qsaccess::printer::start::build(state, Some("sys1.example.net")).window,
+        qsaccess::printer::start::build(state, Some("sys1.example.net"))
+            .window
+            .into(),
     ));
-    out.push(("printer-session".to_owned(), printer_session(state)));
+    out.push(("printer-session".to_owned(), printer_session(state).into()));
     out.push((
         "printer-settings".to_owned(),
-        qsaccess::printer::settings::build(&printer_file(state)).window,
+        qsaccess::printer::settings::build(&printer_file(state))
+            .window
+            .into(),
     ));
-    out.push(("macro-editor".to_owned(), macro_editor()));
-    out.push(("macro-step".to_owned(), macro_step()));
+    out.push(("macro-editor".to_owned(), macro_editor().into()));
+    out.push(("macro-step".to_owned(), macro_step().into()));
     out.push((
         "macro-unsaved".to_owned(),
-        qsaccess::macros::editor::unsaved_box("Sign on and WRKACTJOB")
-            .build()
-            .0,
+        qsaccess::macros::editor::unsaved_box("Sign on and WRKACTJOB").view(),
     ));
     out.push((
         "sign-on".to_owned(),
         qsaccess::signon::build("sys1.example.net", "QSECOFR")
             .0
-            .window,
+            .window
+            .into(),
     ));
     out.push((
         "change-password".to_owned(),
         qsaccess::chgpwd::build("sys1.example.net", "QSECOFR", true)
             .0
-            .window,
+            .window
+            .into(),
     ));
     out.push(("message-system".to_owned(), system_message()));
-    out.push(("verify-connection".to_owned(), verify(state)));
+    out.push(("verify-connection".to_owned(), verify(state).into()));
     out.push((
         "run-command".to_owned(),
-        qsaccess::runcmd::build("sys1.example.net", "", None, &[], None).window,
+        qsaccess::runcmd::build("sys1.example.net", "", None, &[], None)
+            .window
+            .into(),
     ));
-    out.push(("run-command-results".to_owned(), run_command_results()));
+    out.push((
+        "run-command-results".to_owned(),
+        run_command_results().into(),
+    ));
     out.extend(run_sql_views());
     out.extend(download_views());
     out.extend(upload_views());
@@ -1819,8 +1887,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, Wind
             &qsaccess::qap::expiry_message("QATEST", "sys1.example.net", 3),
             &["Change Password...", "Close"],
         )
-        .build()
-        .0,
+        .view(),
     ));
     out.push((
         "run-macro".to_owned(),
@@ -1832,7 +1899,8 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, Wind
             ],
         )
         .0
-        .window,
+        .window
+        .into(),
     ));
     out
 }

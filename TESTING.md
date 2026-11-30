@@ -337,6 +337,13 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 - `run-sql`, `run-sql-results`, `run-sql-error`, `run-sql-commit`,
   `run-sql-uncommitted`, `run-sql-incomplete`: the options row has Run All
   beside Run, and no Clear Results button.
+- Windows only: `message-long-path`, `message-system`, `printer-output-hold`,
+  `messages-invalid-reply`, `messages-remove-unanswered`,
+  `run-sql-uncommitted`, `transfer-summary`, `transfer-no-commitment-control`,
+  `ifs-delete-files`, `ifs-delete-folder`, `ifs-existing-file`,
+  `ifs-editor-changed`, `prompt-help`, `certificate-remove`, `macro-unsaved`,
+  `password-expiry`: a message box is the system's task dialog, captured with
+  its frame (`qsa_ui::goldens::View::Image`).
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

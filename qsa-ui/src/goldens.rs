@@ -153,6 +153,28 @@ fn env_num(name: &str, default: u32) -> u32 {
         .unwrap_or(default)
 }
 
+/// A view to check: an FLTK window, rendered off the screen ([`render`]),
+/// or a native window's picture, taken by the view itself (on Windows, the
+/// windows built from the common controls: `qsa_win32::capture` gives the
+/// window with its frame, as the desktop shows it).
+pub enum View {
+    Fltk(Window),
+    Image(Box<dyn FnOnce() -> Rgb>),
+}
+
+impl From<Window> for View {
+    fn from(w: Window) -> View {
+        View::Fltk(w)
+    }
+}
+
+impl View {
+    /// A native view: `take` shows the window, captures it and closes it.
+    pub fn image(take: impl FnOnce() -> Rgb + 'static) -> View {
+        View::Image(Box::new(take))
+    }
+}
+
 /// A screenshot run for one crate.
 pub struct Goldens {
     goldens: PathBuf,
@@ -208,8 +230,11 @@ impl Goldens {
     }
 
     /// Renders one view and compares it with its golden (or blesses it).
-    pub fn check(&mut self, name: &str, win: Window) {
-        let img = render(win);
+    pub fn check(&mut self, name: &str, view: impl Into<View>) {
+        let img = match view.into() {
+            View::Fltk(win) => render(win),
+            View::Image(take) => take(),
+        };
         let file = format!("{name}.png");
         if let Err(e) = snapshot::write_png(&self.out.join(&file), &img) {
             println!("FAILED   {name}: {}: {e}", self.out.join(&file).display());

@@ -209,7 +209,8 @@ pub fn hover_effects() -> bool {
     HOVER.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Sets the scheme, colour table, box types and fonts.
+/// Sets the scheme, colour table, box types and fonts, and on Windows joins
+/// native windows to FLTK's loop ([`crate::native`]).
 ///
 /// Call once, after `app::App::default()` and before making any widget. Further
 /// calls return the first result. Font errors are returned but are not fatal:
@@ -231,6 +232,8 @@ pub fn init() -> Result<(), String> {
         Tooltip::set_font_size(UI_SIZE);
         Tooltip::set_margin_width(5);
         Tooltip::set_margin_height(3);
+        #[cfg(windows)]
+        crate::native::install();
         fonts
     })
     .clone()
