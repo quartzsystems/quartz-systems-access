@@ -360,14 +360,7 @@ mod native {
         let fw = 110;
         let t = DialogTemplate::new(&format!("Change Password - {system}"), w, h)
             .label(MARGIN, MARGIN + 2, lw, TEXT_HEIGHT, "System:")
-            .value(
-                0xFFFF,
-                fx,
-                MARGIN + 2,
-                w - fx - MARGIN,
-                TEXT_HEIGHT,
-                &qsa_ui::native::literal(system),
-            )
+            .value(0xFFFF, fx, MARGIN + 2, w - fx - MARGIN, TEXT_HEIGHT, system)
             .label(MARGIN, 26, lw, TEXT_HEIGHT, "&User ID:");
         let t = if fixed {
             t.read_only(USER, fx, 24, fw, FIELD_HEIGHT)

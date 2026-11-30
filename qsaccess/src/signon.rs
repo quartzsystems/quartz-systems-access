@@ -296,14 +296,7 @@ mod native {
         let cancel_x = w - MARGIN - BUTTON_WIDTH;
         DialogTemplate::new(&format!("Sign On - {system}"), w, h)
             .label(MARGIN, MARGIN + 2, lw, TEXT_HEIGHT, "System:")
-            .value(
-                0xFFFF,
-                fx,
-                MARGIN + 2,
-                w - fx - MARGIN,
-                TEXT_HEIGHT,
-                &qsa_ui::native::literal(system),
-            )
+            .value(0xFFFF, fx, MARGIN + 2, w - fx - MARGIN, TEXT_HEIGHT, system)
             .label(MARGIN, 26, lw, TEXT_HEIGHT, "&User ID:")
             .edit(USER, fx, 24, 110, FIELD_HEIGHT)
             .label(MARGIN, 44, lw, TEXT_HEIGHT, "&Password:")

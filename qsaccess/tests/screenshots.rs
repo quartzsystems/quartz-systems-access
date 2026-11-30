@@ -1769,9 +1769,10 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         .iter()
         .enumerate()
     {
-        let (mut d, _form) = properties::build("System Properties - dev.example.net", &sys);
-        d.tabs().select(i);
-        out.push((format!("properties-{tab}"), d.window().clone().into()));
+        out.push((
+            format!("properties-{tab}"),
+            properties::view("System Properties - dev.example.net", &sys, i),
+        ));
     }
     out.push((
         "start-5250".to_owned(),

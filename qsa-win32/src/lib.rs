@@ -99,7 +99,7 @@ pub use listview::{Align, Cell, Column, ListView, Sort};
 pub use menu::{Accelerators, Key, Menu, MenuItem};
 pub use richedit::RichEdit;
 pub use sender::{UiReceiver, UiSender, channel};
-pub use sheet::property_sheet;
+pub use sheet::{property_sheet, property_sheet_at};
 pub use statusbar::StatusBar;
 pub use taskdialog::{
     TaskButtons, TaskDialog, TaskIcon, TaskWatcher, task_dialog, task_dialog_watched,

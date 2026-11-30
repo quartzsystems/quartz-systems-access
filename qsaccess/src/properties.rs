@@ -3,6 +3,12 @@
 // root directory of this project.
 
 //! The system properties dialog: General, Connection, Ports and Security.
+//! On Windows it is a property sheet of the common controls ([`native`]);
+//! elsewhere it is drawn with FLTK ([`build`]).
+
+#[cfg(windows)]
+#[path = "properties_win.rs"]
+mod native;
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -512,18 +518,51 @@ impl Drop for Editing {
 /// one both show and change, and a change in either shows in the other at
 /// once. The dialog's OK saves the list and Cancel drops it, as before.
 pub fn share(state: &crate::app::Shared, system: &str, form: &SystemForm) -> Editing {
+    share_list(
+        state,
+        system,
+        form.ca_list(),
+        form.refill_cas(),
+        &form.ca_changed,
+    )
+}
+
+/// [`share`] for a CA list being edited by either dialog: `list`, what
+/// redraws it, and what its own Add and Remove call after a change.
+fn share_list(
+    state: &crate::app::Shared,
+    system: &str,
+    list: Rc<RefCell<Vec<CaCertificate>>>,
+    refill: Rc<dyn Fn()>,
+    changed: &Changed,
+) -> Editing {
     let hub = state.borrow().trust.clone();
     hub.open_editor(crate::certs::Editor {
         system: system.to_owned(),
-        list: form.ca_list(),
-        refill: form.refill_cas(),
+        list,
+        refill,
     });
     let h = hub.clone();
-    form.on_ca_change(move || h.notify());
+    *changed.borrow_mut() = Some(Rc::new(move || h.notify()));
     hub.notify();
     Editing {
         hub,
         system: system.to_owned(),
+    }
+}
+
+/// The dialog for `system` open on tab `tab`, as a screenshot view: on
+/// Windows the property sheet, elsewhere the FLTK dialog.
+pub fn view(title: &str, system: &System, tab: usize) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(title, system, tab)
+    }
+    #[cfg(not(windows))]
+    {
+        let (mut d, _form) = build(title, system);
+        d.tabs().select(tab);
+        d.window().clone().into()
     }
 }
 
@@ -538,9 +577,24 @@ pub fn edit_shared(
     // A copy: the state is not held borrowed while the dialog runs.
     let systems = state.borrow().systems.clone();
     let title = format!("System Properties - {}", original.name);
-    let (d, form) = build(&title, original);
-    let _editing = share(state, &original.name, &form);
-    run_built(parent, &systems, d, form, Some(&original.name))
+    #[cfg(windows)]
+    {
+        let draft = native::Draft::new(&systems, original, Some(&original.name));
+        let _editing = share_list(
+            state,
+            &original.name,
+            draft.cas.clone(),
+            native::refill_of(&draft),
+            &draft.changed,
+        );
+        native::run(parent, &title, &draft)
+    }
+    #[cfg(not(windows))]
+    {
+        let (d, form) = build(&title, original);
+        let _editing = share(state, &original.name, &form);
+        run_built(parent, &systems, d, form, Some(&original.name))
+    }
 }
 
 fn run_form(
@@ -550,10 +604,19 @@ fn run_form(
     initial: &System,
     old_name: Option<&str>,
 ) -> Option<System> {
-    let (d, form) = build(title, initial);
-    run_built(parent, systems, d, form, old_name)
+    #[cfg(windows)]
+    {
+        let draft = native::Draft::new(systems, initial, old_name);
+        native::run(parent, title, &draft)
+    }
+    #[cfg(not(windows))]
+    {
+        let (d, form) = build(title, initial);
+        run_built(parent, systems, d, form, old_name)
+    }
 }
 
+#[cfg(not(windows))]
 fn run_built(
     parent: Option<&dyn Owner>,
     systems: &Systems,

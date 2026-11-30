@@ -37,8 +37,8 @@ use windows::Win32::UI::Controls::{
     LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVN_COLUMNCLICK, LVN_GETDISPINFOW,
     LVN_GETINFOTIPW, LVN_ITEMCHANGED, LVN_KEYDOWN, NM_CUSTOMDRAW, NM_DBLCLK, NM_RETURN, NMHDR,
     NMITEMACTIVATE, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW, NMLVGETINFOTIPW, NMLVKEYDOWN,
-    NMTBGETINFOTIPW, PROPSHEETPAGEW, PSN_APPLY, PSNRET_INVALID, PSNRET_NOERROR, TBN_GETINFOTIPW,
-    TCN_SELCHANGE,
+    NMTBGETINFOTIPW, PROPSHEETPAGEW, PSN_APPLY, PSNRET_INVALID, PSNRET_INVALID_NOCHANGEPAGE,
+    PSNRET_NOERROR, TBN_GETINFOTIPW, TCN_SELCHANGE,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -371,7 +371,9 @@ pub enum Event<'a> {
     },
     /// A page of a property sheet is asked to apply what it holds: OK or
     /// Apply was pressed. Answer [`Reply::Value`] of 1 to refuse, which
-    /// keeps the sheet open on this page.
+    /// keeps the sheet open and shows this page, or of 2 to refuse and
+    /// leave the sheet on the page it shows (after the handler chose one
+    /// with [`Hwnd::select_page`]).
     Apply,
     /// The window asks for its smallest size, in pixels.
     MinSize(&'a mut (i32, i32)),
@@ -1429,6 +1431,7 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
         }
         TCN_SELCHANGE => reply(handler.event(hwnd, Event::TabChanged { id }), 0),
         PSN_APPLY => match handler.event(hwnd, Event::Apply) {
+            Reply::Value(2) => Some(PSNRET_INVALID_NOCHANGEPAGE as isize),
             Reply::Value(value) if value != 0 => Some(PSNRET_INVALID as isize),
             _ => Some(PSNRET_NOERROR as isize),
         },

@@ -131,11 +131,11 @@ mod native {
         let tw = w - x - MARGIN;
         let mut t = DialogTemplate::new(&format!("About {PRODUCT}"), w, h)
             .icon(ICON, 9, 9)
-            .value(TITLE, x, 9, tw, 12, &qsa_ui::native::literal(PRODUCT))
+            .value(TITLE, x, 9, tw, 12, PRODUCT)
             .rule(RULE, x, 23, tw, 1);
         let mut y = 29;
         for l in super::lines() {
-            t = t.value(0xFFFF, x, y, tw, TEXT_HEIGHT, &qsa_ui::native::literal(&l));
+            t = t.value(0xFFFF, x, y, tw, TEXT_HEIGHT, &l);
             y += TEXT_HEIGHT + 2;
         }
         t.default_button(

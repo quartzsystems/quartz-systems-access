@@ -182,8 +182,73 @@ pub fn capture_modal(
     })
 }
 
-/// `text` for a dialog's static text: a `&` shows as itself instead of
-/// marking a mnemonic.
+/// `text` for a dialog's label (`DialogTemplate::label`, whose `&` marks a
+/// mnemonic): a `&` shows as itself. Values (`DialogTemplate::value`) take
+/// text as it is.
 pub fn literal(text: &str) -> String {
     text.replace('&', "&&")
+}
+
+/// A page of a property sheet: its tab's title, its template and its
+/// handler.
+pub type Page = (
+    String,
+    qsa_win32::DialogTemplate,
+    std::rc::Rc<dyn qsa_win32::Handler>,
+);
+
+/// Shows a property sheet owned by `parent`, open on page `start`, and
+/// returns whether it closed with OK (or had something applied).
+pub fn sheet(parent: Option<&dyn Owner>, title: &str, pages: Vec<Page>, start: usize) -> bool {
+    let r = qsa_win32::property_sheet_at(owner(parent), title, pages, start);
+    after_modal();
+    r
+}
+
+/// A page's handler that captures the whole sheet once it has drawn, and
+/// cancels it.
+struct CapturingPage {
+    inner: std::rc::Rc<dyn qsa_win32::Handler>,
+    picture: std::rc::Rc<std::cell::RefCell<Option<qsa_win32::Image>>>,
+}
+
+impl qsa_win32::Handler for CapturingPage {
+    fn event(&self, page: qsa_win32::Hwnd, event: qsa_win32::Event<'_>) -> qsa_win32::Reply {
+        match event {
+            qsa_win32::Event::Timer { id: CAPTURE_TIMER } => {
+                page.kill_timer(CAPTURE_TIMER);
+                if let Some(sheet) = page.parent() {
+                    *self.picture.borrow_mut() = qsa_win32::capture(sheet);
+                    // A sheet takes closing as Cancel.
+                    sheet.close();
+                }
+                qsa_win32::Reply::Handled
+            }
+            qsa_win32::Event::InitDialog => {
+                page.set_timer(CAPTURE_TIMER, 300);
+                self.inner.event(page, qsa_win32::Event::InitDialog)
+            }
+            e => self.inner.event(page, e),
+        }
+    }
+}
+
+/// Shows a property sheet open on page `start`, captures it once it has
+/// drawn and cancels it, for a golden.
+pub fn capture_sheet(title: &str, mut pages: Vec<Page>, start: usize) -> Rgb {
+    let picture = std::rc::Rc::new(std::cell::RefCell::new(None));
+    if let Some(p) = pages.get_mut(start) {
+        p.2 = std::rc::Rc::new(CapturingPage {
+            inner: p.2.clone(),
+            picture: picture.clone(),
+        });
+    }
+    qsa_win32::property_sheet_at(None, title, pages, start);
+    after_modal();
+    let taken = picture.borrow_mut().take();
+    taken.map(|p| to_rgb(&p)).unwrap_or(Rgb {
+        w: 1,
+        h: 1,
+        px: vec![0, 0, 0],
+    })
 }

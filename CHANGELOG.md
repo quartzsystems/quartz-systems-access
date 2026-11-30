@@ -43,6 +43,10 @@ each crate's name. Breaking changes are marked **Breaking**.
   program's own messages Help opens the message's topic.
 - Windows: Sign On and Change Password are dialogs of the common controls,
   with the same fields, checks and messages; F1 opens Signing On in Help.
+- Windows: System Properties (and New System Configuration) is a property
+  sheet of the common controls with the same four pages. A value OK cannot
+  save opens the page it is on and says why in a message box; the Security
+  page stays in step with Certificate Management as before.
 - Windows: the About box is a dialog of the common controls, with the
   program's icon and the product name in the heading font over the accent
   rule.
@@ -69,8 +73,10 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Besides RustModem's: `RichEdit::set_document` (text in pieces, each bold
   or not); `Event::StaticColour` (a static control's text colour, given up
   under a high-contrast theme); `Event::Help` (F1); `Font::heading`;
-  `DialogTemplate::rule` (an owner-drawn control with no edge); a dialog
-  with no owner opens centred on the main monitor (`DS_CENTER`).
+  `DialogTemplate::rule` (an owner-drawn control with no edge);
+  `property_sheet_at` (a sheet opened on a given page); a page's Apply may
+  refuse without the sheet changing page (`Reply::Value(2)`); a dialog with
+  no owner opens centred on the main monitor (`DS_CENTER`).
 
 ### qsa-ui
 

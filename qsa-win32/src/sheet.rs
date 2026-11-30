@@ -31,6 +31,16 @@ pub fn property_sheet(
     title: &str,
     pages: Vec<(String, DialogTemplate, Rc<dyn Handler>)>,
 ) -> bool {
+    property_sheet_at(owner, title, pages, 0)
+}
+
+/// As [`property_sheet`], opening on the page with index `start`.
+pub fn property_sheet_at(
+    owner: Option<Hwnd>,
+    title: &str,
+    pages: Vec<(String, DialogTemplate, Rc<dyn Handler>)>,
+    start: usize,
+) -> bool {
     let title = wide(title);
     // Everything the page descriptions point at lives here until the
     // sheet has closed: the tab titles, the templates, and the handlers.
@@ -71,6 +81,7 @@ pub fn property_sheet(
         nPages: described.len() as u32,
         ..PROPSHEETHEADERW_V2::default()
     };
+    header.Anonymous2.nStartPage = start.min(described.len().saturating_sub(1)) as u32;
     header.Anonymous3.ppsp = described.as_mut_ptr();
     // SAFETY: the header and the pages are whole structures with their
     // sizes filled in; every pointer in them is to something above that
