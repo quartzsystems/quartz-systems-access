@@ -12,6 +12,9 @@
 //!   dialog and Cancel, and ends with a summary (`QAD7030`, `QAD7031`,
 //!   `QAD7032`).
 //! - Before QAP version 4 the windows do not open: `QAD5001`.
+//!
+//! The progress dialog and the table picker are dialogs of the common
+//! controls on Windows (`native`), FLTK's elsewhere.
 
 pub mod cli;
 pub mod download;
@@ -140,14 +143,16 @@ enum Msg<T, P> {
     Done(T),
 }
 
-/// The progress dialog's widgets, for screenshots.
+/// The FLTK progress dialog's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct ProgressDialog {
     pub window: Window,
     pub rows: Frame,
     pub cancel: fltk::button::Button,
 }
 
-/// The progress dialog for transfer `name`, not shown.
+/// The FLTK progress dialog for transfer `name`, not shown.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn progress_dialog(name: &str) -> ProgressDialog {
     let (w, h) = (380, 120);
     let mut window = Window::new(0, 0, w, h, None);
@@ -176,6 +181,52 @@ pub fn progress_dialog(name: &str) -> ProgressDialog {
         window,
         rows,
         cancel,
+    }
+}
+
+/// The progress dialog for transfer `name` showing `rows`, as a
+/// screenshot view.
+pub fn progress_view(name: &str, rows: &str) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    return native::progress_view(name, rows);
+    #[cfg(not(windows))]
+    {
+        let mut d = progress_dialog(name);
+        d.rows.set_label(rows);
+        d.window.into()
+    }
+}
+
+/// The FLTK progress dialog shown, Cancel (or closing it) setting `cancel`.
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkProgress(ProgressDialog);
+
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkProgress {
+    fn show(parent: Option<&dyn Owner>, name: &str, cancel: &Arc<AtomicBool>) -> FltkProgress {
+        let mut d = progress_dialog(name);
+        let c = Arc::clone(cancel);
+        let mut rows = d.rows.clone();
+        d.cancel.set_callback(move |b| {
+            c.store(true, Ordering::SeqCst);
+            b.deactivate();
+            rows.set_label("Cancelling...");
+        });
+        let c = Arc::clone(cancel);
+        d.window
+            .set_callback(move |_| c.store(true, Ordering::SeqCst));
+        qsa_ui::propdialog::center_on(&mut d.window, parent);
+        qsa_ui::propdialog::show_placed(&mut d.window);
+        FltkProgress(d)
+    }
+
+    fn set_rows(&mut self, text: &str) {
+        self.0.rows.set_label(text);
+        self.0.rows.redraw();
+    }
+
+    fn close(mut self) {
+        self.0.window.hide();
     }
 }
 
@@ -216,33 +267,22 @@ pub fn with_progress_as<T: Send + 'static, P: Send + 'static>(
         let _ = tx.send(Msg::Done(r));
         app::awake();
     });
-    let mut d = progress_dialog(name);
-    {
-        let c = Arc::clone(&cancel);
-        let mut rows = d.rows.clone();
-        d.cancel.set_callback(move |b| {
-            c.store(true, Ordering::SeqCst);
-            b.deactivate();
-            rows.set_label("Cancelling...");
-        });
-        let c = Arc::clone(&cancel);
-        d.window
-            .set_callback(move |_| c.store(true, Ordering::SeqCst));
-    }
-    qsa_ui::propdialog::center_on(&mut d.window, parent);
-    qsa_ui::propdialog::show_placed(&mut d.window);
+    #[cfg(windows)]
+    #[allow(unused_mut)]
+    let mut d = native::Progress::show(parent, name, &cancel);
+    #[cfg(not(windows))]
+    let mut d = FltkProgress::show(parent, name, &cancel);
     loop {
         let _ = app::wait_for(0.05);
         loop {
             match rx.try_recv() {
                 Ok(Msg::Progress(p)) => {
                     if !cancel.load(Ordering::SeqCst) {
-                        d.rows.set_label(&text(p));
-                        d.rows.redraw();
+                        d.set_rows(&text(p));
                     }
                 }
                 Ok(Msg::Done(r)) => {
-                    d.window.hide();
+                    d.close();
                     return r;
                 }
                 Err(mpsc::TryRecvError::Empty) => break,
@@ -264,6 +304,27 @@ pub fn pick_table(parent: Option<&dyn Owner>, h: &Handle, title: &str) -> Option
             return None;
         }
     };
+    #[cfg(windows)]
+    return native::pick_table(
+        parent,
+        h,
+        title,
+        schemas
+            .iter()
+            .map(|s| (s.name.clone(), s.text.clone()))
+            .collect(),
+    );
+    #[cfg(not(windows))]
+    pick_table_fltk(parent, h, title, schemas)
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn pick_table_fltk(
+    parent: Option<&dyn Owner>,
+    h: &Handle,
+    title: &str,
+    schemas: Vec<qap_client::proto::ops::sql::Schema>,
+) -> Option<(String, String)> {
     let (w, hh) = (640, 420);
     let mut win = Window::new(0, 0, w, hh, None);
     crate::help::attach(&mut win, crate::help::topic::DATA_TRANSFER);
@@ -431,6 +492,276 @@ pub fn save_request(r: &qsa_transfer::request::Request) -> Option<Result<Message
 pub fn choose_request(state: &Shared, parent: Option<&dyn Owner>) {
     if let Some(p) = crate::files::choose_open("Open Transfer Request", REQUEST_PATTERN) {
         open_request(state, &p, parent);
+    }
+}
+
+#[cfg(windows)]
+mod native {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use qap_client::proto::ops::sql::Table;
+    use qsa_ui::Owner;
+    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{
+        Align, Column, DialogTemplate, Event, Handler, Hwnd, ListView, ModelessDialog, Reply, code,
+        id,
+    };
+
+    use crate::qap::{self, Handle};
+
+    const WHAT: u16 = 100;
+    const ROWS: u16 = 101;
+    const SCHEMAS: u16 = 102;
+    const TABLES: u16 = 103;
+
+    fn progress_template(name: &str, rows: &str) -> DialogTemplate {
+        let (w, h) = (230, 64);
+        DialogTemplate::new(&format!("Transferring {name}"), w, h)
+            .value(
+                WHAT,
+                MARGIN,
+                MARGIN,
+                w - 2 * MARGIN,
+                TEXT_HEIGHT,
+                &format!("Transfer {name}"),
+            )
+            .value(
+                ROWS,
+                MARGIN,
+                MARGIN + TEXT_HEIGHT + 4,
+                w - 2 * MARGIN,
+                TEXT_HEIGHT,
+                rows,
+            )
+            .default_button(
+                id::CANCEL,
+                w - MARGIN - BUTTON_WIDTH,
+                h - MARGIN - BUTTON_HEIGHT,
+                BUTTON_WIDTH,
+                BUTTON_HEIGHT,
+                "Cancel",
+            )
+    }
+
+    /// Cancel (or closing the dialog) sets the run's flag.
+    struct ProgressHandler {
+        cancel: Option<Arc<AtomicBool>>,
+    }
+
+    impl Handler for ProgressHandler {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::Command {
+                    id: id::CANCEL,
+                    code: code::CLICKED,
+                } => {
+                    if let Some(c) = &self.cancel {
+                        c.store(true, Ordering::SeqCst);
+                        d.item(id::CANCEL).set_enabled(false);
+                        d.item(ROWS).set_text("Cancelling...");
+                    }
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::DATA_TRANSFER);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    /// The progress dialog shown, its owner off until it goes.
+    pub struct Progress {
+        dialog: ModelessDialog,
+        owner: Option<Hwnd>,
+    }
+
+    impl Progress {
+        pub fn show(parent: Option<&dyn Owner>, name: &str, cancel: &Arc<AtomicBool>) -> Progress {
+            let owner = qsa_ui::native::owner(parent);
+            let dialog = progress_template(name, "Starting...")
+                .create_modeless(
+                    owner,
+                    Rc::new(ProgressHandler {
+                        cancel: Some(Arc::clone(cancel)),
+                    }),
+                )
+                .expect("the progress dialog can be made");
+            qsa_ui::native::centre(dialog.hwnd(), parent);
+            if let Some(o) = owner {
+                o.set_enabled(false);
+            }
+            dialog.hwnd().set_visible(true);
+            Progress { dialog, owner }
+        }
+
+        pub fn set_rows(&self, text: &str) {
+            self.dialog.hwnd().item(ROWS).set_text(text);
+        }
+
+        pub fn close(self) {}
+    }
+
+    impl Drop for Progress {
+        fn drop(&mut self) {
+            // The owner on again before the dialog goes, so it is the one
+            // that takes the focus back.
+            if let Some(o) = self.owner {
+                o.set_enabled(true);
+            }
+        }
+    }
+
+    pub fn progress_view(name: &str, rows: &str) -> qsa_ui::goldens::View {
+        let t = progress_template(name, rows);
+        qsa_ui::goldens::View::image(move || {
+            qsa_ui::native::capture_modal(&t, Rc::new(ProgressHandler { cancel: None }))
+        })
+    }
+
+    /// Columns given in pixels at 96 DPI, for the dialog's DPI.
+    fn columns(list: ListView, dpi: u32, cols: &[(&str, i32)]) {
+        list.set_columns(
+            &cols
+                .iter()
+                .map(|(t, px)| Column::new(t, qsa_win32::metrics::scale(*px, dpi), Align::Left))
+                .collect::<Vec<_>>(),
+        );
+    }
+
+    struct Picker {
+        h: Handle,
+        schemas: Vec<(String, String)>,
+        tables: RefCell<Vec<Table>>,
+        loaded: Cell<Option<usize>>,
+        chosen: RefCell<Option<(String, String)>>,
+    }
+
+    impl Picker {
+        fn load(&self, d: Hwnd) {
+            let row = ListView::of(d.item(SCHEMAS)).selected();
+            if row == self.loaded.get() {
+                return;
+            }
+            self.loaded.set(row);
+            let Some((schema, _)) = row.and_then(|i| self.schemas.get(i)) else {
+                return;
+            };
+            let h = &self.h;
+            let got = qap::busy(|| qap::lock(h).all_tables(schema, "%", &[])).unwrap_or_default();
+            let n = got.len();
+            *self.tables.borrow_mut() = got;
+            let list = ListView::of(d.item(TABLES));
+            list.set_row_count(n);
+            list.redraw_visible();
+        }
+
+        fn choose(&self, d: Hwnd) {
+            let t = self.tables.borrow();
+            *self.chosen.borrow_mut() = ListView::of(d.item(TABLES))
+                .selected()
+                .and_then(|i| t.get(i))
+                .map(|t| (t.schema.clone(), t.name.clone()));
+            d.end_dialog(id::OK);
+        }
+    }
+
+    impl Handler for Picker {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    let dpi = d.dpi();
+                    columns(
+                        ListView::of(d.item(SCHEMAS)),
+                        dpi,
+                        &[("Schema", 100), ("Text", 120)],
+                    );
+                    columns(
+                        ListView::of(d.item(TABLES)),
+                        dpi,
+                        &[("Table", 120), ("Kind", 90), ("Text", 150)],
+                    );
+                    ListView::of(d.item(SCHEMAS)).set_row_count(self.schemas.len());
+                    Reply::Default
+                }
+                Event::ListCell {
+                    id: SCHEMAS,
+                    row,
+                    column,
+                    cell,
+                } => {
+                    if let Some((name, text)) = self.schemas.get(row) {
+                        cell.text.clone_from(if column == 0 { name } else { text });
+                    }
+                    Reply::Handled
+                }
+                Event::ListCell {
+                    id: TABLES,
+                    row,
+                    column,
+                    cell,
+                } => {
+                    if let Some(t) = self.tables.borrow().get(row) {
+                        cell.text = match column {
+                            0 => t.name.clone(),
+                            1 => super::kind_name(t.kind).to_owned(),
+                            _ => t.text.clone(),
+                        };
+                    }
+                    Reply::Handled
+                }
+                Event::ListSelection { id: SCHEMAS } => {
+                    self.load(d);
+                    Reply::Handled
+                }
+                Event::ListActivate { id: TABLES, .. } => {
+                    if ListView::of(d.item(TABLES)).selected().is_some() {
+                        self.choose(d);
+                    }
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    self.choose(d);
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::DATA_TRANSFER);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    pub fn pick_table(
+        parent: Option<&dyn Owner>,
+        h: &Handle,
+        title: &str,
+        schemas: Vec<(String, String)>,
+    ) -> Option<(String, String)> {
+        let (w, hh) = (370, 230);
+        let lh = hh - 3 * MARGIN - BUTTON_HEIGHT;
+        let lw = 140;
+        let t = DialogTemplate::new(title, w, hh)
+            .list_view(SCHEMAS, MARGIN, MARGIN, lw, lh)
+            .list_view(TABLES, MARGIN + lw + 6, MARGIN, w - 2 * MARGIN - lw - 6, lh)
+            .ok_cancel();
+        let p = Rc::new(Picker {
+            h: Arc::clone(h),
+            schemas,
+            tables: RefCell::new(Vec::new()),
+            loaded: Cell::new(None),
+            chosen: RefCell::new(None),
+        });
+        qsa_ui::native::modal(&t, parent, p.clone());
+        p.chosen.borrow_mut().take()
     }
 }
 

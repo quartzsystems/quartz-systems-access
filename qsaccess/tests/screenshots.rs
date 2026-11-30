@@ -22,6 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg_attr(windows, allow(unused_imports))]
 use fltk::prelude::*;
 use std::process::ExitCode;
 
@@ -1126,13 +1127,16 @@ fn download_views() -> Vec<(String, View)> {
         "transfer-download-query".to_owned(),
         w.w.window.clone().into(),
     ));
-    let mut p = qsaccess::transfer::progress_dialog("assets.csv");
-    p.rows
-        .set_label(&qsaccess::transfer::progress_text(qsa_transfer::Progress {
-            rows: 1500,
-            elapsed: std::time::Duration::from_millis(2500),
-        }));
-    out.push(("transfer-progress".to_owned(), p.window.into()));
+    out.push((
+        "transfer-progress".to_owned(),
+        qsaccess::transfer::progress_view(
+            "assets.csv",
+            &qsaccess::transfer::progress_text(qsa_transfer::Progress {
+                rows: 1500,
+                elapsed: std::time::Duration::from_millis(2500),
+            }),
+        ),
+    ));
     out.push((
         "transfer-summary".to_owned(),
         qsa_ui::msgdetails::ask_message_box(
