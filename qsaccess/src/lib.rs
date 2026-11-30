@@ -29,6 +29,8 @@ pub mod qap;
 pub mod recent;
 pub mod request;
 pub mod runcmd;
+#[cfg(windows)]
+mod runcmd_win;
 pub mod runsql;
 pub mod schemas;
 pub mod session;

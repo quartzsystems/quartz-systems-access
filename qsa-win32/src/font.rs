@@ -90,6 +90,19 @@ impl Font {
         Font::create(&description)
     }
 
+    /// A face the program brings, by name, at the message font's size,
+    /// for a window at `dpi`: system output in the face the program shows
+    /// it in everywhere. The face must be registered with the process.
+    pub fn with_face(dpi: u32, face: &str) -> Font {
+        let mut description = message_logfont(dpi);
+        description.lfFaceName = [0; 32];
+        for (slot, unit) in description.lfFaceName.iter_mut().zip(face.encode_utf16()) {
+            *slot = unit;
+        }
+        description.lfPitchAndFamily = FONT_PITCH(FIXED_PITCH.0).0;
+        Font::create(&description)
+    }
+
     /// The font of log panes for a window at `dpi`: Consolas at the
     /// message font's size.
     pub fn log(dpi: u32) -> Font {

@@ -62,6 +62,20 @@ pub fn value(parent: Hwnd, text: &str, right_aligned: bool) -> Hwnd {
     )
 }
 
+/// Static text the program sets and finds again by `id`: a status line, a
+/// job line. Nothing in it is a mnemonic, and text too long for it ends in
+/// an ellipsis.
+pub fn status_text(parent: Hwnd, id: u16, text: &str) -> Hwnd {
+    Window::control(
+        parent,
+        w!("STATIC"),
+        text,
+        SS_LEFT | SS_NOPREFIX | SS_ENDELLIPSIS,
+        0,
+        id,
+    )
+}
+
 /// A single-line edit control. With `digits_only` it takes digits only.
 pub fn edit(parent: Hwnd, id: u16, digits_only: bool) -> Hwnd {
     let digits = if digits_only { ES_NUMBER as u32 } else { 0 };

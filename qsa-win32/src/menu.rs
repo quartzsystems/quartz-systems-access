@@ -398,6 +398,10 @@ pub enum Key {
     Function(u8),
     /// Delete.
     Delete,
+    /// The Up arrow.
+    Up,
+    /// The Down arrow.
+    Down,
 }
 
 /// A table of accelerators: keys that send commands to the main window.
@@ -421,6 +425,9 @@ impl Accelerators {
                         (FVIRTKEY, VK_F1 + u16::from(number.clamp(&1, &24) - 1))
                     }
                     Key::Delete => (FVIRTKEY, VK_DELETE),
+                    // VK_UP and VK_DOWN.
+                    Key::Up => (FVIRTKEY, 0x26),
+                    Key::Down => (FVIRTKEY, 0x28),
                 };
                 ACCEL {
                     fVirt: ACCEL_VIRT_FLAGS(flags.0),

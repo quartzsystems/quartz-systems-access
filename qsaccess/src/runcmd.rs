@@ -32,6 +32,10 @@
 //!   when the session ends (`SessionEnded`), the window shows the system's
 //!   message and offers to sign on again. Before version 4, commands run on
 //!   the shared connection, as they did (`QAD7002`).
+//!
+//! What the window does is [`open`]'s on every platform; what shows it is a
+//! [`View`]: on Windows a window of the common controls (`runcmd_win`),
+//! elsewhere FLTK's ([`build`]).
 
 use fltk::app;
 use fltk::enums::{Align, Event, Key};
@@ -49,6 +53,7 @@ use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::listtable::{Cell, ListTable};
 use qsa_ui::msgdetails;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
 use qsa_ui::statusbar::{Status, StatusLine};
 use qsa_ui::theme::{self, colors};
@@ -90,6 +95,7 @@ pub enum Line {
 }
 
 /// The window's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct RunCommandWindow {
     pub window: Window,
     pub command: Input,
@@ -103,8 +109,81 @@ pub struct RunCommandWindow {
     clear: Switch,
 }
 
-impl RunCommandWindow {
+/// What [`open`] asks of the window.
+pub(crate) trait View {
+    /// The window, as the owner of what it opens.
+    fn owner(&self) -> &dyn Owner;
+    /// Whether it is still open.
+    fn shown(&self) -> bool;
+    /// Closes it.
+    fn close(&self);
+    /// The command line as typed.
+    fn command(&self) -> String;
+    fn set_command(&self, text: &str);
+    fn focus_command(&self);
+    fn set_title(&self, text: &str);
+    fn set_job(&self, text: &str);
+    /// Shows the results.
+    fn set_lines(&self, lines: &[Line]);
+    /// The row of the results selected.
+    fn selected(&self) -> Option<usize>;
+    fn set_status(&self, text: &str, status: Status);
     /// Shows that a command runs (only Cancel and Close then), or not.
+    fn running(&self, on: bool);
+    /// Everything but Close off: the system cannot run commands.
+    fn disable(&self);
+    /// Run and Check off: the session ended.
+    fn session_off(&self);
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl View for RunCommandWindow {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn close(&self) {
+        self.window.clone().hide();
+    }
+
+    fn command(&self) -> String {
+        self.command.value()
+    }
+
+    fn set_command(&self, text: &str) {
+        self.command.clone().set_value(text);
+    }
+
+    fn focus_command(&self) {
+        let _ = self.command.clone().take_focus();
+    }
+
+    fn set_title(&self, text: &str) {
+        self.window.clone().set_label(text);
+    }
+
+    fn set_job(&self, text: &str) {
+        let mut job = self.job.clone();
+        job.set_label(text);
+        job.redraw();
+    }
+
+    fn set_lines(&self, lines: &[Line]) {
+        self.list.clone().set_rows(rows(lines));
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.list.selected()
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set(text, status);
+    }
+
     fn running(&self, on: bool) {
         for s in [&self.prompt, &self.check, &self.run, &self.clear] {
             s.set_enabled(!on);
@@ -112,8 +191,7 @@ impl RunCommandWindow {
         self.cancel.set_enabled(on);
     }
 
-    /// Everything but Close off: the system cannot run commands.
-    fn disable(&mut self) {
+    fn disable(&self) {
         for s in [
             &self.prompt,
             &self.check,
@@ -123,7 +201,12 @@ impl RunCommandWindow {
         ] {
             s.set_enabled(false);
         }
-        self.command.deactivate();
+        self.command.clone().deactivate();
+    }
+
+    fn session_off(&self) {
+        self.run.set_enabled(false);
+        self.check.set_enabled(false);
     }
 }
 
@@ -293,7 +376,7 @@ fn build_with(system: &str) -> (RunCommandWindow, chan::Receiver<Request>) {
         cancel,
         clear,
     };
-    d.running(false);
+    View::running(&d, false);
     (d, rx)
 }
 
@@ -316,11 +399,46 @@ pub fn build(
     d
 }
 
-fn shown(m: &Message) -> Status {
+pub(crate) fn shown(m: &Message) -> Status {
     if m.kind() == qsa_msg::Kind::Error {
         Status::Error
     } else {
         Status::Neutral
+    }
+}
+
+/// The window for `system`, shown over `parent`, and its requests.
+fn make(parent: Option<&dyn Owner>, system: &str) -> (Box<dyn View>, chan::Receiver<Request>) {
+    #[cfg(windows)]
+    {
+        crate::runcmd_win::open(parent, system)
+    }
+    #[cfg(not(windows))]
+    {
+        let (mut d, rx) = build_with(system);
+        center_on(&mut d.window, parent);
+        show_placed(&mut d.window);
+        (Box::new(d), rx)
+    }
+}
+
+/// The window for `system` showing `command`, `lines` and the status a run
+/// left, as a screenshot view: on Windows the window of the common
+/// controls, elsewhere FLTK's.
+pub fn view(
+    system: &str,
+    command: &str,
+    job: Option<&JobId>,
+    lines: &[Line],
+    status: Option<&Message>,
+) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        crate::runcmd_win::view(system, command, job, lines, status)
+    }
+    #[cfg(not(windows))]
+    {
+        build(system, command, job, lines, status).window.into()
     }
 }
 
@@ -349,22 +467,21 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
             None => return,
         });
     }
-    let (mut d, rx) = build_with(&sys.name);
-    center_on(&mut d.window, parent);
-    show_placed(&mut d.window);
-    let _ = d.command.take_focus();
+    let (d, rx) = make(parent, &sys.name);
+    let d = &*d;
+    d.focus_command();
 
     if !can(&h, Op::RunCommand) {
         let m = qap::version_needed("Run Command", &sys.name, Op::RunCommand, has);
         crate::log!("{m}");
-        d.status.set(&m.to_string(), Status::Error);
+        d.set_status(&m.to_string(), Status::Error);
         d.disable();
     } else if let Some(a) = &own {
-        show_job(&mut d, &sys.name, a);
+        show_job(d, &sys.name, a);
     } else {
         let m = qsa_msg::message(id::ATTACH_NEEDS_VERSION_4, &["Run Command"]);
         crate::log!("{m}");
-        d.status.set(&m.to_string(), Status::Neutral);
+        d.set_status(&m.to_string(), Status::Neutral);
     }
     let mut ended = false;
 
@@ -372,13 +489,13 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let mut running: Option<Running> = None;
     let mut history: Vec<String> = state.borrow().settings.commands(&sys.name).to_vec();
     let mut pos = history.len();
-    while d.window.shown() {
+    while d.shown() {
         app::wait();
         if let Some(r) = &running
             && let Some(done) = r.pending.try_wait()
         {
             let r = running.take().expect("checked");
-            finish(&mut d, &mut lines, &sys, own.is_some(), &r.command, done);
+            finish(d, &mut lines, &sys, own.is_some(), &r.command, done);
             d.running(false);
         }
         // The session ended under the window's own connection.
@@ -386,7 +503,7 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
             ended = true;
             if let Some(r) = running.take() {
                 finish(
-                    &mut d,
+                    d,
                     &mut lines,
                     &sys,
                     true,
@@ -395,12 +512,12 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
                 );
             }
             d.running(false);
-            if session_ended(&mut d, state, &sys, &why)
-                && let Some(nh) = qap::session(Some(&d.window), state, &sys.name)
-                && let Some(a) = qap::attach(Some(&d.window), &nh, &sys, "Run Command")
+            if session_ended(d, state, &sys, &why)
+                && let Some(nh) = qap::session(Some(d.owner()), state, &sys.name)
+                && let Some(a) = qap::attach(Some(d.owner()), &nh, &sys, "Run Command")
             {
                 h = nh;
-                show_job(&mut d, &sys.name, &a);
+                show_job(d, &sys.name, &a);
                 own = Some(a);
                 ended = false;
                 d.running(false);
@@ -411,28 +528,27 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
                 if let Some(r) = running.take() {
                     r.pending.cancel();
                 }
-                d.window.hide();
+                d.close();
             }
             Some(Request::Older) if pos > 0 => {
                 pos -= 1;
-                d.command.set_value(&history[pos]);
+                d.set_command(&history[pos]);
             }
             Some(Request::Newer) if pos < history.len() => {
                 pos += 1;
-                d.command
-                    .set_value(history.get(pos).map_or("", String::as_str));
+                d.set_command(history.get(pos).map_or("", String::as_str));
             }
             Some(Request::Run) if running.is_none() && !ended && can(&h, Op::RunCommand) => {
-                let command = d.command.value().trim().to_owned();
+                let command = d.command().trim().to_owned();
                 if command.is_empty() {
-                    d.status.set("Type a command to run.", Status::Error);
+                    d.set_status("Type a command to run.", Status::Error);
                     continue;
                 }
                 remember(state, &sys.name, &command);
                 history = state.borrow().settings.commands(&sys.name).to_vec();
                 pos = history.len();
                 lines.push(Line::Ran(command.clone()));
-                d.list.set_rows(rows(&lines));
+                d.set_lines(&lines);
                 crate::log!("Run Command on {}: {}", sys.name, redact_command(&command));
                 let sent = match own.as_mut() {
                     Some(a) => qap::busy(|| a.run_command(&command)),
@@ -440,20 +556,20 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
                 };
                 match sent {
                     Ok(pending) => {
-                        d.status.set(
+                        d.set_status(
                             &format!("Running {}...", command_name(&command)),
                             Status::Neutral,
                         );
                         d.running(true);
                         running = Some(Running { command, pending });
                     }
-                    Err(e) => failed(&mut d, &sys, own.is_some(), &e),
+                    Err(e) => failed(d, &sys, own.is_some(), &e),
                 }
             }
             Some(Request::Cancel) => {
                 if let Some(r) = &running {
                     r.pending.cancel();
-                    d.status.set(
+                    d.set_status(
                         &format!("Cancelling {}...", command_name(&r.command)),
                         Status::Neutral,
                     );
@@ -462,15 +578,15 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
             Some(Request::Check) if running.is_none() && !ended => {
                 if !can(&h, Op::CheckCommand) {
                     let m = qap::version_needed("Check", &sys.name, Op::CheckCommand, has);
-                    d.status.set(&m.to_string(), Status::Error);
+                    d.set_status(&m.to_string(), Status::Error);
                     continue;
                 }
-                let command = d.command.value().trim().to_owned();
+                let command = d.command().trim().to_owned();
                 if command.is_empty() {
-                    d.status.set("Type a command to check.", Status::Error);
+                    d.set_status("Type a command to check.", Status::Error);
                     continue;
                 }
-                d.status.set(
+                d.set_status(
                     &format!("Checking {}...", command_name(&command)),
                     Status::Neutral,
                 );
@@ -478,34 +594,33 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
                     Some(a) => qap::busy(|| a.check_command(&command)),
                     None => qap::busy(|| lock(&h).check_command(&command)),
                 };
-                checked(&mut d, &mut lines, &sys, own.is_some(), &command, r);
+                checked(d, &mut lines, &sys, own.is_some(), &command, r);
             }
             Some(Request::Prompt) if running.is_none() => {
                 if !can(&h, Op::DescribeCommand) {
                     let m = qap::version_needed("Prompt", &sys.name, Op::DescribeCommand, has);
-                    d.status.set(&m.to_string(), Status::Error);
+                    d.set_status(&m.to_string(), Status::Error);
                     continue;
                 }
-                let typed = d.command.value();
-                let parent = Some(&d.window as &dyn Owner);
+                let typed = d.command();
+                let parent = Some(d.owner());
                 match crate::prompt::run(parent, state, &sys, &h, &typed) {
                     crate::prompt::Prompted::Built(command) => {
-                        d.command.set_value(&command);
-                        d.status.set("", Status::Neutral);
+                        d.set_command(&command);
+                        d.set_status("", Status::Neutral);
                     }
                     crate::prompt::Prompted::Cancelled => {}
-                    crate::prompt::Prompted::Failed(text) => d.status.set(&text, Status::Error),
+                    crate::prompt::Prompted::Failed(text) => d.set_status(&text, Status::Error),
                 }
-                let _ = d.command.take_focus();
+                d.focus_command();
             }
             Some(Request::Clear) if running.is_none() => {
                 lines.clear();
-                d.list.set_rows(rows(&lines));
-                d.job
-                    .set_label(&job_text(own.as_ref().map(|a| &a.job().job)));
-                d.status.set("", Status::Neutral);
+                d.set_lines(&lines);
+                d.set_job(&job_text(own.as_ref().map(|a| &a.job().job)));
+                d.set_status("", Status::Neutral);
             }
-            Some(Request::Details) => details(&d, &lines),
+            Some(Request::Details) => details(d, &lines),
             _ => {}
         }
     }
@@ -523,39 +638,36 @@ fn remember(state: &Shared, system: &str, command: &str) {
 
 /// The window's own connection, in its title, job line and status line
 /// (`QAD7001`).
-fn show_job(d: &mut RunCommandWindow, system: &str, a: &Attached) {
+fn show_job(d: &dyn View, system: &str, a: &Attached) {
     let job = &a.job().job;
-    d.window
-        .set_label(&qap::window_title("Run Command", system, Some(job)));
-    d.job.set_label(&job_text(Some(job)));
-    d.job.redraw();
+    d.set_title(&qap::window_title("Run Command", system, Some(job)));
+    d.set_job(&job_text(Some(job)));
     let m = qap::attached_message(system, "Run Command", job);
-    d.status.set(&m.to_string(), Status::Neutral);
+    d.set_status(&m.to_string(), Status::Neutral);
 }
 
 /// The session ended under the window's own connection: the system's
 /// message, Run and Check off, and the offer to sign on again. True when
 /// the user chose to.
 fn session_ended(
-    d: &mut RunCommandWindow,
+    d: &dyn View,
     state: &Shared,
     sys: &qsa_config::System,
     why: &qap_client::Ended,
 ) -> bool {
-    d.run.set_enabled(false);
-    d.check.set_enabled(false);
+    d.session_off();
     let x = qap::ended(sys, why);
     crate::log!("{}", x.line());
-    d.status.set(&x.line(), Status::Error);
+    d.set_status(&x.line(), Status::Error);
     // The session is gone for every tool: forget its client.
     state.borrow_mut().qap.forget_ended(&sys.name);
-    qap::offer_sign_on(Some(&d.window), &x)
+    qap::offer_sign_on(Some(d.owner()), &x)
 }
 
 /// A run's reply, into the results and the status line. `own`: it ran on
 /// the window's own connection.
 fn finish(
-    d: &mut RunCommandWindow,
+    d: &dyn View,
     lines: &mut Vec<Line>,
     sys: &qsa_config::System,
     own: bool,
@@ -567,24 +679,23 @@ fn finish(
         Err(e) => return failed(d, sys, own, &e),
     };
     if o.job.is_some() {
-        d.job.set_label(&job_text(o.job.as_ref()));
-        d.job.redraw();
+        d.set_job(&job_text(o.job.as_ref()));
     }
     lines.extend(o.messages.iter().cloned().map(Line::Message));
-    d.list.set_rows(rows(lines));
+    d.set_lines(lines);
     let (text, status) = outcome_status(command, &o);
     crate::log!(
         "Run Command on {}: {}: {text}",
         sys.name,
         command_name(command)
     );
-    d.status.set(&text, status);
+    d.set_status(&text, status);
 }
 
 /// A request that failed before or instead of an answer. On the window's
 /// own connection, a connection lost under it is `QAD7010`: nothing is run
 /// again.
-fn failed(d: &mut RunCommandWindow, sys: &qsa_config::System, own: bool, e: &Error) {
+fn failed(d: &dyn View, sys: &qsa_config::System, own: bool, e: &Error) {
     let line = match e {
         Error::Closed(c) if own && c.resumable() => {
             qsa_msg::message(id::STATEMENT_LOST, &[&sys.name]).to_string()
@@ -592,12 +703,12 @@ fn failed(d: &mut RunCommandWindow, sys: &qsa_config::System, own: bool, e: &Err
         e => qap::explain(sys, e).line(),
     };
     crate::log!("{line}");
-    d.status.set(&line, Status::Error);
+    d.set_status(&line, Status::Error);
 }
 
 /// Check's answer: the command's syntax, nothing run.
 fn checked(
-    d: &mut RunCommandWindow,
+    d: &dyn View,
     lines: &mut Vec<Line>,
     sys: &qsa_config::System,
     own: bool,
@@ -610,7 +721,7 @@ fn checked(
     };
     lines.push(Line::Checked(command.to_owned()));
     lines.extend(o.messages.iter().cloned().map(Line::Message));
-    d.list.set_rows(rows(lines));
+    d.set_lines(lines);
     let name = command_name(command);
     let (text, status) = match o.status {
         QapStatus::Ok => (format!("Command {name} has no errors."), Status::Neutral),
@@ -623,15 +734,15 @@ fn checked(
             Status::Error,
         ),
     };
-    d.status.set(&text, status);
+    d.set_status(&text, status);
 }
 
 /// The selected message's second-level text, as the system sent it.
-fn details(d: &RunCommandWindow, lines: &[Line]) {
-    let Some(Line::Message(m)) = d.list.selected().and_then(|i| lines.get(i)) else {
+fn details(d: &dyn View, lines: &[Line]) {
+    let Some(Line::Message(m)) = d.selected().and_then(|i| lines.get(i)) else {
         return;
     };
-    msgdetails::show_system_message(Some(&d.window), None, &qap::shown(m));
+    msgdetails::show_system_message(Some(d.owner()), None, &qap::shown(m));
 }
 
 #[cfg(test)]

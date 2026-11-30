@@ -817,7 +817,7 @@ fn send_message(state: &Shared, stage: u8) -> Window {
 /// Run Command after two runs of CRTLIB (created, then already there), a
 /// check, and CHGAUT and CPYFRMSTMF with the test system's severities 10
 /// and 20.
-fn run_command_results() -> Window {
+fn run_command_results() -> View {
     use qsaccess::runcmd::{self, Line};
     let job = qap_client::proto::types::JobId {
         name: "QAPCNN".into(),
@@ -838,14 +838,13 @@ fn run_command_results() -> Window {
         Line::Message(sent("CPFA096", 20, "Data in record 3 truncated at 80.")),
     ];
     let m = qsa_msg::message(qsa_msg::id::COMMAND_FAILED, &["CRTLIB"]);
-    runcmd::build(
+    runcmd::view(
         "sys1.example.net",
         "CRTLIB LIB(QATESTLIB)",
         Some(&job),
         &lines,
         Some(&m),
     )
-    .window
 }
 
 /// Run SQL: empty; with two result tabs; with an error; with a result cut
@@ -1869,14 +1868,9 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     out.push(("verify-connection".to_owned(), verify(state)));
     out.push((
         "run-command".to_owned(),
-        qsaccess::runcmd::build("sys1.example.net", "", None, &[], None)
-            .window
-            .into(),
+        qsaccess::runcmd::view("sys1.example.net", "", None, &[], None),
     ));
-    out.push((
-        "run-command-results".to_owned(),
-        run_command_results().into(),
-    ));
+    out.push(("run-command-results".to_owned(), run_command_results()));
     out.extend(run_sql_views());
     out.extend(download_views());
     out.extend(upload_views());

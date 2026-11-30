@@ -50,6 +50,10 @@ each crate's name. Breaking changes are marked **Breaking**.
   Messages) and the system's status. A task the system's QAP version
   cannot do is dimmed, as before; the reason is no longer a tooltip on the
   link, and the task says it when chosen from the Actions menu.
+- Windows: Run Command is a window of the common controls, with the same
+  command line (Cascadia Mono; Up and Down recall, F4 prompts, Enter runs),
+  buttons, job line, results and status line. The Prompt dialog it opens
+  stays as it was for now.
 - Windows: System Configurations is a dialog of the common controls, with
   the same list, buttons and status line, and so are Start 5250 Display,
   Start 5250 Printer, Verify Connection, Load Keyboard Map and Keyboard Map
@@ -97,7 +101,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   `DialogTemplate::rule` (an owner-drawn control with no edge);
   `property_sheet_at` (a sheet opened on a given page);
   `DialogTemplate::note` (static text with an id that wraps);
-  `controls::link`, `controls::rule`, `controls::canvas`; `Event::StatusClick`;
+  `controls::link`, `controls::rule`, `controls::canvas`,
+  `controls::status_text`; `Key::Up`, `Key::Down`; `Font::with_face`;
+  `Event::StatusClick`;
   `Canvas::text` and `Canvas::program_icon`; `Font::bold`; `Menu::choose`
   (a popup menu that returns the command); a page's Apply may
   refuse without the sheet changing page (`Reply::Value(2)`); a dialog with
