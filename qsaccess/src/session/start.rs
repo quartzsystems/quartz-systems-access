@@ -4,13 +4,16 @@
 
 //! The Start 5250 Display dialog: system, screen size, CCSID, device name,
 //! TLS and colour map. It opens with the selected system and the values last
-//! used for it, and remembers them per system in `settings.toml`.
+//! used for it, and remembers them per system in `settings.toml`. On Windows
+//! it is a dialog of the common controls (`start_win`); elsewhere it is
+//! drawn with FLTK ([`build`]).
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::button::CheckButton;
 use fltk::input::Input;
@@ -19,8 +22,11 @@ use fltk::prelude::*;
 use fltk::window::Window;
 use qsa_config::settings::{ColorMap, Display, ScreenSize};
 use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::statusbar::{Status, StatusLine};
+#[cfg(not(windows))]
+use qsa_ui::statusbar::Status;
+use qsa_ui::statusbar::StatusLine;
 use qsa_ui::theme::{self, colors};
 
 use crate::app::Shared;
@@ -54,6 +60,9 @@ pub struct StartOptions {
 
 pub use qsa_config::settings::check_device;
 
+// On Windows nothing runs the FLTK dialog: the dialog that runs is
+// `start_win`'s.
+#[cfg_attr(windows, allow(dead_code))]
 #[derive(Clone)]
 struct Form {
     system: Choice,
@@ -65,6 +74,7 @@ struct Form {
 }
 
 /// The dialog's widgets.
+#[cfg_attr(windows, allow(dead_code))]
 pub struct StartDialog {
     pub window: Window,
     form: Form,
@@ -73,7 +83,7 @@ pub struct StartDialog {
 
 /// The values to show for a system: its last ones, TLS from its
 /// configuration.
-fn options_for(state: &Shared, system: &str) -> StartOptions {
+pub(super) fn options_for(state: &Shared, system: &str) -> StartOptions {
     let st = state.borrow();
     let d = st.settings.display_for(system);
     let tls = st.systems.get(system).is_some_and(|s| s.use_tls);
@@ -88,6 +98,7 @@ fn options_for(state: &Shared, system: &str) -> StartOptions {
     }
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 impl Form {
     fn show(&mut self, o: &StartOptions) {
         self.size.set_value(match o.size {
@@ -231,6 +242,31 @@ pub fn run(
     state: &Shared,
     system: Option<&str>,
 ) -> Option<StartOptions> {
+    #[cfg(windows)]
+    return super::start_win::run(parent, state, system);
+    #[cfg(not(windows))]
+    run_fltk(parent, state, system)
+}
+
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(state: &Shared, system: Option<&str>) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        super::start_win::view(state, system)
+    }
+    #[cfg(not(windows))]
+    {
+        build(state, system).window.into()
+    }
+}
+
+#[cfg(not(windows))]
+fn run_fltk(
+    parent: Option<&dyn Owner>,
+    state: &Shared,
+    system: Option<&str>,
+) -> Option<StartOptions> {
     let (mut d, rx) = build_with(state, system);
     center_on(&mut d.window, parent);
     d.window.show();
@@ -253,7 +289,7 @@ pub fn run(
 }
 
 /// Keeps the options as the system's last values.
-fn remember(state: &Shared, o: &StartOptions) {
+pub(super) fn remember(state: &Shared, o: &StartOptions) {
     let mut st = state.borrow_mut();
     st.settings.set_display(
         &o.system,

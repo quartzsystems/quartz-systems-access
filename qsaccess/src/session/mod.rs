@@ -27,6 +27,8 @@ pub mod props;
 #[cfg(windows)]
 mod props_win;
 pub mod start;
+#[cfg(windows)]
+mod start_win;
 pub mod window;
 pub mod worker;
 

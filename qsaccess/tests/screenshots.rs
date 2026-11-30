@@ -1769,7 +1769,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     }
     out.push((
         "start-5250".to_owned(),
-        start::build(state, Some("sys1.example.net")).window.into(),
+        start::view(state, Some("sys1.example.net")),
     ));
     out.push(("session".to_owned(), session(state, false, keep).into()));
     out.push((
