@@ -334,14 +334,9 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `main`, `main-messages-waiting`, `system-configurations`,
+- Windows only: `system-configurations` (its columns fit the list),
   `start-5250`, `start-5250-printer`, `verify-connection`, `keyboard-map`,
-  `keyboard-map-loaded`, `load-keyboard-map`: windows of the common
-  controls.
-- Windows only: `session-properties-general`,
-  `session-properties-auto-sign-on`, `session-properties-auto-sign-on-disabled`,
-  `ifs-properties`, `ifs-properties-link`: property sheets of the common
-  controls, their grey notes disabled statics.
+  `keyboard-map-loaded`, `load-keyboard-map`: dialogs of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
