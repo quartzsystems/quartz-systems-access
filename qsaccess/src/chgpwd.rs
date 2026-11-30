@@ -7,7 +7,12 @@
 //! own profile's password only, so the user ID is fixed. The system's
 //! password rules decide; a refusal, including one from a password
 //! validation program (CPF22C6), is shown exactly as the system sent it.
+//!
+//! On Windows the dialog is one of the common controls ([`native`]);
+//! elsewhere it is drawn with FLTK ([`build`]). A press of OK does the
+//! same with either ([`attempt`]).
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::input::{Input, SecretInput};
 use fltk::prelude::*;
@@ -20,6 +25,7 @@ use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use qsa_ui::controls;
 use qsa_ui::msgdetails;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
 use qsa_ui::statusbar::{Status as Shown, StatusLine};
 use qsa_ui::theme::{self, colors};
@@ -40,6 +46,62 @@ pub struct ChangePasswordDialog {
     pub new: SecretInput,
     pub confirm: SecretInput,
     pub status: StatusLine,
+}
+
+/// The dialog's fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    User,
+    Old,
+    New,
+    Confirm,
+}
+
+/// What a press of OK reads from the dialog and shows in it.
+trait Form {
+    /// What a field holds.
+    fn get(&self, f: Field) -> String;
+    /// Empties a field.
+    fn clear(&self, f: Field);
+    /// Puts the focus in a field.
+    fn focus(&self, f: Field);
+    /// Shows a line under the fields.
+    fn set_status(&self, text: &str, status: Shown);
+    /// The dialog, as the owner of what it opens.
+    fn owner(&self) -> &dyn Owner;
+}
+
+impl ChangePasswordDialog {
+    fn input(&self, f: Field) -> Box<dyn InputExt> {
+        match f {
+            Field::User => Box::new(self.user.clone()),
+            Field::Old => Box::new(self.old.clone()),
+            Field::New => Box::new(self.new.clone()),
+            Field::Confirm => Box::new(self.confirm.clone()),
+        }
+    }
+}
+
+impl Form for ChangePasswordDialog {
+    fn get(&self, f: Field) -> String {
+        self.input(f).value()
+    }
+
+    fn clear(&self, f: Field) {
+        self.input(f).set_value("");
+    }
+
+    fn focus(&self, f: Field) {
+        let _ = self.input(f).take_focus();
+    }
+
+    fn set_status(&self, text: &str, status: Shown) {
+        self.status.clone().set(text, status);
+    }
+
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
 }
 
 /// Builds the dialog for `system`. `fixed` keeps the user ID as given (a
@@ -107,6 +169,19 @@ pub fn build(
     )
 }
 
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(system: &str, user: &str, fixed: bool) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(system, user, fixed)
+    }
+    #[cfg(not(windows))]
+    {
+        build(system, user, fixed).0.window.into()
+    }
+}
+
 /// Changes a password on `system`. Signed on, it is the session's own
 /// profile's; otherwise `user`'s, signing on as well. `old` fills in the
 /// current password (after an expired password at sign-on). True once
@@ -130,7 +205,22 @@ pub fn run(
         .clone()
         .or(user.map(str::to_owned))
         .unwrap_or_else(|| sys.default_user.clone());
-    let (mut d, rx) = build(&sys.name, &user, profile.is_some());
+    #[cfg(windows)]
+    return native::run(parent, state, &sys, &user, profile.is_some(), old);
+    #[cfg(not(windows))]
+    run_fltk(parent, state, &sys, &user, profile.is_some(), old)
+}
+
+#[cfg(not(windows))]
+fn run_fltk(
+    parent: Option<&dyn Owner>,
+    state: &Shared,
+    sys: &System,
+    user: &str,
+    fixed: bool,
+    old: Option<Secret>,
+) -> bool {
+    let (mut d, rx) = build(&sys.name, user, fixed);
     if let Some(old) = &old {
         d.old.set_value(old.expose());
     }
@@ -148,39 +238,39 @@ pub fn run(
         app::wait();
         match rx.recv() {
             Some(false) => d.window.hide(),
-            Some(true) if attempt(&mut d, state, sys.clone()) => {
+            Some(true) if attempt(&d, state, sys.clone()) => {
                 d.window.hide();
                 return true;
             }
             _ => {}
         }
     }
-    for f in [&mut d.old, &mut d.new, &mut d.confirm] {
-        f.set_value("");
+    for f in [Field::Old, Field::New, Field::Confirm] {
+        d.clear(f);
     }
     false
 }
 
 /// One press of OK; true when changed.
-fn attempt(d: &mut ChangePasswordDialog, state: &Shared, mut sys: System) -> bool {
-    let user = d.user.value().trim().to_owned();
+fn attempt(d: &dyn Form, state: &Shared, mut sys: System) -> bool {
+    let user = d.get(Field::User).trim().to_owned();
     if user.is_empty() {
-        d.status.set("User ID is required.", Shown::Error);
+        d.set_status("User ID is required.", Shown::Error);
         return false;
     }
-    let old = Secret::new(d.old.value());
-    let new = Secret::new(d.new.value());
-    let confirm = Secret::new(d.confirm.value());
-    d.new.set_value("");
-    d.confirm.set_value("");
+    let old = Secret::new(d.get(Field::Old));
+    let new = Secret::new(d.get(Field::New));
+    let confirm = Secret::new(d.get(Field::Confirm));
+    d.clear(Field::New);
+    d.clear(Field::Confirm);
     if new != confirm {
         let m = qsa_msg::message(id::PASSWORDS_DIFFER, &[]);
-        d.status.set(&m.to_string(), Shown::Error);
-        let _ = d.new.take_focus();
+        d.set_status(&m.to_string(), Shown::Error);
+        d.focus(Field::New);
         return false;
     }
     drop(confirm);
-    d.old.set_value("");
+    d.clear(Field::Old);
     loop {
         let h = qap::client(state, &sys);
         let r = qap::busy(|| qap::lock(&h).change_password(&user, &old, &new).map(|_| ()));
@@ -188,20 +278,19 @@ fn attempt(d: &mut ChangePasswordDialog, state: &Shared, mut sys: System) -> boo
             Ok(()) => {
                 let m = qsa_msg::message(id::PASSWORD_CHANGED, &[&user, &sys.name]);
                 crate::log!("{m}");
-                d.status.set(&m.to_string(), Shown::Neutral);
+                d.set_status(&m.to_string(), Shown::Neutral);
                 return true;
             }
             // A signed-on session stays signed on whatever the answer.
             Err(e) => e,
         };
-        let parent = Some(&d.window as &dyn Owner);
+        let parent = Some(d.owner());
         match e {
             Error::Connect(ConnectError::Tls(TlsError::Untrusted {
                 reason,
                 certificate,
                 info,
             })) => {
-                let status = &mut d.status;
                 if crate::trust::ask_and_trust(
                     parent,
                     state,
@@ -209,7 +298,7 @@ fn attempt(d: &mut ChangePasswordDialog, state: &Shared, mut sys: System) -> boo
                     &reason,
                     &info,
                     &certificate,
-                    |m| status.set(&m.to_string(), Shown::Neutral),
+                    |m| d.set_status(&m.to_string(), Shown::Neutral),
                 ) {
                     if let Some(s) = state.borrow().systems.get(&sys.name) {
                         sys = s.clone();
@@ -217,15 +306,235 @@ fn attempt(d: &mut ChangePasswordDialog, state: &Shared, mut sys: System) -> boo
                     continue;
                 }
                 let m = qsa_msg::message(id::CERT_UNTRUSTED, &[&sys.name, &reason]);
-                d.status.set(&m.to_string(), Shown::Error);
+                d.set_status(&m.to_string(), Shown::Error);
                 return false;
             }
             e => {
                 let x = qap::explain(&sys, &e);
-                d.status.set(&x.line(), Shown::Error);
+                d.set_status(&x.line(), Shown::Error);
                 qap::show(parent, &x);
                 return false;
             }
         }
+    }
+}
+
+/// The dialog on Windows: a dialog of the common controls with the same
+/// fields, run by the dialog manager. A press of OK runs [`attempt`] with
+/// the dialog left open, its buttons off until the attempt is over.
+#[cfg(windows)]
+mod native {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use qap_client::Secret;
+    use qsa_config::System;
+    use qsa_ui::Owner;
+    use qsa_ui::native::Native;
+    use qsa_ui::statusbar::Status as Shown;
+    use qsa_win32::units::{FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
+    use qsa_win32::{Colour, DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
+
+    use super::{Field, Form, attempt};
+    use crate::app::Shared;
+
+    const USER: u16 = 100;
+    const OLD: u16 = 101;
+    const NEW: u16 = 102;
+    const CONFIRM: u16 = 103;
+    const STATUS: u16 = 104;
+
+    fn id_of(f: Field) -> u16 {
+        match f {
+            Field::User => USER,
+            Field::Old => OLD,
+            Field::New => NEW,
+            Field::Confirm => CONFIRM,
+        }
+    }
+
+    fn template(system: &str, fixed: bool) -> DialogTemplate {
+        let (w, h) = (232, 128);
+        let lw = 86;
+        let fx = MARGIN + lw + 3;
+        let fw = 110;
+        let t = DialogTemplate::new(&format!("Change Password - {system}"), w, h)
+            .label(MARGIN, MARGIN + 2, lw, TEXT_HEIGHT, "System:")
+            .value(
+                0xFFFF,
+                fx,
+                MARGIN + 2,
+                w - fx - MARGIN,
+                TEXT_HEIGHT,
+                &qsa_ui::native::literal(system),
+            )
+            .label(MARGIN, 26, lw, TEXT_HEIGHT, "&User ID:");
+        let t = if fixed {
+            t.read_only(USER, fx, 24, fw, FIELD_HEIGHT)
+        } else {
+            t.edit(USER, fx, 24, fw, FIELD_HEIGHT)
+        };
+        t.label(MARGIN, 44, lw, TEXT_HEIGHT, "&Current password:")
+            .password(OLD, fx, 42, fw, FIELD_HEIGHT)
+            .label(MARGIN, 62, lw, TEXT_HEIGHT, "&New password:")
+            .password(NEW, fx, 60, fw, FIELD_HEIGHT)
+            .label(MARGIN, 80, lw, TEXT_HEIGHT, "C&onfirm new password:")
+            .password(CONFIRM, fx, 78, fw, FIELD_HEIGHT)
+            .value(STATUS, MARGIN, 97, w - 2 * MARGIN, TEXT_HEIGHT, "")
+            .ok_cancel()
+    }
+
+    struct Dialog {
+        user: String,
+        /// The current password to fill in, taken at the dialog's start.
+        old: std::cell::RefCell<Option<Secret>>,
+        changing: Option<(Shared, System)>,
+        busy: Cell<bool>,
+        changed: Cell<bool>,
+        error: Cell<bool>,
+    }
+
+    /// The dialog as [`attempt`] sees it.
+    struct Open<'a> {
+        dialog: Native,
+        error: &'a Cell<bool>,
+    }
+
+    impl Form for Open<'_> {
+        fn get(&self, f: Field) -> String {
+            self.dialog.0.item(id_of(f)).text()
+        }
+
+        fn clear(&self, f: Field) {
+            self.dialog.0.item(id_of(f)).set_text("");
+        }
+
+        fn focus(&self, f: Field) {
+            self.dialog.0.item(id_of(f)).focus();
+        }
+
+        fn set_status(&self, text: &str, status: Shown) {
+            self.error.set(status == Shown::Error);
+            self.dialog.0.item(STATUS).set_text(text);
+        }
+
+        fn owner(&self) -> &dyn Owner {
+            &self.dialog
+        }
+    }
+
+    impl Dialog {
+        fn clear_passwords(&self, dialog: Hwnd) {
+            for f in [OLD, NEW, CONFIRM] {
+                dialog.item(f).set_text("");
+            }
+        }
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
+            match event {
+                Event::InitDialog => {
+                    dialog.item(USER).set_text(&self.user);
+                    let old = self.old.borrow_mut().take();
+                    if let Some(old) = &old {
+                        dialog.item(OLD).set_text(old.expose());
+                    }
+                    let first = if self.user.is_empty() {
+                        USER
+                    } else if old.is_none() {
+                        OLD
+                    } else {
+                        NEW
+                    };
+                    dialog.item(first).focus();
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    let Some((state, sys)) = &self.changing else {
+                        return Reply::Default;
+                    };
+                    if self.busy.replace(true) {
+                        return Reply::Handled;
+                    }
+                    for b in [id::OK, id::CANCEL] {
+                        dialog.item(b).set_enabled(false);
+                    }
+                    let form = Open {
+                        dialog: Native(dialog),
+                        error: &self.error,
+                    };
+                    let ok = attempt(&form, state, sys.clone());
+                    for b in [id::OK, id::CANCEL] {
+                        dialog.item(b).set_enabled(true);
+                    }
+                    self.busy.set(false);
+                    if ok {
+                        self.changed.set(true);
+                        dialog.end_dialog(id::OK);
+                    }
+                    Reply::Handled
+                }
+                Event::Command { id: id::CANCEL, .. } | Event::Close if self.busy.get() => {
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::CANCEL,
+                    code: code::CLICKED,
+                } => {
+                    self.clear_passwords(dialog);
+                    Reply::Default
+                }
+                Event::StaticColour { id: STATUS, colour } if self.error.get() => {
+                    let (r, g, b) = qsa_ui::theme::colors::STATUS_ERROR.to_rgb();
+                    *colour = Some(Colour::rgb(r, g, b));
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::SIGNING_ON);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    pub fn run(
+        parent: Option<&dyn Owner>,
+        state: &Shared,
+        sys: &System,
+        user: &str,
+        fixed: bool,
+        old: Option<Secret>,
+    ) -> bool {
+        let h = Rc::new(Dialog {
+            user: user.to_owned(),
+            old: std::cell::RefCell::new(old),
+            changing: Some((state.clone(), sys.clone())),
+            busy: Cell::new(false),
+            changed: Cell::new(false),
+            error: Cell::new(false),
+        });
+        qsa_ui::native::modal(&template(&sys.name, fixed), parent, h.clone());
+        h.changed.get()
+    }
+
+    pub fn view(system: &str, user: &str, fixed: bool) -> qsa_ui::goldens::View {
+        let template = template(system, fixed);
+        let user = user.to_owned();
+        qsa_ui::goldens::View::image(move || {
+            let h = Rc::new(Dialog {
+                user,
+                old: std::cell::RefCell::new(None),
+                changing: None,
+                busy: Cell::new(false),
+                changed: Cell::new(false),
+                error: Cell::new(false),
+            });
+            qsa_ui::native::capture_modal(&template, h)
+        })
     }
 }

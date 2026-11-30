@@ -1846,17 +1846,11 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "sign-on".to_owned(),
-        qsaccess::signon::build("sys1.example.net", "QSECOFR")
-            .0
-            .window
-            .into(),
+        qsaccess::signon::view("sys1.example.net", "QSECOFR"),
     ));
     out.push((
         "change-password".to_owned(),
-        qsaccess::chgpwd::build("sys1.example.net", "QSECOFR", true)
-            .0
-            .window
-            .into(),
+        qsaccess::chgpwd::view("sys1.example.net", "QSECOFR", true),
     ));
     out.push(("message-system".to_owned(), system_message()));
     out.push((

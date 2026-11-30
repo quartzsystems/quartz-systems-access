@@ -27,7 +27,10 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Gdi::{COLOR_BTNFACE, HBRUSH, InvalidateRect, UpdateWindow};
+use windows::Win32::Graphics::Gdi::{
+    COLOR_BTNFACE, GetSysColorBrush, HBRUSH, HDC, InvalidateRect, SetBkMode, SetTextColor,
+    TRANSPARENT, UpdateWindow,
+};
 use windows::Win32::UI::Controls::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDDS_SUBITEM, CDRF_DODEFAULT, CDRF_NEWFONT,
     CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYSUBITEMDRAW, CLR_DEFAULT, DRAWITEMSTRUCT, LVIF_IMAGE,
@@ -51,10 +54,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW,
     SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
     WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WINDOWPLACEMENT, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
-    WM_CREATE, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_GETMINMAXINFO, WM_INITDIALOG,
-    WM_MENUSELECT, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE,
-    WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_OVERLAPPEDWINDOW,
-    WS_VISIBLE,
+    WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_GETMINMAXINFO,
+    WM_HELP, WM_INITDIALOG, WM_MENUSELECT, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT,
+    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CHILD,
+    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -285,6 +288,18 @@ pub enum Event<'a> {
         row: usize,
         /// The column.
         column: usize,
+        /// What to fill in.
+        colour: &'a mut Option<Colour>,
+    },
+    /// The user asked for help: F1 in the window or a dialog of it.
+    Help,
+    /// A static control (a label, a value, a status line) is about to be
+    /// drawn: give it a colour of its own for its text, or leave it as it
+    /// is for the system's. A colour is given up for the system's text
+    /// colour when a high-contrast theme is on.
+    StaticColour {
+        /// The id of the control.
+        id: u16,
         /// What to fill in.
         colour: &'a mut Option<Colour>,
     },
@@ -1066,6 +1081,9 @@ unsafe fn dialog_message(
         return result.unwrap_or(1);
     }
     match result {
+        // The colour messages are the exception: the brush is the
+        // procedure's own result.
+        Some(brush) if message == WM_CTLCOLORSTATIC => brush,
         // A dialog procedure says whether it handled the message; the
         // result of the message itself goes in the dialog's data.
         Some(result) => {
@@ -1170,6 +1188,31 @@ fn dispatch(
                 }
             };
             result(handler.event(hwnd, Event::MenuSelect(highlight)), 0)
+        }
+        WM_HELP => result(handler.event(hwnd, Event::Help), 1),
+        WM_CTLCOLORSTATIC => {
+            let control = HWND(lparam.0 as *mut _);
+            // SAFETY: the call takes any handle; a static control of this
+            // window has its id.
+            let id = unsafe { GetDlgCtrlID(control) } as u16;
+            let mut colour = None;
+            handler.event(
+                hwnd,
+                Event::StaticColour {
+                    id,
+                    colour: &mut colour,
+                },
+            );
+            let colour = crate::metrics::chosen(colour?);
+            let dc = HDC(wparam.0 as *mut _);
+            // SAFETY: for this message `wparam` is the control's device
+            // context, valid while the message is answered. The brush is
+            // the system's own, which is never freed.
+            unsafe {
+                SetTextColor(dc, colour.colorref());
+                SetBkMode(dc, TRANSPARENT);
+                Some(GetSysColorBrush(COLOR_BTNFACE).0 as isize)
+            }
         }
         WM_CONTEXTMENU => {
             let (x, y) = (

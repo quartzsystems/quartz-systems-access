@@ -1524,6 +1524,7 @@ dependencies = [
  "qsa-sql",
  "qsa-transfer",
  "qsa-ui",
+ "qsa-win32",
  "rustls",
  "scs",
  "tn5250",

@@ -41,6 +41,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   controls. Message Details shows the sections in a read-only text box,
   each heading in bold, which can be scrolled and copied from; for this
   program's own messages Help opens the message's topic.
+- Windows: Sign On and Change Password are dialogs of the common controls,
+  with the same fields, checks and messages; F1 opens Signing On in Help.
 - Windows: a dialog opened with no window to centre on opens in the middle
   of the main monitor.
 
@@ -52,6 +54,10 @@ each crate's name. Breaking changes are marked **Breaking**.
   dialogs, image lists, capture for screenshot tests), from RustModem's
   `ui/win32`. `pre_translate` and `set_accelerators` let native windows run
   in another message loop (FLTK's, while both kinds are open).
+- Besides RustModem's: `RichEdit::set_document` (text in pieces, each bold
+  or not); `Event::StaticColour` (a static control's text colour, given up
+  under a high-contrast theme); `Event::Help` (F1); a dialog with no owner
+  opens centred on the main monitor (`DS_CENTER`).
 
 ### qsa-ui
 
@@ -67,11 +73,6 @@ each crate's name. Breaking changes are marked **Breaking**.
 - `InputBox::view`, `msgdetails::details_view` and `system_details_view`;
   on Windows the input box and the details dialog are dialogs of the
   common controls.
-
-### qsa-win32
-
-- `RichEdit::set_document`: text in pieces, each bold or not.
-- A dialog with no owner opens centred on the main monitor (`DS_CENTER`).
 
 ## 1.2.0 (2026-11-11)
 
