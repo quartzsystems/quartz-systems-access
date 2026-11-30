@@ -1805,15 +1805,13 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
     ));
     out.push((
         "load-keyboard-map".to_owned(),
-        loadmap::build(
+        loadmap::view(
             Path::new("operations.qkm"),
             &[
                 ("Payroll".to_owned(), "sys1.example.net".to_owned()),
                 ("Development".to_owned(), "dev.example.net".to_owned()),
             ],
-        )
-        .window
-        .into(),
+        ),
     ));
     out.push((
         "start-5250-printer".to_owned(),

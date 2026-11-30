@@ -4,19 +4,23 @@
 
 //! Load Keyboard Map: where a `.qkm` file opened on its own goes. It is
 //! copied into an open session (kept when that session is saved), or made
-//! the map new sessions start from.
+//! the map new sessions start from. On Windows the dialog is one of the
+//! common controls ([`native`]); elsewhere it is drawn with FLTK
+//! ([`build`]).
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::path::Path;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
 use fltk::prelude::*;
 use fltk::window::Window;
 use qsa_config::qkm::KeymapFile;
 use qsa_config::qsd::KeymapOverrides;
 use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 use qsa_ui::theme::{self, colors};
 use qsa_ui::{controls, msgdetails};
@@ -63,17 +67,7 @@ fn build_with(file: &Path, sessions: &[(String, String)]) -> (LoadMapDialog, cha
     window.set_label("Load Keyboard Map");
     window.set_color(colors::FACE);
     window.make_modal(true);
-    let name = file.file_name().map_or_else(
-        || file.display().to_string(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let mut l = controls::label(
-        m,
-        m,
-        W - 2 * m,
-        34,
-        &format!("Copy the keyboard map in {name} into:"),
-    );
+    let mut l = controls::label(m, m, W - 2 * m, 34, &prompt(file));
     l.set_align(fltk::enums::Align::Left | fltk::enums::Align::Inside | fltk::enums::Align::Wrap);
     let mut list = ListTable::new(
         m,
@@ -103,6 +97,51 @@ pub fn build(file: &Path, sessions: &[(String, String)]) -> LoadMapDialog {
     build_with(file, sessions).0
 }
 
+/// What the dialog says above the list.
+fn prompt(file: &Path) -> String {
+    let name = file.file_name().map_or_else(
+        || file.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    format!("Copy the keyboard map in {name} into:")
+}
+
+/// The dialog as a screenshot view: on Windows the dialog of the common
+/// controls, elsewhere the FLTK window.
+pub fn view(file: &Path, sessions: &[(String, String)]) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    {
+        native::view(file, sessions)
+    }
+    #[cfg(not(windows))]
+    {
+        build(file, sessions).window.into()
+    }
+}
+
+/// Asks where the map goes: the row chosen (a session's, or the last for
+/// new sessions), or `None`.
+#[cfg(not(windows))]
+fn choose(path: &Path, sessions: &[(String, String)], parent: Option<&dyn Owner>) -> Option<usize> {
+    let (mut d, rx) = build_with(path, sessions);
+    center_on(&mut d.window, parent);
+    d.window.show();
+    while d.window.shown() {
+        app::wait();
+        match rx.recv() {
+            Some(true) => {
+                if let Some(i) = d.list.selected() {
+                    d.window.hide();
+                    return Some(i);
+                }
+            }
+            Some(false) => d.window.hide(),
+            None => {}
+        }
+    }
+    None
+}
+
 /// Reads `path` and asks where its map goes, then puts it there.
 pub fn run(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     let file = match KeymapFile::load(path) {
@@ -117,26 +156,14 @@ pub fn run(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     let open = super::windows();
     let rows_in: Vec<(String, String)> =
         open.iter().map(|s| (s.title(), s.system_name())).collect();
-    let (mut d, rx) = build_with(path, &rows_in);
-    center_on(&mut d.window, parent);
-    d.window.show();
-    let mut target = None;
-    while d.window.shown() {
-        app::wait();
-        match rx.recv() {
-            Some(true) => {
-                if let Some(i) = d.list.selected() {
-                    target = Some(match open.get(i) {
-                        Some(s) => Target::Session(s.clone()),
-                        None => Target::NewSessions,
-                    });
-                    d.window.hide();
-                }
-            }
-            Some(false) => d.window.hide(),
-            None => {}
-        }
-    }
+    #[cfg(windows)]
+    let chosen = native::choose(path, &rows_in, parent);
+    #[cfg(not(windows))]
+    let chosen = choose(path, &rows_in, parent);
+    let target = chosen.map(|i| match open.get(i) {
+        Some(s) => Target::Session(s.clone()),
+        None => Target::NewSessions,
+    });
     match target {
         Some(Target::Session(s)) => {
             s.load_keymap(file.map, path);
@@ -154,5 +181,117 @@ pub fn run(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
             msgdetails::show_message(parent, &m);
         }
         None => {}
+    }
+}
+
+/// The dialog on Windows: a dialog of the common controls with the same
+/// list.
+#[cfg(windows)]
+mod native {
+    use std::cell::Cell;
+    use std::path::Path;
+    use std::rc::Rc;
+
+    use qsa_ui::Owner;
+    use qsa_win32::units::MARGIN;
+    use qsa_win32::{
+        Align, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code, id,
+    };
+
+    use super::{prompt, rows};
+
+    const LIST: u16 = 100;
+
+    fn template(file: &Path) -> DialogTemplate {
+        let (w, h) = (240, 160);
+        let lw = w - 2 * MARGIN;
+        DialogTemplate::new("Load Keyboard Map", w, h)
+            .note(0xFFFF, MARGIN, MARGIN, lw, 18, &prompt(file))
+            .list_view(LIST, MARGIN, MARGIN + 22, lw, h - 3 * MARGIN - 14 - 22)
+            .ok_cancel()
+    }
+
+    struct Dialog {
+        rows: Vec<[String; 2]>,
+        chosen: Cell<Option<usize>>,
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
+            let list = ListView::of(d.item(LIST));
+            match event {
+                Event::InitDialog => {
+                    let px = |w: i32| d.dialog_units(Rect::new(0, 0, w, 8)).width;
+                    list.set_columns(&[
+                        Column::new("Session", px(96), Align::Left),
+                        Column::new("System", px(120), Align::Left),
+                    ]);
+                    list.set_row_count(self.rows.len());
+                    list.select(Some(0));
+                    Reply::Default
+                }
+                Event::ListCell {
+                    id: LIST,
+                    row,
+                    column,
+                    cell,
+                } => {
+                    if let Some(r) = self.rows.get(row) {
+                        cell.text = r[column.min(1)].clone();
+                    }
+                    Reply::Handled
+                }
+                Event::ListActivate { id: LIST, row } => {
+                    self.chosen.set(Some(row));
+                    d.end_dialog(id::OK);
+                    Reply::Handled
+                }
+                Event::Command {
+                    id: id::OK,
+                    code: code::CLICKED,
+                } => {
+                    if let Some(i) = list.selected() {
+                        self.chosen.set(Some(i));
+                        d.end_dialog(id::OK);
+                    }
+                    Reply::Handled
+                }
+                Event::Help => {
+                    crate::help::show(crate::help::topic::DISPLAY_5250);
+                    Reply::Handled
+                }
+                _ => Reply::Default,
+            }
+        }
+    }
+
+    fn dialog(sessions: &[(String, String)]) -> Rc<Dialog> {
+        let rows = rows(sessions)
+            .into_iter()
+            .map(|r| {
+                let mut t = r.into_iter().map(|c| c.text);
+                [t.next().unwrap_or_default(), t.next().unwrap_or_default()]
+            })
+            .collect();
+        Rc::new(Dialog {
+            rows,
+            chosen: Cell::new(None),
+        })
+    }
+
+    pub fn choose(
+        path: &Path,
+        sessions: &[(String, String)],
+        parent: Option<&dyn Owner>,
+    ) -> Option<usize> {
+        let d = dialog(sessions);
+        qsa_ui::native::modal(&template(path), parent, d.clone());
+        d.chosen.get()
+    }
+
+    pub fn view(file: &Path, sessions: &[(String, String)]) -> qsa_ui::goldens::View {
+        let d = dialog(sessions);
+        let file = file.to_owned();
+        qsa_ui::goldens::View::image(move || qsa_ui::native::capture_modal(&template(&file), d))
     }
 }

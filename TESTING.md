@@ -336,7 +336,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `main`, `main-messages-waiting`, `system-configurations`,
   `start-5250`, `start-5250-printer`, `verify-connection`, `keyboard-map`,
-  `keyboard-map-loaded`: windows of the common controls.
+  `keyboard-map-loaded`, `load-keyboard-map`: windows of the common
+  controls.
 - Windows only: `session-properties-general`,
   `session-properties-auto-sign-on`, `session-properties-auto-sign-on-disabled`,
   `ifs-properties`, `ifs-properties-link`: property sheets of the common

@@ -52,7 +52,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   link, and the task says it when chosen from the Actions menu.
 - Windows: System Configurations is a dialog of the common controls, with
   the same list, buttons and status line, and so are Start 5250 Display,
-  Start 5250 Printer, Verify Connection and Keyboard Map (whose Change Key
+  Start 5250 Printer, Verify Connection, Load Keyboard Map and Keyboard Map
+  (whose Change Key
   dialog stays as it was until the 5250 window moves, since it names keys
   as that window does).
 - Windows: System Properties (and New System Configuration) is a property
