@@ -35,7 +35,7 @@ const STATUS: u16 = 104;
 const POLL: usize = 1;
 
 /// Each column's width in dialog units, in the order of [`COLUMNS`].
-const WIDTHS: [i32; 3] = [108, 36, 210];
+const WIDTHS: [i32; 3] = [104, 34, 196];
 
 fn template(system: &str) -> DialogTemplate {
     let (w, h) = (366, 176);

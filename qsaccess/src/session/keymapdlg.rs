@@ -457,8 +457,8 @@ mod native {
                     let list = ListView::of(d.item(LIST));
                     let px = |w: i32| d.dialog_units(Rect::new(0, 0, w, 8)).width;
                     list.set_columns(&[
-                        Column::new("Key", px(86), Align::Left),
-                        Column::new("5250 function", px(98), Align::Left),
+                        Column::new("Key", px(78), Align::Left),
+                        Column::new("5250 function", px(88), Align::Left),
                     ]);
                     self.fill(d, None);
                     Reply::Default
