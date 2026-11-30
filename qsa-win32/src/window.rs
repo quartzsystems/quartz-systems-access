@@ -28,8 +28,8 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, GetSysColorBrush, HBRUSH, HDC, InvalidateRect, SetBkMode, SetTextColor,
-    TRANSPARENT, UpdateWindow,
+    COLOR_BTNFACE, GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, SelectObject, SetBkMode,
+    SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::UI::Controls::{
     CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDDS_SUBITEM, CDRF_DODEFAULT, CDRF_NEWFONT,
@@ -54,10 +54,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetMenu, SetTimer, SetWindowLongPtrW,
     SetWindowPlacement, SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE,
     WINDOW_LONG_PTR_INDEX, WINDOW_STYLE, WINDOWPLACEMENT, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
-    WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_GETMINMAXINFO,
-    WM_HELP, WM_INITDIALOG, WM_MENUSELECT, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY, WM_SETFONT,
-    WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CHILD,
-    WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DPICHANGED, WM_DRAWITEM, WM_GETFONT,
+    WM_GETMINMAXINFO, WM_HELP, WM_INITDIALOG, WM_MENUSELECT, WM_NCCREATE, WM_NCDESTROY, WM_NOTIFY,
+    WM_SETFONT, WM_SETTINGCHANGE, WM_SIZE, WM_SYSCOLORCHANGE, WM_THEMECHANGED, WM_TIMER,
+    WNDCLASSEXW, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use windows::core::{BOOL, PCWSTR, w};
 
@@ -290,6 +290,16 @@ pub enum Event<'a> {
         column: usize,
         /// What to fill in.
         colour: &'a mut Option<Colour>,
+    },
+    /// A list view asks whether a row is drawn in bold. Left as it is, it
+    /// is not.
+    ListRowBold {
+        /// The id of the list view.
+        id: u16,
+        /// The row.
+        row: usize,
+        /// What to fill in.
+        bold: &'a mut bool,
     },
     /// The user asked for help: F1 in the window or a dialog of it.
     Help,
@@ -1265,6 +1275,24 @@ fn scroll_panel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> O
     }
 }
 
+/// The bold message font at `dpi`, for the bold rows of list views: made
+/// once for each DPI and kept.
+fn bold_font(dpi: u32) -> HFONT {
+    thread_local! {
+        static BOLD: RefCell<Vec<(u32, Font)>> = const { RefCell::new(Vec::new()) };
+    }
+    BOLD.with(|b| {
+        let mut b = b.borrow_mut();
+        if let Some((_, f)) = b.iter().find(|(d, _)| *d == dpi) {
+            return f.handle();
+        }
+        let f = Font::bold(dpi);
+        let h = f.handle();
+        b.push((dpi, f));
+        h
+    })
+}
+
 /// The dialog procedure of the dialogs this crate shows. The parameter a
 /// dialog is created with is its boxed handler.
 pub(crate) unsafe extern "system" fn dialog_proc(
@@ -1600,6 +1628,28 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
                 // Set for every cell: the structure is carried from one
                 // cell of the row to the next.
                 draw.clrText = colour.map_or(COLORREF(CLR_DEFAULT as u32), Colour::colorref);
+                let mut bold = false;
+                handler.event(
+                    hwnd,
+                    Event::ListRowBold {
+                        id,
+                        row: draw.nmcd.dwItemSpec,
+                        bold: &mut bold,
+                    },
+                );
+                let list = Hwnd(header.hwndFrom);
+                let font = if bold {
+                    bold_font(list.dpi())
+                } else {
+                    // The list's own font, as WM_GETFONT gives it.
+                    HFONT(list.send(WM_GETFONT, 0, 0) as *mut _)
+                };
+                if !font.is_invalid() {
+                    // SAFETY: the device context is the one being drawn
+                    // with; the font outlives the drawing (the list's own,
+                    // or one kept for the program's life).
+                    unsafe { SelectObject(draw.nmcd.hdc, font.into()) };
+                }
                 Some(CDRF_NEWFONT as isize)
             } else {
                 Some(CDRF_DODEFAULT as isize)

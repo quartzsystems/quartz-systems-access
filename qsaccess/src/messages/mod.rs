@@ -30,6 +30,10 @@
 //! Before QAP version 6 Messages is not offered (`QAD5001`). The network
 //! never runs on the GUI thread: a page is listed on a thread of its own,
 //! which holds the shared client only to send.
+//!
+//! What the window does is [`MessagesWindow`]'s on every platform; what
+//! shows it is a [`View`]: on Windows a window of the common controls
+//! (`window_win`), elsewhere FLTK's ([`FltkView`]).
 
 pub mod arrived;
 #[cfg(windows)]
@@ -40,6 +44,8 @@ pub mod send;
 #[cfg(windows)]
 mod send_win;
 pub mod watching;
+#[cfg(windows)]
+mod window_win;
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -51,7 +57,7 @@ use fltk::button::Button;
 use fltk::enums::{Align, CallbackTrigger, FrameType, Key as KeyCode, Shortcut};
 use fltk::frame::Frame;
 use fltk::input::Input;
-use fltk::menu::{Choice, MenuBar, MenuFlag};
+use fltk::menu::{Choice, MenuFlag};
 use fltk::prelude::*;
 use fltk::text::{TextBuffer, TextDisplay, WrapMode};
 use fltk::window::Window;
@@ -113,21 +119,177 @@ pub enum Cmd {
     HelpTopics,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub menu: MenuBar,
-    pub queue: Choice,
-    pub list: ListTable,
-    pub paging: Frame,
-    pub previous: Button,
-    pub next: Button,
-    pub detail: TextDisplay,
-    pub detail_text: TextBuffer,
-    pub link: Button,
-    pub reply: Input,
-    pub reply_button: Button,
-    pub status: StatusBar,
+/// What the logic asks of the window.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    /// Shows it over `parent`, where it was made.
+    fn show(&self, parent: Option<&dyn Owner>);
+    /// Brings it forward.
+    fn raise(&self);
+    fn hide(&self);
+    /// The queue selector's entries, `at` chosen.
+    fn set_queues(&self, entries: &[String], at: usize);
+    fn queue_index(&self) -> usize;
+    /// The page's rows, and which are bold.
+    fn set_rows(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>, bold: Vec<bool>);
+    fn select_rows(&self, rows: &[usize]);
+    /// Scrolls the list so that `row` is in view (at the top, if it can).
+    fn scroll_to(&self, row: usize);
+    fn selected_rows(&self) -> Vec<usize>;
+    fn selected(&self) -> Option<usize>;
+    fn set_sort(&self, sort: Option<(usize, bool)>);
+    fn set_paging(&self, text: &str, previous: bool, next: bool);
+    fn set_detail(&self, text: &str);
+    /// The link to a message's reply or inquiry, or none.
+    fn set_link(&self, label: Option<&str>);
+    /// Reply on or off; off, its field is emptied.
+    fn set_reply_enabled(&self, on: bool);
+    fn reply(&self) -> String;
+    fn clear_reply(&self);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    queue: Choice,
+    list: ListTable,
+    paging: Frame,
+    previous: Button,
+    next: Button,
+    detail_text: TextBuffer,
+    link: Button,
+    reply: Input,
+    reply_button: Button,
+    status: StatusBar,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn raise(&self) {
+        self.window.clone().show();
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_queues(&self, entries: &[String], at: usize) {
+        let mut c = self.queue.clone();
+        c.clear();
+        for e in entries {
+            c.add_choice(&e.replace('/', "\\/"));
+        }
+        c.set_value(at as i32);
+    }
+
+    fn queue_index(&self) -> usize {
+        usize::try_from(self.queue.value()).unwrap_or(0)
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<qsa_ui::listtable::Cell>>, bold: Vec<bool>) {
+        let mut list = self.list.clone();
+        list.set_rows(rows);
+        list.set_bold(bold);
+    }
+
+    fn select_rows(&self, rows: &[usize]) {
+        self.list.clone().select_rows(rows);
+    }
+
+    fn scroll_to(&self, row: usize) {
+        self.list.table().clone().set_row_position(row as i32);
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.list.selected_rows()
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.list.selected()
+    }
+
+    fn set_sort(&self, sort: Option<(usize, bool)>) {
+        self.list.clone().set_sort(sort);
+    }
+
+    fn set_paging(&self, text: &str, previous: bool, next: bool) {
+        self.paging.clone().set_label(text);
+        for (b, on) in [(&self.previous, previous), (&self.next, next)] {
+            let mut b = b.clone();
+            if on {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+        self.window.clone().redraw();
+    }
+
+    fn set_detail(&self, text: &str) {
+        self.detail_text.clone().set_text(text);
+    }
+
+    fn set_link(&self, label: Option<&str>) {
+        let mut link = self.link.clone();
+        match label {
+            Some(l) => {
+                link.set_label(l);
+                link.show();
+            }
+            None => link.hide(),
+        }
+    }
+
+    fn set_reply_enabled(&self, on: bool) {
+        let mut reply = self.reply.clone();
+        let mut button = self.reply_button.clone();
+        if on {
+            reply.activate();
+            button.activate();
+        } else {
+            reply.set_value("");
+            reply.deactivate();
+            button.deactivate();
+        }
+    }
+
+    fn reply(&self) -> String {
+        self.reply.value()
+    }
+
+    fn clear_reply(&self) {
+        self.reply.clone().set_value("");
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set_status(text, status);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// A look through the whole queue for a link's message: its place,
@@ -160,7 +322,7 @@ struct St {
 
 /// One Messages window.
 pub struct MessagesWindow {
-    pub w: Widgets,
+    view: Box<dyn View>,
     rx: chan::Receiver<Cmd>,
     st: RefCell<St>,
     /// The messages selected before a refill, by key.
@@ -183,8 +345,10 @@ pub fn blocked(system: &str, version: Option<u16>) -> Option<Message> {
     }
 }
 
-fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Cmd>) {
-    let (tx, rx) = chan::channel::<Cmd>();
+/// The FLTK window for `system`; its menus and controls send `tx` their
+/// commands.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     window.set_label(&format!("{FUNCTION} - {system}"));
     window.set_icon(Some(qsa_ui::glyph::app_icon()));
@@ -290,37 +454,37 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Cmd>) {
     window.resizable(list.table());
     window.end();
     window.set_callback(move |_| tx.send(Cmd::Close));
-    (
-        Widgets {
-            window,
-            menu,
-            queue,
-            list,
-            paging,
-            previous,
-            next,
-            detail,
-            detail_text,
-            link,
-            reply,
-            reply_button,
-            status,
-        },
-        rx,
-    )
+    let _ = (menu, detail);
+    FltkView {
+        window,
+        queue,
+        list,
+        paging,
+        previous,
+        next,
+        detail_text,
+        link,
+        reply,
+        reply_button,
+        status,
+    }
 }
 
 impl MessagesWindow {
     /// The window for `system` as `profile`, offering `QSYSOPR` when
     /// `operator`; not shown and not listing (screenshots use it so).
     pub fn build(system: &System, profile: &str, operator: bool) -> Rc<MessagesWindow> {
-        let (w, rx) = build_widgets(&system.name);
+        let (tx, rx) = chan::channel::<Cmd>();
+        #[cfg(windows)]
+        let view: Box<dyn View> = window_win::build(&system.name, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(&system.name, tx));
         let mut queues = vec![Queue::Own];
         if operator {
             queues.push(Queue::SystemOperator);
         }
         let win = Rc::new(MessagesWindow {
-            w,
+            view,
             rx,
             keep: RefCell::new(Vec::new()),
             st: RefCell::new(St {
@@ -370,9 +534,8 @@ impl MessagesWindow {
     /// Selects row `i`, scrolled into view, and shows it in the detail pane
     /// (screenshots).
     pub fn select_row(&self, i: usize, sent: &dyn Fn(i64) -> String) {
-        let mut list = self.w.list.clone();
-        list.select_rows(&[i]);
-        list.table().clone().set_row_position(i as i32);
+        self.view.select_rows(&[i]);
+        self.view.scroll_to(i);
         self.show_detail(sent);
     }
 
@@ -386,12 +549,13 @@ impl MessagesWindow {
         self.st.borrow().queue.clone()
     }
 
-    pub fn window(&self) -> &Window {
-        &self.w.window
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
     }
 
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.view.owner())
     }
 
     fn queue_name(&self) -> String {
@@ -401,28 +565,26 @@ impl MessagesWindow {
 
     fn report(&self, text: &str) {
         crate::log!("{}: {text}", self.system());
-        self.w.status.clone().set_message(text);
+        self.view.set_message(text);
     }
 
     fn fill_selector(&self) {
         let st = self.st.borrow();
-        let mut c = self.w.queue.clone();
-        c.clear();
-        for q in &st.queues {
-            c.add_choice(&model::queue_choice(q, &st.profile).replace('/', "\\/"));
-        }
-        c.add_choice("Other queue...");
+        let mut entries: Vec<String> = st
+            .queues
+            .iter()
+            .map(|q| model::queue_choice(q, &st.profile))
+            .collect();
+        entries.push("Other queue...".to_owned());
         let at = st.queues.iter().position(|q| *q == st.queue).unwrap_or(0);
-        c.set_value(at as i32);
+        self.view.set_queues(&entries, at);
     }
 
     /// The rows from the page kept, keeping the selection by key.
     fn fill(&self, sent: &dyn Fn(i64) -> String) {
         let st = self.st.borrow();
-        let mut list = self.w.list.clone();
         let rows = st.msgs.iter().map(|m| model::row(m, sent)).collect();
-        list.set_rows(rows);
-        list.set_bold(model::bold(&st.msgs));
+        self.view.set_rows(rows, model::bold(&st.msgs));
         let keep = self.keep.borrow();
         let again: Vec<usize> = st
             .msgs
@@ -431,23 +593,13 @@ impl MessagesWindow {
             .filter(|(_, m)| keep.contains(&m.key))
             .map(|(i, _)| i)
             .collect();
-        list.select_rows(&again);
-        list.set_sort(st.sort);
-        self.w
-            .paging
-            .clone()
-            .set_label(&model::paging_line(&st.paging, st.msgs.len()));
-        for (b, on) in [
-            (&self.w.previous, st.paging.has_previous()),
-            (&self.w.next, st.paging.has_next()),
-        ] {
-            let mut b = b.clone();
-            if on {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
-        }
+        self.view.select_rows(&again);
+        self.view.set_sort(st.sort);
+        self.view.set_paging(
+            &model::paging_line(&st.paging, st.msgs.len()),
+            st.paging.has_previous(),
+            st.paging.has_next(),
+        );
         let sorted = st.sort.map(|(c, _)| model::COLUMNS[c].0);
         let line = model::list_line(
             st.paging.total,
@@ -456,16 +608,14 @@ impl MessagesWindow {
         );
         drop(st);
         drop(keep);
-        self.w.status.clone().set_message(&line);
+        self.view.set_message(&line);
         self.show_detail(sent);
-        self.w.window.clone().redraw();
     }
 
     /// The messages selected, in the order shown.
     fn selected(&self) -> Vec<QueuedMessage> {
         let st = self.st.borrow();
-        self.w
-            .list
+        self.view
             .selected_rows()
             .into_iter()
             .filter_map(|i| st.msgs.get(i).cloned())
@@ -476,7 +626,7 @@ impl MessagesWindow {
     /// selected.
     fn current(&self) -> Option<QueuedMessage> {
         let st = self.st.borrow();
-        self.w.list.selected().and_then(|i| st.msgs.get(i).cloned())
+        self.view.selected().and_then(|i| st.msgs.get(i).cloned())
     }
 
     fn keep_selection(&self) {
@@ -486,31 +636,15 @@ impl MessagesWindow {
     /// The detail pane, the link and Reply for the current message.
     fn show_detail(&self, sent: &dyn Fn(i64) -> String) {
         let m = self.current();
-        let mut buf = self.w.detail_text.clone();
-        buf.set_text(
+        self.view.set_detail(
             &m.as_ref()
                 .map(|m| model::detail(m, sent))
                 .unwrap_or_default(),
         );
-        let mut link = self.w.link.clone();
-        match m.as_ref().and_then(Link::of) {
-            Some(l) => {
-                link.set_label(l.label());
-                link.show();
-            }
-            None => link.hide(),
-        }
-        let waiting = m.as_ref().is_some_and(needs_reply);
-        let mut reply = self.w.reply.clone();
-        let mut button = self.w.reply_button.clone();
-        if waiting {
-            reply.activate();
-            button.activate();
-        } else {
-            reply.set_value("");
-            reply.deactivate();
-            button.deactivate();
-        }
+        self.view
+            .set_link(m.as_ref().and_then(Link::of).map(|l| l.label()));
+        self.view
+            .set_reply_enabled(m.as_ref().is_some_and(needs_reply));
     }
 
     /// Asks for the page in view, unless a request is in flight (then once
@@ -540,13 +674,13 @@ impl MessagesWindow {
     fn pump(&self) -> bool {
         while let Some(c) = self.rx.recv() {
             self.command(c);
-            if !self.w.window.shown() {
+            if !self.view.shown() {
                 return false;
             }
         }
         self.take_listing();
         self.take_finding();
-        self.w.window.shown()
+        self.view.shown()
     }
 
     fn take_listing(&self) {
@@ -679,7 +813,7 @@ impl MessagesWindow {
                 };
                 if moved {
                     self.keep.borrow_mut().clear();
-                    self.w.list.table().clone().set_row_position(0);
+                    self.view.scroll_to(0);
                     self.list();
                 }
             }
@@ -724,14 +858,14 @@ impl MessagesWindow {
                     options::open(self.parent(), &state, &system);
                 }
             }
-            Cmd::Close => self.w.window.clone().hide(),
+            Cmd::Close => self.view.hide(),
             Cmd::About => crate::about::show(self.parent()),
             Cmd::HelpTopics => crate::help::show(crate::help::topic::MESSAGES),
         }
     }
 
     fn queue_changed(&self) {
-        let at = usize::try_from(self.w.queue.value()).unwrap_or(0);
+        let at = self.view.queue_index();
         let n = self.st.borrow().queues.len();
         let q = if at < n {
             self.st.borrow().queues[at].clone()
@@ -784,7 +918,7 @@ impl MessagesWindow {
             return;
         };
         let Some(h) = self.handle_now() else { return };
-        let text = self.w.reply.value().trim().to_owned();
+        let text = self.view.reply().trim().to_owned();
         let queue = self.queue();
         let key = m.key;
         let t = text.clone();
@@ -807,7 +941,7 @@ impl MessagesWindow {
                         });
                     }
                 }
-                self.w.reply.clone().set_value("");
+                self.view.clear_reply();
                 self.keep_selection();
                 self.fill(&crate::splf::model::local_time);
                 self.list();
@@ -907,9 +1041,8 @@ impl MessagesWindow {
         };
         let at = self.st.borrow().msgs.iter().position(|m| link.leads_to(m));
         if let Some(i) = at {
-            let mut list = self.w.list.clone();
-            list.select_rows(&[i]);
-            list.table().clone().set_row_position(i as i32);
+            self.view.select_rows(&[i]);
+            self.view.scroll_to(i);
             self.show_detail(&crate::splf::model::local_time);
             return;
         }
@@ -1013,11 +1146,11 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let existing = WINDOWS.with(|v| {
         v.borrow()
             .iter()
-            .find(|w| w.w.window.shown() && w.system().eq_ignore_ascii_case(system))
+            .find(|w| w.view.shown() && w.system().eq_ignore_ascii_case(system))
             .cloned()
     });
     if let Some(w) = existing {
-        w.w.window.clone().show();
+        w.view.raise();
         return;
     }
     let Some(sys) = state.borrow().systems.get(system).cloned() else {
@@ -1050,11 +1183,8 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
         st.state = Some(state.clone());
         st.handle = Some(h);
     }
-    let mut win = w.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
-    w.w.status
-        .clone()
+    w.view.show(parent);
+    w.view
         .set_status(&format!("{}: {profile}", sys.name), Status::Active);
     w.list();
     WINDOWS.with(|v| v.borrow_mut().push(w));
@@ -1068,7 +1198,7 @@ pub fn watch_events(system: &str, events: &[WatchEvent]) {
     let windows: Vec<Rc<MessagesWindow>> = WINDOWS.with(|v| {
         v.borrow()
             .iter()
-            .filter(|w| w.w.window.shown() && w.system().eq_ignore_ascii_case(system))
+            .filter(|w| w.view.shown() && w.system().eq_ignore_ascii_case(system))
             .cloned()
             .collect()
     });
@@ -1114,7 +1244,7 @@ pub fn pump() {
 /// Whether any Messages window, Send Message dialog or Message Arrived is
 /// open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown()))
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.view.shown()))
         || send::any_open()
         || arrived::any_open()
 }

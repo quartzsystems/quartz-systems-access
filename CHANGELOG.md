@@ -68,6 +68,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   scroll in a panel, and F1, F10, "+" and "?" work as before.
 - Windows: Certificate Management is a window of the common controls,
   and View and the choice of systems are dialogs of them.
+- Windows: Messages is a window of the common controls, with the same
+  menus, list (inquiries waiting in bold, a click on a heading sorting),
+  detail, reply and status bar.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

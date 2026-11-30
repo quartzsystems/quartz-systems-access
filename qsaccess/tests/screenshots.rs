@@ -619,7 +619,7 @@ fn messages_window(
     all: &[qap_client::proto::ops::messages::QueuedMessage],
     start: usize,
     select: Option<usize>,
-) -> Window {
+) -> View {
     use qsaccess::messages::MessagesWindow;
     use qsaccess::splf::model::utc_time;
     let st = state.borrow();
@@ -630,9 +630,9 @@ fn messages_window(
     if let Some(i) = select {
         w.select_row(i, &utc_time);
     }
-    let win = w.window().clone();
+    let v = w.view();
     std::mem::forget(w);
-    win
+    v
 }
 
 fn messages_views(state: &Shared) -> Vec<(String, View)> {
@@ -660,11 +660,11 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
     vec![
         (
             "messages".to_owned(),
-            messages_window(state, &Queue::Own, &own, 0, None).into(),
+            messages_window(state, &Queue::Own, &own, 0, None),
         ),
         (
             "messages-operator".to_owned(),
-            messages_window(state, &Queue::SystemOperator, &operator, 0, None).into(),
+            messages_window(state, &Queue::SystemOperator, &operator, 0, None),
         ),
         (
             "messages-operator-inquiries".to_owned(),
@@ -674,16 +674,15 @@ fn messages_views(state: &Shared) -> Vec<(String, View)> {
                 &operator,
                 100,
                 Some(first_inquiry - 100),
-            )
-            .into(),
+            ),
         ),
         (
             "messages-empty".to_owned(),
-            messages_window(state, &team, &[], 0, None).into(),
+            messages_window(state, &team, &[], 0, None),
         ),
         (
             "messages-detail".to_owned(),
-            messages_window(state, &Queue::Own, &own, 0, cpa5305).into(),
+            messages_window(state, &Queue::Own, &own, 0, cpa5305),
         ),
         (
             "messages-invalid-reply".to_owned(),

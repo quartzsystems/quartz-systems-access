@@ -338,8 +338,9 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `prompt-qualifiers`, `prompt-list`, `prompt-additional`, `prompt-elements`,
   `prompt-checked`, `certificate-management`,
   `certificate-management-this-computer`, `certificate-view`,
-  `certificate-view-expired`, `certificate-import-systems`: windows of the
-  common controls.
+  `certificate-view-expired`, `certificate-import-systems`, `messages`,
+  `messages-operator`, `messages-operator-inquiries`, `messages-empty`,
+  `messages-detail`: windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
