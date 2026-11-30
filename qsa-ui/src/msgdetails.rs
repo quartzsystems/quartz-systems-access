@@ -319,7 +319,11 @@ mod native {
                         .map(|(t, b)| (t.as_str(), *b))
                         .collect();
                     RichEdit::of(dialog.item(TEXT)).set_document(&pieces);
-                    Reply::Default
+                    // Close has the focus, as it had in the FLTK dialog: the
+                    // dialog manager would give it to the text and select
+                    // all of it.
+                    dialog.item(qsa_win32::id::CANCEL).focus();
+                    Reply::Handled
                 }
                 Event::Command {
                     id: HELP,
