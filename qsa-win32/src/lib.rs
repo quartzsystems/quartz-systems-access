@@ -44,11 +44,15 @@
 //! assert_send::<qsa_win32::ListView>();
 //! ```
 //!
-//! What crosses threads is a [`UiSender`], which is made for it:
+//! What crosses threads is a [`UiSender`], which is made for it (the crate
+//! is empty elsewhere than on Windows, so the example is too):
 //!
 //! ```
+//! # #[cfg(windows)]
+//! # {
 //! fn assert_send<T: Send>() {}
 //! assert_send::<qsa_win32::UiSender<String>>();
+//! # }
 //! ```
 
 #![cfg(windows)]
