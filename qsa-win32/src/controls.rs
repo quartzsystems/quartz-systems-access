@@ -126,6 +126,63 @@ pub fn edit_replace_selection(edit: Hwnd, text: &str) {
     edit.send(REPLACE_SEL, 1, text.as_ptr() as isize);
 }
 
+/// What an edit control can be asked to do to its text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditCommand {
+    Undo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// Has an edit control do `what`, as its own menu would.
+pub fn edit_command(edit: Hwnd, what: EditCommand) {
+    /// EM_UNDO, WM_CUT, WM_COPY and WM_PASTE.
+    const UNDO: u32 = 0x00C7;
+    const CUT: u32 = 0x0300;
+    const COPY: u32 = 0x0301;
+    const PASTE: u32 = 0x0302;
+    match what {
+        EditCommand::Undo => {
+            edit.send(UNDO, 0, 0);
+        }
+        EditCommand::Cut => {
+            edit.send(CUT, 0, 0);
+        }
+        EditCommand::Copy => {
+            edit.send(COPY, 0, 0);
+        }
+        EditCommand::Paste => {
+            edit.send(PASTE, 0, 0);
+        }
+        EditCommand::SelectAll => edit_set_selection(edit, 0, usize::MAX >> 1),
+    }
+}
+
+/// Whether an edit control's text was changed since it was set, or since
+/// [`edit_set_modified`] said it was not.
+pub fn edit_modified(edit: Hwnd) -> bool {
+    /// EM_GETMODIFY.
+    const GET_MODIFY: u32 = 0x00B8;
+    edit.send(GET_MODIFY, 0, 0) != 0
+}
+
+/// Says whether an edit control's text is changed.
+pub fn edit_set_modified(edit: Hwnd, modified: bool) {
+    /// EM_SETMODIFY.
+    const SET_MODIFY: u32 = 0x00B9;
+    edit.send(SET_MODIFY, usize::from(modified), 0);
+}
+
+/// Makes an edit control's text one to read, select and copy only, or one
+/// to change again.
+pub fn edit_set_read_only(edit: Hwnd, read_only: bool) {
+    /// EM_SETREADONLY.
+    const SET_READ_ONLY: u32 = 0x00CF;
+    edit.send(SET_READ_ONLY, usize::from(read_only), 0);
+}
+
 /// The line and column of an edit control's caret, from 1.
 pub fn edit_caret(edit: Hwnd) -> (usize, usize) {
     /// EM_LINEFROMCHAR and EM_LINEINDEX.

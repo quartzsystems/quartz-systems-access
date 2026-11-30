@@ -1538,11 +1538,8 @@ fn ifs_editor_views() -> Vec<(String, View)> {
     vec![
         ("ifs-properties".to_owned(), props(&file)),
         ("ifs-properties-link".to_owned(), props(&link)),
-        ("ifs-editor".to_owned(), normal.window.clone().into()),
-        (
-            "ifs-editor-read-only".to_owned(),
-            read_only.window.clone().into(),
-        ),
+        ("ifs-editor".to_owned(), normal.into_view()),
+        ("ifs-editor-read-only".to_owned(), read_only.into_view()),
         ("ifs-editor-changed".to_owned(), changed_prompt(&m).view()),
     ]
 }

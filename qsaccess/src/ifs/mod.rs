@@ -29,6 +29,8 @@
 //! - Before QAP version 5 the window does not open: `QAD5001`.
 
 pub mod editor;
+#[cfg(windows)]
+mod editor_win;
 pub mod model;
 pub mod props;
 #[cfg(windows)]

@@ -83,6 +83,8 @@ each crate's name. Breaking changes are marked **Breaking**.
   tree view read a level at a time as before.
 - Windows: Run SQL is a window of the common controls, with the same
   menus and keys, options row, script editor, result tabs and History.
+- Windows: the IFS editor is a window of the common controls, with the
+  same menus, Find and Replace.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

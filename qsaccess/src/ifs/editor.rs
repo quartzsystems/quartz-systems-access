@@ -23,6 +23,10 @@
 //!   first 8 KiB), opens read-only with `QAD8013`, a binary one read as
 //!   stored. Over 64 MiB the editor refuses with `QAD8012` and offers
 //!   Download.
+//!
+//! What the editor does is [`Editor`]'s on every platform, Find and Replace
+//! too; what shows it is a [`View`] of its text: on Windows a window of the
+//! common controls (`editor_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
@@ -202,6 +206,7 @@ pub fn save<F: Files + ?Sized>(
 
 /// The 1-based line and column of byte `pos` in `buf`, the column in
 /// characters.
+#[cfg_attr(windows, allow(dead_code))]
 pub fn line_column(buf: &TextBuffer, pos: i32) -> (i32, i32) {
     let start = buf.line_start(pos);
     let line = buf.count_lines(0, pos) + 1;
@@ -211,7 +216,7 @@ pub fn line_column(buf: &TextBuffer, pos: i32) -> (i32, i32) {
 
 /// What the editor's controls ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Act {
+pub(crate) enum Act {
     Save,
     SaveAs,
     Reload,
@@ -226,14 +231,287 @@ enum Act {
     Replace,
 }
 
+/// What Find looks for: the text, what Replace puts instead, and whether
+/// the case must match.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) type FindFields = (String, String, bool);
+
+/// What Find's buttons do (1 Find Next, 2 Replace, 3 Replace All) with
+/// what it looks for.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) type FindAct = Rc<dyn Fn(u8, FindFields)>;
+
+/// What the logic asks of the window. Places in the text are byte offsets
+/// in [`View::text`], whose lines end in `\n`.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    fn set_title(&self, text: &str);
+    fn text(&self) -> String;
+    fn set_text(&self, text: &str);
+    fn cursor(&self) -> usize;
+    /// The selection, when there is one.
+    fn selection(&self) -> Option<(usize, usize)>;
+    /// Selects from `start` to `end`, the cursor at the end, in view.
+    fn select(&self, start: usize, end: usize);
+    /// Puts `with` in place of the text from `start` to `end`.
+    fn replace(&self, start: usize, end: usize, with: &str);
+    /// The cursor's line and column, from 1, the column in characters.
+    fn cursor_line_col(&self) -> (usize, usize);
+    /// Whether the text was changed since [`View::set_clean`].
+    fn changed(&self) -> bool;
+    fn set_clean(&self);
+    fn undo(&self);
+    fn cut(&self);
+    fn copy(&self);
+    fn paste(&self);
+    fn select_all(&self);
+    fn focus(&self);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    editor: TextEditor,
+    buf: TextBuffer,
+    status: StatusBar,
+    dirty: Rc<Cell<bool>>,
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_title(&self, text: &str) {
+        self.window.clone().set_label(text);
+    }
+
+    fn text(&self) -> String {
+        self.buf.text()
+    }
+
+    fn set_text(&self, text: &str) {
+        self.buf.clone().set_text(text);
+    }
+
+    fn cursor(&self) -> usize {
+        usize::try_from(self.editor.insert_position()).unwrap_or(0)
+    }
+
+    fn selection(&self) -> Option<(usize, usize)> {
+        self.buf
+            .selection_position()
+            .filter(|(a, b)| a != b)
+            .map(|(a, b)| (a.max(0) as usize, b.max(0) as usize))
+    }
+
+    fn select(&self, start: usize, end: usize) {
+        self.buf.clone().select(start as i32, end as i32);
+        let mut ed = self.editor.clone();
+        ed.set_insert_position(end as i32);
+        ed.show_insert_position();
+    }
+
+    fn replace(&self, start: usize, end: usize, with: &str) {
+        self.buf.clone().replace(start as i32, end as i32, with);
+    }
+
+    fn cursor_line_col(&self) -> (usize, usize) {
+        let (l, c) = line_column(&self.buf, self.editor.insert_position());
+        (l.max(1) as usize, c.max(1) as usize)
+    }
+
+    fn changed(&self) -> bool {
+        self.dirty.get()
+    }
+
+    fn set_clean(&self) {
+        self.dirty.set(false);
+    }
+
+    fn undo(&self) {
+        self.editor.clone().undo();
+    }
+
+    fn cut(&self) {
+        self.editor.cut();
+    }
+
+    fn copy(&self) {
+        self.editor.copy();
+    }
+
+    fn paste(&self) {
+        self.editor.paste();
+    }
+
+    fn select_all(&self) {
+        let n = self.buf.length();
+        self.buf.clone().select(0, n);
+    }
+
+    fn focus(&self) {
+        let _ = self.editor.clone().take_focus();
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str) {
+        self.status.clone().set_status(text, Status::Neutral);
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+}
+
+/// The FLTK window, `read_only` with `notice` above the text; its menus
+/// send `tx` their actions.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(text: &str, notice: Option<&Message>, tx: chan::Sender<Act>) -> FltkView {
+    let mut window = Window::new(0, 0, W, H, None);
+    crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
+    window.set_color(colors::FACE);
+    window.set_icon(Some(qsa_ui::glyph::app_icon()));
+    window.size_range(400, 300, 0, 0);
+    let mut menu = menu_bar(0, 0, W);
+    let read_only = notice.is_some();
+    {
+        let n = MenuFlag::Normal;
+        let d = MenuFlag::MenuDivider;
+        let ro = if read_only { MenuFlag::Inactive } else { n };
+        let mut add = |p: &str, sc: Shortcut, a: Act, f: MenuFlag| {
+            menu.add_emit_to(p, sc, f, tx, a);
+        };
+        add("&File/&Save", Shortcut::Ctrl | 's', Act::Save, ro);
+        add(
+            "&File/Save &As...",
+            Shortcut::Ctrl | Shortcut::Shift | 's',
+            Act::SaveAs,
+            d,
+        );
+        add("&File/&Reload", Shortcut::None, Act::Reload, d);
+        add("&File/&Close", Shortcut::Ctrl | 'w', Act::Close, n);
+        add("&Edit/&Undo", Shortcut::Ctrl | 'z', Act::Undo, d);
+        add("&Edit/Cu&t", Shortcut::Ctrl | 'x', Act::Cut, n);
+        add("&Edit/&Copy", Shortcut::Ctrl | 'c', Act::Copy, n);
+        add("&Edit/&Paste", Shortcut::Ctrl | 'v', Act::Paste, d);
+        add("&Edit/Select &All", Shortcut::Ctrl | 'a', Act::SelectAll, d);
+        add("&Edit/&Find...", Shortcut::Ctrl | 'f', Act::Find, n);
+        add(
+            "&Edit/Find &Next",
+            Shortcut::None | Key::F3,
+            Act::FindNext,
+            n,
+        );
+        add("&Edit/R&eplace...", Shortcut::Ctrl | 'h', Act::Replace, ro);
+    }
+    let nh = if read_only { 26 } else { 0 };
+    let mut notice_frame = Frame::new(0, MENU_H, W, nh, None);
+    notice_frame.set_frame(FrameType::FlatBox);
+    notice_frame.set_color(Color::from_rgb(0xFF, 0xF4, 0xCE));
+    notice_frame.set_align(Align::Left | Align::Inside);
+    notice_frame.set_label_font(theme::UI_FONT);
+    notice_frame.set_label_size(theme::UI_SIZE);
+    if let Some(m) = notice {
+        notice_frame.set_label(&format!("  {m}"));
+    } else {
+        notice_frame.hide();
+    }
+    let mut buf = TextBuffer::default();
+    buf.set_text(text);
+    let mut editor = TextEditor::new(0, MENU_H + nh, W, H - MENU_H - nh - StatusBar::HEIGHT, None);
+    editor.set_buffer(Some(buf.clone()));
+    editor.set_text_font(theme::MONO_FONT);
+    editor.set_text_size(theme::MONO_SIZE);
+    editor.set_frame(FrameType::BorderBox);
+    editor.set_linenumber_width(0);
+    if read_only {
+        // Shown, selectable and copied from, never changed.
+        editor.handle(|_, ev| {
+            ev == fltk::enums::Event::KeyDown && {
+                let k = app::event_key();
+                let ctrl = app::event_state().contains(Shortcut::Ctrl);
+                !(ctrl
+                    || matches!(
+                        k,
+                        Key::Left
+                            | Key::Right
+                            | Key::Up
+                            | Key::Down
+                            | Key::Home
+                            | Key::End
+                            | Key::PageUp
+                            | Key::PageDown
+                    ))
+            }
+        });
+    }
+    let status = StatusBar::new(0, H - StatusBar::HEIGHT, W);
+    window.resizable(&editor);
+    window.end();
+    window.set_callback(move |_| tx.send(Act::Close));
+    let dirty = Rc::new(Cell::new(false));
+    {
+        let d = Rc::clone(&dirty);
+        buf.add_modify_callback(move |_, inserted, deleted, _, _| {
+            if inserted > 0 || deleted > 0 {
+                d.set(true);
+            }
+        });
+    }
+    FltkView {
+        window,
+        editor,
+        buf,
+        status,
+        dirty,
+    }
+}
+
+/// Where `what` is in `text` from byte `from` on: as it is with `case`,
+/// else in any case of its ASCII letters.
+pub fn search(text: &str, from: usize, what: &str, case: bool) -> Option<usize> {
+    if what.is_empty() || from > text.len() {
+        return None;
+    }
+    let (t, w) = (text.as_bytes(), what.as_bytes());
+    (from..=t.len().checked_sub(w.len())?).find(|&i| {
+        text.is_char_boundary(i)
+            && if case {
+                &t[i..i + w.len()] == w
+            } else {
+                t[i..i + w.len()].eq_ignore_ascii_case(w)
+            }
+    })
+}
+
 /// One editor window.
 pub struct Editor {
-    pub window: Window,
-    pub editor: TextEditor,
-    pub buf: TextBuffer,
-    pub status: StatusBar,
-    /// Why the file is read-only, shown above the text.
-    pub notice: Frame,
+    view: Box<dyn View>,
     rx: chan::Receiver<Act>,
     sys: System,
     h: Option<Handle>,
@@ -242,10 +520,13 @@ pub struct Editor {
     /// What the file was when read or saved last, for the save's check.
     stamp: Cell<Option<Stamp>>,
     read_only: bool,
-    dirty: Rc<Cell<bool>>,
+    /// Whether the title says the text is changed.
+    titled_dirty: Cell<bool>,
     /// The last place shown on the status bar.
-    shown_at: Cell<i32>,
+    shown_at: Cell<(usize, usize)>,
     find: RefCell<(String, String, bool)>,
+    /// The editor itself, for Find's dialog to act on while it is up.
+    me: RefCell<std::rc::Weak<Editor>>,
 }
 
 impl Editor {
@@ -260,129 +541,53 @@ impl Editor {
         notice: Option<&Message>,
     ) -> Editor {
         let (tx, rx) = chan::channel::<Act>();
-        let mut window = Window::new(0, 0, W, H, None);
-        crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
-        window.set_color(colors::FACE);
-        window.set_icon(Some(qsa_ui::glyph::app_icon()));
-        window.size_range(400, 300, 0, 0);
-        let mut menu = menu_bar(0, 0, W);
-        let read_only = notice.is_some();
-        {
-            let n = MenuFlag::Normal;
-            let d = MenuFlag::MenuDivider;
-            let ro = if read_only { MenuFlag::Inactive } else { n };
-            let mut add = |p: &str, sc: Shortcut, a: Act, f: MenuFlag| {
-                menu.add_emit_to(p, sc, f, tx, a);
-            };
-            add("&File/&Save", Shortcut::Ctrl | 's', Act::Save, ro);
-            add(
-                "&File/Save &As...",
-                Shortcut::Ctrl | Shortcut::Shift | 's',
-                Act::SaveAs,
-                d,
-            );
-            add("&File/&Reload", Shortcut::None, Act::Reload, d);
-            add("&File/&Close", Shortcut::Ctrl | 'w', Act::Close, n);
-            add("&Edit/&Undo", Shortcut::Ctrl | 'z', Act::Undo, d);
-            add("&Edit/Cu&t", Shortcut::Ctrl | 'x', Act::Cut, n);
-            add("&Edit/&Copy", Shortcut::Ctrl | 'c', Act::Copy, n);
-            add("&Edit/&Paste", Shortcut::Ctrl | 'v', Act::Paste, d);
-            add("&Edit/Select &All", Shortcut::Ctrl | 'a', Act::SelectAll, d);
-            add("&Edit/&Find...", Shortcut::Ctrl | 'f', Act::Find, n);
-            add(
-                "&Edit/Find &Next",
-                Shortcut::None | Key::F3,
-                Act::FindNext,
-                n,
-            );
-            add("&Edit/R&eplace...", Shortcut::Ctrl | 'h', Act::Replace, ro);
-        }
-        let nh = if read_only { 26 } else { 0 };
-        let mut notice_frame = Frame::new(0, MENU_H, W, nh, None);
-        notice_frame.set_frame(FrameType::FlatBox);
-        notice_frame.set_color(Color::from_rgb(0xFF, 0xF4, 0xCE));
-        notice_frame.set_align(Align::Left | Align::Inside);
-        notice_frame.set_label_font(theme::UI_FONT);
-        notice_frame.set_label_size(theme::UI_SIZE);
-        if let Some(m) = notice {
-            notice_frame.set_label(&format!("  {m}"));
-        } else {
-            notice_frame.hide();
-        }
-        let mut buf = TextBuffer::default();
-        buf.set_text(text);
-        let mut editor =
-            TextEditor::new(0, MENU_H + nh, W, H - MENU_H - nh - StatusBar::HEIGHT, None);
-        editor.set_buffer(Some(buf.clone()));
-        editor.set_text_font(theme::MONO_FONT);
-        editor.set_text_size(theme::MONO_SIZE);
-        editor.set_frame(FrameType::BorderBox);
-        editor.set_linenumber_width(0);
-        if read_only {
-            // Shown, selectable and copied from, never changed.
-            editor.handle(|_, ev| {
-                ev == fltk::enums::Event::KeyDown && {
-                    let k = app::event_key();
-                    let ctrl = app::event_state().contains(Shortcut::Ctrl);
-                    !(ctrl
-                        || matches!(
-                            k,
-                            Key::Left
-                                | Key::Right
-                                | Key::Up
-                                | Key::Down
-                                | Key::Home
-                                | Key::End
-                                | Key::PageUp
-                                | Key::PageDown
-                        ))
-                }
-            });
-        }
-        let status = StatusBar::new(0, H - StatusBar::HEIGHT, W);
-        window.resizable(&editor);
-        window.end();
-        window.set_callback(move |_| tx.send(Act::Close));
-        let dirty = Rc::new(Cell::new(false));
-        {
-            let d = Rc::clone(&dirty);
-            buf.add_modify_callback(move |_, inserted, deleted, _, _| {
-                if inserted > 0 || deleted > 0 {
-                    d.set(true);
-                }
-            });
-        }
+        #[cfg(windows)]
+        let view: Box<dyn View> = super::editor_win::build(text, notice, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(text, notice, tx));
+        view.set_clean();
         let e = Editor {
-            window,
-            editor,
-            buf,
-            status,
-            notice: notice_frame,
+            view,
             rx,
             sys: sys.clone(),
             h: None,
             path: RefCell::new(path.to_owned()),
             entry: RefCell::new(entry),
             stamp: Cell::new(None),
-            read_only,
-            dirty,
-            shown_at: Cell::new(-1),
+            read_only: notice.is_some(),
+            titled_dirty: Cell::new(false),
+            shown_at: Cell::new((0, 0)),
             find: RefCell::new((String::new(), String::new(), false)),
+            me: RefCell::new(std::rc::Weak::new()),
         };
         e.title();
         e.place();
         e
     }
 
+    /// The window as a screenshot view; the window stays for the capture,
+    /// which is taken later.
+    pub fn into_view(self) -> qsa_ui::goldens::View {
+        let v = self.view.view();
+        std::mem::forget(self);
+        v
+    }
+
     fn parent(&self) -> Option<&dyn Owner> {
-        Some(&self.window as &dyn Owner)
+        Some(self.view.owner())
+    }
+
+    fn dirty(&self) -> bool {
+        self.view.changed()
     }
 
     fn title(&self) {
         let p = self.path.borrow();
-        let star = if self.dirty.get() { "*" } else { "" };
+        let dirty = self.dirty();
+        self.titled_dirty.set(dirty);
+        let star = if dirty { "*" } else { "" };
         let ro = if self.read_only { " (read-only)" } else { "" };
-        self.window.clone().set_label(&format!(
+        self.view.set_title(&format!(
             "{star}{p}{ro} - {} - {}",
             super::FUNCTION,
             self.sys.name
@@ -391,21 +596,19 @@ impl Editor {
 
     /// The line and column on the status bar.
     fn place(&self) {
-        let pos = self.editor.insert_position();
-        if pos == self.shown_at.get() {
+        let at = self.view.cursor_line_col();
+        if at == self.shown_at.get() {
             return;
         }
-        self.shown_at.set(pos);
-        let (l, c) = line_column(&self.buf, pos);
+        self.shown_at.set(at);
+        let (l, c) = at;
         let e = self.entry.borrow();
-        self.status.clone().set_status(
-            &format!("Ln {l}, Col {c}    CCSID {}", e.ccsid),
-            Status::Neutral,
-        );
+        self.view
+            .set_status(&format!("Ln {l}, Col {c}    CCSID {}", e.ccsid));
     }
 
     fn report(&self, text: &str) {
-        self.status.clone().set_message(text);
+        self.view.set_message(text);
     }
 
     fn call<T: Send>(&self, f: impl FnOnce(&mut Client) -> T + Send) -> Option<T> {
@@ -422,20 +625,18 @@ impl Editor {
     fn pump(&self) -> bool {
         while let Some(a) = self.rx.recv() {
             self.act(a);
-            if !self.window.shown() {
+            if !self.view.shown() {
                 return false;
             }
         }
         self.place();
-        let star = self.window.label().starts_with('*');
-        if star != self.dirty.get() {
+        if self.titled_dirty.get() != self.dirty() {
             self.title();
         }
-        self.window.shown()
+        self.view.shown()
     }
 
     fn act(&self, a: Act) {
-        let ed = self.editor.clone();
         match a {
             Act::Save => {
                 self.save();
@@ -444,13 +645,13 @@ impl Editor {
                 self.save_as();
             }
             Act::Reload => {
-                if self.dirty.get() && !self.ask_discard() {
+                if self.dirty() && !self.ask_discard() {
                     return;
                 }
                 self.reload();
             }
             Act::Close => {
-                if self.dirty.get() && !self.read_only {
+                if self.dirty() && !self.read_only {
                     let path = self.path.borrow().clone();
                     match MessageBox::new(
                         "Edit",
@@ -464,18 +665,13 @@ impl Editor {
                         _ => return,
                     }
                 }
-                self.window.clone().hide();
+                self.view.hide();
             }
-            Act::Undo => {
-                ed.undo();
-            }
-            Act::Cut => ed.cut(),
-            Act::Copy => ed.copy(),
-            Act::Paste => ed.paste(),
-            Act::SelectAll => {
-                let n = self.buf.length();
-                self.buf.clone().select(0, n);
-            }
+            Act::Undo => self.view.undo(),
+            Act::Cut => self.view.cut(),
+            Act::Copy => self.view.copy(),
+            Act::Paste => self.view.paste(),
+            Act::SelectAll => self.view.select_all(),
             Act::Find => self.find_dialog(false),
             Act::Replace => self.find_dialog(true),
             Act::FindNext => {
@@ -503,14 +699,16 @@ impl Editor {
             Some(Ok(Loaded::Text {
                 text, entry, stamp, ..
             })) => {
-                let pos = self.editor.insert_position();
-                self.buf.clone().set_text(&text);
-                self.editor
-                    .clone()
-                    .set_insert_position(pos.min(self.buf.length()));
+                let pos = self.view.cursor().min(text.len());
+                let pos = (0..=pos)
+                    .rev()
+                    .find(|&i| text.is_char_boundary(i))
+                    .unwrap_or(0);
+                self.view.set_text(&text);
+                self.view.select(pos, pos);
                 *self.entry.borrow_mut() = entry;
                 self.stamp.set(Some(stamp));
-                self.dirty.set(false);
+                self.view.set_clean();
                 self.title();
                 self.report("Read again from the system.");
             }
@@ -552,7 +750,7 @@ impl Editor {
                 _ => return false,
             }
         }
-        let text = self.buf.text();
+        let text = self.view.text();
         let ccsid = self.entry.borrow().ccsid;
         let mode = if now.is_some() {
             WriteMode::Replace
@@ -565,7 +763,7 @@ impl Editor {
                 let size = e.size;
                 *self.entry.borrow_mut() = e;
                 self.stamp.set(Some(s));
-                self.dirty.set(false);
+                self.view.set_clean();
                 self.title();
                 self.report(&format!(
                     "Saved {path}: {} in CCSID {ccsid}.",
@@ -605,7 +803,7 @@ impl Editor {
         else {
             return false;
         };
-        let text = self.buf.text();
+        let text = self.view.text();
         let (p, t) = (path.clone(), text.clone());
         let r = match self.call(move |c| save(c, &p, &t, WriteMode::Create, ccsid)) {
             Some(Err(e)) if e.status() == Some(QapStatus::Exists) => {
@@ -626,8 +824,8 @@ impl Editor {
                 *self.path.borrow_mut() = path.clone();
                 *self.entry.borrow_mut() = e;
                 self.stamp.set(Some(s));
-                self.dirty.set(false);
-                self.shown_at.set(-1);
+                self.view.set_clean();
+                self.shown_at.set((0, 0));
                 self.title();
                 self.report(&format!("Saved as {path}."));
                 true
@@ -647,18 +845,12 @@ impl Editor {
         if what.is_empty() {
             return false;
         }
-        let mut buf = self.buf.clone();
-        let mut ed = self.editor.clone();
-        let from = ed.insert_position();
-        let hit = buf
-            .search_forward(from, &what, case)
-            .or_else(|| buf.search_forward(0, &what, case));
+        let text = self.view.text();
+        let from = self.view.cursor();
+        let hit = search(&text, from, &what, case).or_else(|| search(&text, 0, &what, case));
         match hit {
             Some(at) => {
-                let end = at + what.len() as i32;
-                buf.select(at, end);
-                ed.set_insert_position(end);
-                ed.show_insert_position();
+                self.view.select(at, at + what.len());
                 true
             }
             None => {
@@ -668,8 +860,42 @@ impl Editor {
         }
     }
 
+    /// What Find's dialog asked for: 1 Find Next, 2 Replace, 3 Replace All.
+    fn find_action(&self, n: u8) {
+        match n {
+            1 => {
+                self.find_next();
+            }
+            2 => self.replace_one(),
+            3 => {
+                let n = self.replace_all();
+                self.report(&format!("{n} replaced."));
+            }
+            _ => {}
+        }
+    }
+
     /// Find, or Find and Replace.
     fn find_dialog(&self, replace: bool) {
+        #[cfg(windows)]
+        {
+            let me = self.me.borrow().clone();
+            let act: FindAct = Rc::new(move |n, fields| {
+                if let Some(e) = me.upgrade() {
+                    *e.find.borrow_mut() = fields;
+                    e.find_action(n);
+                }
+            });
+            let start = self.find.borrow().clone();
+            let last = super::editor_win::find_dialog(self.parent(), replace, start, act);
+            *self.find.borrow_mut() = last;
+        }
+        #[cfg(not(windows))]
+        self.find_dialog_fltk(replace);
+    }
+
+    #[cfg_attr(windows, allow(dead_code))]
+    fn find_dialog_fltk(&self, replace: bool) {
         let (what, with, case) = self.find.borrow().clone();
         let (w, h) = (420, if replace { 150 } else { 118 });
         let mut win = Window::new(0, 0, w, h, None);
@@ -723,16 +949,7 @@ impl Editor {
             }
             *self.find.borrow_mut() = (find.value(), repl.value(), case_b.is_checked());
             match chosen.get() {
-                1 => {
-                    self.find_next();
-                }
-                2 => {
-                    self.replace_one();
-                }
-                3 => {
-                    let n = self.replace_all();
-                    self.report(&format!("{n} replaced."));
-                }
+                n @ 1..=3 => self.find_action(n),
                 _ => break,
             }
         }
@@ -742,19 +959,18 @@ impl Editor {
     /// Replaces the selection when it is a match, then finds the next.
     fn replace_one(&self) {
         let (what, with, case) = self.find.borrow().clone();
-        let mut buf = self.buf.clone();
-        if let Some((s, e)) = buf.selection_position() {
-            let sel = buf.text_range(s, e).unwrap_or_default();
+        if let Some((s, e)) = self.view.selection() {
+            let text = self.view.text();
+            let sel = text.get(s..e).unwrap_or_default();
             let same = if case {
                 sel == what
             } else {
                 sel.to_lowercase() == what.to_lowercase()
             };
             if same {
-                buf.replace(s, e, &with);
-                self.editor
-                    .clone()
-                    .set_insert_position(s + with.len() as i32);
+                self.view.replace(s, e, &with);
+                let at = s + with.len();
+                self.view.select(at, at);
             }
         }
         self.find_next();
@@ -766,15 +982,18 @@ impl Editor {
         if what.is_empty() {
             return 0;
         }
-        let mut buf = self.buf.clone();
+        let text = self.view.text();
+        let mut hits = Vec::new();
         let mut at = 0;
-        let mut n = 0;
-        while let Some(hit) = buf.search_forward(at, &what, case) {
-            buf.replace(hit, hit + what.len() as i32, &with);
-            at = hit + with.len() as i32;
-            n += 1;
+        while let Some(hit) = search(&text, at, &what, case) {
+            hits.push(hit);
+            at = hit + what.len();
         }
-        n
+        // From the last, so that the places before stay where they are.
+        for &hit in hits.iter().rev() {
+            self.view.replace(hit, hit + what.len(), &with);
+        }
+        hits.len()
     }
 }
 
@@ -824,10 +1043,9 @@ pub fn open(parent: Option<&dyn Owner>, h: &Handle, sys: &System, path: &str) ->
     e.h = Some(h.clone());
     e.stamp.set(Some(stamp));
     let e = Rc::new(e);
-    let mut win = e.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
-    let _ = e.editor.clone().take_focus();
+    *e.me.borrow_mut() = Rc::downgrade(&e);
+    e.view.show(parent);
+    e.view.focus();
     EDITORS.with(|v| v.borrow_mut().push(e));
     tick();
     Asked::Nothing
@@ -859,7 +1077,7 @@ fn tick() {
 
 /// Whether any editor is open.
 pub fn any_open() -> bool {
-    EDITORS.with(|v| v.borrow().iter().any(|e| e.window.shown()))
+    EDITORS.with(|v| v.borrow().iter().any(|e| e.view.shown()))
 }
 
 /// Open: a read-only copy of `path` in this process's temporary folder,

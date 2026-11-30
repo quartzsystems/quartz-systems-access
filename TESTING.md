@@ -348,7 +348,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
   `transfer-upload-input`, `transfer-upload-target`,
   `transfer-upload-mapping`, `transfer-upload-commit`, `schemas`,
   `schemas-columns`, `run-sql`, `run-sql-results`, `run-sql-error`,
-  `run-sql-incomplete`, `run-sql-commit`: windows of the common controls.
+  `run-sql-incomplete`, `run-sql-commit`, `ifs-editor`, `ifs-editor-read-only`:
+  windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
