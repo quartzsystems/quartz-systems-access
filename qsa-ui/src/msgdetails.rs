@@ -12,21 +12,30 @@
 use crate::owner::Owner;
 #[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::draw;
+#[cfg(not(windows))]
 use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_msg::{Kind, Message};
 
+#[cfg(not(windows))]
 use crate::controls;
 use crate::glyph::Glyph;
+#[cfg(not(windows))]
 use crate::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
 use crate::msgbox::MessageBox;
 #[cfg(not(windows))]
 use crate::propdialog::center_on;
+#[cfg(not(windows))]
 use crate::theme::{self, colors};
 
+#[cfg(not(windows))]
 /// Width of the details dialog.
 pub const DETAILS_W: i32 = 460;
 
@@ -55,6 +64,7 @@ pub fn glyph_for(m: &Message) -> Option<Glyph> {
     }
 }
 
+#[cfg(not(windows))]
 /// Builds the details dialog for `m`. It is not shown.
 pub fn details_window(m: &Message) -> Window {
     details(
@@ -80,6 +90,7 @@ pub struct SystemMessage<'a> {
     pub help: &'a str,
 }
 
+#[cfg(not(windows))]
 /// Builds the details dialog for a system's message: its first and second
 /// level as sent. It is not shown.
 pub fn system_details_window(m: &SystemMessage) -> Window {
@@ -90,6 +101,7 @@ pub fn system_details_window(m: &SystemMessage) -> Window {
     )
 }
 
+#[cfg(not(windows))]
 /// The details dialog: the ID and severity, then each section in a group.
 fn details(id: &str, severity: u8, sections: &[(&str, &str)]) -> Window {
     let w = DETAILS_W;

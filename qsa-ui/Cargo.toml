@@ -8,10 +8,12 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-fltk.workspace = true
 qsa-glyph.workspace = true
 qsa-msg.workspace = true
 tn5250.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+fltk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 qsa-win32.workspace = true

@@ -9,20 +9,28 @@
 //! elsewhere it is drawn with FLTK.
 
 use crate::owner::Owner;
+#[cfg(not(windows))]
 use std::cell::Cell;
 use std::rc::Rc;
 
 #[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::{Input, SecretInput};
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 
+#[cfg(not(windows))]
 use crate::controls;
 #[cfg(not(windows))]
 use crate::propdialog::center_on;
+#[cfg(not(windows))]
 use crate::theme::{self, colors};
 
 /// An input box under construction.
@@ -33,12 +41,14 @@ pub struct InputBox {
     hidden: bool,
 }
 
+#[cfg(not(windows))]
 /// The text field: plain or hidden.
 pub enum Field {
     Plain(Input),
     Hidden(SecretInput),
 }
 
+#[cfg(not(windows))]
 impl Field {
     /// The text in the field.
     pub fn value(&self) -> String {
@@ -72,6 +82,7 @@ impl InputBox {
         self
     }
 
+    #[cfg(not(windows))]
     /// Builds the window without showing it. The cell is set to true for
     /// OK and false for Cancel.
     pub fn build(&self) -> (Window, Field, Rc<Cell<Option<bool>>>) {

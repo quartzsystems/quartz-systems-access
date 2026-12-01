@@ -10,7 +10,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use fltk::enums::{Key, Shortcut};
+use crate::keys::{Key, Shortcut};
 use qsa_win32::{Hwnd, KeyInput, Mouse, Painter, SurfaceHandler};
 use tn5250::screen::Screen;
 

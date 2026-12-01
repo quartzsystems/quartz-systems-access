@@ -9,30 +9,43 @@
 //! FLTK.
 
 use crate::owner::Owner;
+#[cfg(not(windows))]
 use std::cell::Cell;
+#[cfg(not(windows))]
 use std::rc::Rc;
 
 #[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::draw;
+#[cfg(not(windows))]
 use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 
+#[cfg(not(windows))]
 use crate::controls;
-use crate::glyph::{self, Glyph, Size};
+use crate::glyph::Glyph;
+#[cfg(not(windows))]
+use crate::glyph::{self, Size};
 #[cfg(not(windows))]
 use crate::propdialog::center_on;
+#[cfg(not(windows))]
 use crate::theme::{self, colors};
 
 /// The task dialog's id of the first button (Windows); the others follow.
 /// Clear of the system's ids, Cancel's (2) above all, which Escape gives.
 pub const FIRST_BUTTON: u16 = 100;
 
+#[cfg(not(windows))]
 /// Widest line of text, in pixels; longer lines wrap.
 const WRAP: i32 = 360;
 
+#[cfg(not(windows))]
 /// FLTK draws a left- or right-aligned label 3 pixels in from each side of
 /// its widget, and wraps it there: a frame for text measured `w` wide must
 /// be `w + 2 * LABEL_INSET` wide, starting `LABEL_INSET` to the left.
@@ -119,6 +132,7 @@ impl MessageBox {
         self
     }
 
+    #[cfg(not(windows))]
     /// Builds the window without showing it. The cell receives the index of
     /// the button pressed.
     pub fn build(&self) -> (Window, Rc<Cell<Option<usize>>>) {

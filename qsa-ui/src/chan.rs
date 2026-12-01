@@ -15,9 +15,11 @@ use std::marker::PhantomData;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
 use fltk::prelude::*;
 
 type Queue = VecDeque<Box<dyn Any + Send>>;
@@ -50,7 +52,7 @@ impl<T: Send + 'static> Sender<T> {
         if let Some(q) = queues().get_mut(&self.id) {
             q.push_back(Box::new(v));
         }
-        app::awake();
+        crate::rt::awake();
     }
 }
 
@@ -94,10 +96,12 @@ pub fn channel<T: Send + 'static>() -> (Sender<T>, Receiver<T>) {
 }
 
 /// `emit` for these channels: the widget's callback sends `v`.
+#[cfg(not(windows))]
 pub trait Emit {
     fn emit_to<T: Clone + Send + 'static>(&mut self, tx: Sender<T>, v: T);
 }
 
+#[cfg(not(windows))]
 impl<W: WidgetBase> Emit for W {
     fn emit_to<T: Clone + Send + 'static>(&mut self, tx: Sender<T>, v: T) {
         self.set_callback(move |_| tx.send(v.clone()));
@@ -105,6 +109,7 @@ impl<W: WidgetBase> Emit for W {
 }
 
 /// `add_emit` for these channels: the menu item sends `v`.
+#[cfg(not(windows))]
 pub trait MenuEmit {
     fn add_emit_to<T: Clone + Send + 'static>(
         &mut self,
@@ -116,6 +121,7 @@ pub trait MenuEmit {
     ) -> i32;
 }
 
+#[cfg(not(windows))]
 impl<M: MenuExt> MenuEmit for M {
     fn add_emit_to<T: Clone + Send + 'static>(
         &mut self,

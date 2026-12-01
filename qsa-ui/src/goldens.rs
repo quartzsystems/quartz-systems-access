@@ -23,6 +23,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+#[cfg(not(windows))]
 use fltk::{app, prelude::*, window::Window};
 
 use crate::snapshot::{self, Rgb};
@@ -41,6 +42,7 @@ pub fn variant() -> String {
 }
 
 /// Lets FLTK draw.
+#[cfg(not(windows))]
 pub fn settle() {
     for _ in 0..15 {
         let _ = app::wait_for(0.02);
@@ -53,10 +55,8 @@ pub fn settle() {
 /// window that was never mapped.
 ///
 /// The window is asked for beyond the right edge of every monitor (FLTK
-/// may move it back onto one). On Windows it is shown as a tool window,
-/// which FLTK maps without activating it, and cloaked at once
-/// ([`hide_from_desktop`]): nothing appears on the desktop and the user's
-/// focus and pointer stay where they were while the tests run.
+/// may move it back onto one).
+#[cfg(not(windows))]
 pub fn render(mut win: Window) -> Rgb {
     let right = (0..app::screen_count())
         .map(|n| {
@@ -66,12 +66,7 @@ pub fn render(mut win: Window) -> Rgb {
         .max()
         .unwrap_or_else(|| app::screen_size().0 as i32);
     win.set_pos(right + 200, 0);
-    if cfg!(windows) {
-        win.set_override();
-    }
     win.show();
-    #[cfg(windows)]
-    hide_from_desktop(&win);
     settle();
     // FLTK may move focus to the first field as the window maps; keep parking
     // it on the window until it stays there.
@@ -87,42 +82,6 @@ pub fn render(mut win: Window) -> Rgb {
     win.hide();
     settle();
     img
-}
-
-/// Keeps a shown window off the desktop. FLTK moves every new window onto a
-/// monitor, and a window that is not really shown draws its text
-/// differently, so the window stays shown but is cloaked: the compositor
-/// never draws it. As a fallback it is also made fully transparent and
-/// click-through.
-#[cfg(windows)]
-fn hide_from_desktop(win: &Window) {
-    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetWindowLongPtrW, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW,
-        WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TRANSPARENT,
-    };
-    let hwnd = win.raw_handle() as windows_sys::Win32::Foundation::HWND;
-    if hwnd.is_null() {
-        return;
-    }
-    let cloak: i32 = 1;
-    // SAFETY: a window this process created and still owns; the attribute
-    // value outlives the call.
-    unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_CLOAK as u32,
-            (&raw const cloak).cast(),
-            std::mem::size_of::<i32>() as u32,
-        );
-        let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        SetWindowLongPtrW(
-            hwnd,
-            GWL_EXSTYLE,
-            ex | (WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE) as isize,
-        );
-        SetLayeredWindowAttributes(hwnd, 0, 0, LWA_ALPHA);
-    }
 }
 
 /// Pixels that differ by more than `tol` in any channel, and an image that
@@ -158,10 +117,12 @@ fn env_num(name: &str, default: u32) -> u32 {
 /// windows built from the common controls: `qsa_win32::capture` gives the
 /// window with its frame, as the desktop shows it).
 pub enum View {
+    #[cfg(not(windows))]
     Fltk(Window),
     Image(Box<dyn FnOnce() -> Rgb>),
 }
 
+#[cfg(not(windows))]
 impl From<Window> for View {
     fn from(w: Window) -> View {
         View::Fltk(w)
@@ -174,6 +135,16 @@ impl View {
         View::Image(Box::new(take))
     }
 }
+
+/// What keeps the toolkit up while screenshots are taken: FLTK's app, or
+/// on Windows nothing more than the common controls set up.
+#[cfg(not(windows))]
+pub type App = app::App;
+
+/// What keeps the toolkit up while screenshots are taken: FLTK's app, or
+/// on Windows nothing more than the common controls set up.
+#[cfg(windows)]
+pub struct App;
 
 /// A screenshot run for one crate.
 pub struct Goldens {
@@ -189,10 +160,14 @@ impl Goldens {
     /// Sets up FLTK for screenshots (scale 1, no hover effects, the house
     /// fonts) and a run for the crate whose manifest folder is
     /// `manifest_dir`. `None` (after saying why) if the fonts would not load.
-    pub fn start(manifest_dir: &Path) -> Option<(app::App, Goldens)> {
+    pub fn start(manifest_dir: &Path) -> Option<(App, Goldens)> {
         crate::theme::pin_font_rendering();
+        #[cfg(not(windows))]
         let a = app::App::default();
+        #[cfg(not(windows))]
         app::set_screen_scale(0, 1.0);
+        #[cfg(windows)]
+        let a = App;
         crate::theme::set_hover_effects(false);
         if let Err(e) = crate::theme::init() {
             eprintln!("screenshots: fonts not loaded: {e}");
@@ -232,6 +207,7 @@ impl Goldens {
     /// Renders one view and compares it with its golden (or blesses it).
     pub fn check(&mut self, name: &str, view: impl Into<View>) {
         let img = match view.into() {
+            #[cfg(not(windows))]
             View::Fltk(win) => render(win),
             View::Image(take) => take(),
         };

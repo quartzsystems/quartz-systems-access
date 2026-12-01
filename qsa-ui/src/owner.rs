@@ -11,6 +11,7 @@
 //! window handle. Every function that opens a dialog takes
 //! `Option<&dyn Owner>`; `None` centres it on the main monitor.
 
+#[cfg(not(windows))]
 use fltk::prelude::WindowExt;
 
 /// What a dialog needs of the window it is opened from.
@@ -26,6 +27,7 @@ pub trait Owner {
     fn native_handle(&self) -> isize;
 }
 
+#[cfg(not(windows))]
 impl<T: WindowExt + ?Sized> Owner for T {
     fn is_shown(&self) -> bool {
         self.shown()
@@ -46,8 +48,10 @@ impl<T: WindowExt + ?Sized> Owner for T {
 
 /// An FLTK window known only as `dyn WindowExt` (what a widget's
 /// `window()` gives), as an owner.
+#[cfg(not(windows))]
 pub struct Dyn<'a>(pub &'a dyn WindowExt);
 
+#[cfg(not(windows))]
 impl Owner for Dyn<'_> {
     fn is_shown(&self) -> bool {
         self.0.is_shown()

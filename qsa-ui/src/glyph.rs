@@ -4,12 +4,15 @@
 
 //! The glyph set (drawn in code by [`qsa_glyph`]) as FLTK images.
 
+#[cfg(not(windows))]
 use fltk::enums::ColorDepth;
+#[cfg(not(windows))]
 use fltk::image::RgbImage;
 
 pub use qsa_glyph::{Glyph, Rgb, Size, palette, rgba};
 
 /// The glyph as an FLTK image, ready for buttons, menus and frames.
+#[cfg(not(windows))]
 pub fn image(glyph: Glyph, size: Size) -> RgbImage {
     let s = size.px();
     RgbImage::new(&rgba(glyph, size), s, s, ColorDepth::Rgba8)
@@ -17,6 +20,7 @@ pub fn image(glyph: Glyph, size: Size) -> RgbImage {
 }
 
 /// The application icon, for title bars and the taskbar.
+#[cfg(not(windows))]
 pub fn app_icon() -> RgbImage {
     let s = 32;
     RgbImage::new(

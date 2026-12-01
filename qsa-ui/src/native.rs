@@ -2,82 +2,28 @@
 // licensed under the terms of the MIT license which can be found in the
 // root directory of this project.
 
-//! Native windows (`qsa-win32`) beside FLTK's, on Windows, while the
-//! Windows build moves to the common controls one window at a time.
-//!
-//! Both kinds live on the one UI thread and in FLTK's message loop:
-//! FLTK takes every message of the thread off the queue and dispatches it,
-//! so a native window's messages reach it as they would in a loop of its
-//! own. What FLTK's loop does not do is offer keys to a native window's
-//! accelerators and to dialog navigation (Tab, the arrow keys, Enter and
-//! Esc); [`install`] puts that in as FLTK's system handler, which sees each
-//! message before FLTK dispatches it.
+//! The windows of the common controls (`qsa-win32`), which are all the
+//! program's windows on Windows: setting them up, dialogs over them, and
+//! taking their pictures for the screenshot tests.
 //!
 //! A native modal loop (a task dialog, a dialog box, a file dialog) runs
-//! its own loop, which drops FLTK's wake-ups (they are thread messages):
-//! [`after_modal`] wakes FLTK again, so a channel's messages that came in
-//! meanwhile are read.
-
-use std::ffi::c_void;
-
-use fltk::app;
+//! its own loop, which drops the program's wake-ups (they are thread
+//! messages): [`after_modal`] wakes the program's loop again, so a
+//! channel's messages that came in meanwhile are read.
 
 use crate::owner::Owner;
 use crate::snapshot::Rgb;
 
-/// Sets up the common controls and joins native windows to FLTK's loop.
-/// Once, from [`crate::theme::init`].
+/// Sets up the common controls. Once, from [`crate::theme::init`].
 pub(crate) fn install() {
     let _ = qsa_win32::App::new();
-    // SAFETY: on the UI thread (theme::init's contract); the handler is a
-    // plain function for the life of the program and takes no data.
-    unsafe { app::add_system_handler(Some(handler), std::ptr::null_mut()) };
+    qsa_win32::runtime::set_loop_thread();
 }
 
-/// FLTK's system handler: `event` is the `MSG` FLTK just took off the
-/// queue. Non-zero tells FLTK the message was handled and is not to be
-/// dispatched.
-unsafe extern "C" fn handler(event: *mut c_void, _data: *mut c_void) -> i32 {
-    if event.is_null() {
-        return 0;
-    }
-    // SAFETY: on Windows FLTK passes its `MSG` (Fl_win32.cxx, the wait
-    // loop's `fl_send_system_handlers(&fl_msg)`), valid for this call.
-    let message = unsafe { &*event.cast::<qsa_win32::Msg>() };
-    if blocked_by_fltk_modal(message) {
-        return 1;
-    }
-    i32::from(qsa_win32::pre_translate(message))
-}
-
-/// Whether `message` is the user's input (a key or the mouse, in the
-/// window or on its frame) for a native window while FLTK has a modal
-/// window up. FLTK's modality holds back only its own windows; this does
-/// the same for the native ones, as Windows does for a modal dialog's
-/// owner.
-fn blocked_by_fltk_modal(message: &qsa_win32::Msg) -> bool {
-    /// WM_KEYFIRST to WM_KEYLAST, WM_MOUSEFIRST to WM_MOUSELAST, and the
-    /// frame's mouse messages, WM_NCMOUSEMOVE to WM_NCMBUTTONDBLCLK.
-    const KEYS: std::ops::RangeInclusive<u32> = 0x0100..=0x0109;
-    const MOUSE: std::ops::RangeInclusive<u32> = 0x0201..=0x020E;
-    const FRAME: std::ops::RangeInclusive<u32> = 0x00A1..=0x00A9;
-    let m = message.message;
-    if !(KEYS.contains(&m) || MOUSE.contains(&m) || FRAME.contains(&m)) {
-        return false;
-    }
-    if app::modal().is_none() {
-        return false;
-    }
-    let root = qsa_win32::Hwnd::from_raw(message.hwnd.0 as isize).root();
-    let class = root.class_name();
-    // This program's windows and dialogs; FLTK's own are FLTK's to judge.
-    class.starts_with("QuartzSystems.") || class == "#32770"
-}
-
-/// After a native modal loop returns: wakes FLTK, whose wake-ups posted
-/// while the loop ran were dropped.
+/// After a native modal loop returns: wakes the program's loop, whose
+/// wake-ups posted while the modal loop ran were dropped.
 pub fn after_modal() {
-    app::awake();
+    crate::rt::awake();
 }
 
 /// The native handle of a dialog's owner: `None` for no owner, or one not
@@ -101,8 +47,7 @@ impl Owner for Native {
 
     fn rect(&self) -> (i32, i32, i32, i32) {
         let r = self.0.screen_rect();
-        let n = app::screen_num(r.x + r.width / 2, r.y + r.height / 2);
-        let scale = f64::from(app::screen_scale(n)).max(0.1);
+        let scale = crate::rt::scale_at(r.x + r.width / 2, r.y + r.height / 2);
         let f = |v: i32| (f64::from(v) / scale).round() as i32;
         (f(r.x), f(r.y), f(r.width), f(r.height))
     }
@@ -320,12 +265,10 @@ pub fn centre(w: qsa_win32::Hwnd, parent: Option<&dyn Owner>) {
             )
         }
         None => {
-            let (sx, sy, sw, sh) = crate::propdialog::work_area();
-            let f = f64::from(app::screen_scale(0));
-            let p = |v: i32| (f64::from(v) * f).round() as i32;
+            let a = qsa_win32::runtime::work_area();
             (
-                p(sx) + (p(sw) - r.width) / 2,
-                p(sy) + (p(sh) - r.height) / 2,
+                a.x + (a.width - r.width) / 2,
+                a.y + (a.height - r.height) / 2,
             )
         }
     };
@@ -335,10 +278,8 @@ pub fn centre(w: qsa_win32::Hwnd, parent: Option<&dyn Owner>) {
 /// Moves `w` left and up as far as it takes to be wholly on the main
 /// monitor (as far as it fits): what is off the screen captures blank.
 fn on_main_monitor(w: qsa_win32::Hwnd) {
-    let (sx, sy, sw, sh) = app::screen_xywh(0);
-    let f = f64::from(app::screen_scale(0));
-    let p = |v: i32| (f64::from(v) * f).round() as i32;
-    let (sx, sy, sw, sh) = (p(sx), p(sy), p(sw), p(sh));
+    let a = qsa_win32::runtime::work_area();
+    let (sx, sy, sw, sh) = (a.x, a.y, a.width, a.height);
     let r = w.screen_rect();
     let x = r.x.min(sx + sw - r.width).max(sx);
     let y = r.y.min(sy + sh - r.height).max(sy);
@@ -355,7 +296,7 @@ pub fn window_view(w: qsa_win32::Hwnd) -> crate::goldens::View {
             on_main_monitor(w);
             w.set_visible(true);
             for _ in 0..10 {
-                let _ = app::wait_for(0.03);
+                crate::rt::wait_for(0.03);
             }
             let picture = qsa_win32::capture(w);
             w.set_visible(false);

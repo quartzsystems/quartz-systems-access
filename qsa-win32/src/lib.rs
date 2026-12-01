@@ -72,6 +72,7 @@ mod listview;
 mod menu;
 pub mod metrics;
 mod richedit;
+pub mod runtime;
 mod sender;
 mod sheet;
 mod statusbar;
