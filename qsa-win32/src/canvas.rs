@@ -179,6 +179,11 @@ impl Canvas {
         colour: Colour,
         wrap: bool,
     ) -> i32 {
+        // No text draws nothing; an empty slice's pointer is not one
+        // DrawTextW may be given.
+        if text.is_empty() {
+            return 0;
+        }
         let (left, top, right, bottom) = area;
         let mut rect = RECT {
             left,
@@ -221,6 +226,9 @@ impl Canvas {
         use windows::Win32::Graphics::Gdi::{
             ETO_CLIPPED, ExtTextOutW, SetTextAlign, TA_BASELINE, TA_LEFT,
         };
+        if text.is_empty() {
+            return;
+        }
         let units: Vec<u16> = text.encode_utf16().collect();
         let area = RECT {
             left: clip.0,
