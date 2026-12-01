@@ -9,10 +9,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use fltk::window::Window;
 use qsa_install::install::Report;
 use qsa_install::ui::{self, Outcome, PAGES, Wizard};
-use qsa_ui::goldens::Goldens;
+use qsa_ui::goldens::{Goldens, View};
 
 /// The install folder the pages show: the same on every machine.
 fn folder() -> PathBuf {
@@ -23,8 +22,8 @@ fn folder() -> PathBuf {
     }
 }
 
-fn page(i: usize) -> Window {
-    let mut w = Wizard::build(None);
+fn page(i: usize) -> View {
+    let w = Wizard::build(None);
     w.set_location(&folder());
     match PAGES[i].0 {
         "progress" => w.set_progress(0.45, "Copying qsaccess"),
@@ -36,7 +35,10 @@ fn page(i: usize) -> Window {
         _ => {}
     }
     w.show_page(i);
-    w.window
+    let v = w.view();
+    // The window is captured later; it must be there then.
+    std::mem::forget(w);
+    v
 }
 
 fn main() -> ExitCode {
@@ -54,15 +56,7 @@ fn main() -> ExitCode {
     } else {
         "/home/user/Documents/QS400 Access for Desktop/Sessions"
     };
-    g.check(
-        "uninstall",
-        ui::build_uninstall_with(&folder(), sessions, false)
-            .0
-            .window,
-    );
-    g.check(
-        "repair",
-        ui::build_uninstall_with(&folder(), sessions, true).0.window,
-    );
+    g.check("uninstall", ui::uninstall_view(&folder(), sessions, false));
+    g.check("repair", ui::uninstall_view(&folder(), sessions, true));
     g.finish()
 }

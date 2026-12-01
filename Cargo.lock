@@ -1592,6 +1592,7 @@ dependencies = [
  "qsa-icons",
  "qsa-msg",
  "qsa-ui",
+ "qsa-win32",
  "qsaccess",
  "serde",
  "sha2 0.10.9",

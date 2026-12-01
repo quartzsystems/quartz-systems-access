@@ -10,7 +10,6 @@ use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::mpsc;
 
 use fltk::app;
@@ -37,7 +36,7 @@ use crate::plan::{self, Options};
 pub const W: i32 = 500;
 /// Window height.
 pub const H: i32 = 380;
-const HEADER_H: i32 = 58;
+pub(crate) const HEADER_H: i32 = 58;
 
 /// The pages, in order: their names (for screenshots), titles and
 /// subtitles.
@@ -120,19 +119,89 @@ enum FromWork {
     Finished(Outcome),
 }
 
-/// The wizard's widgets.
-pub struct Wizard {
-    pub window: Window,
+/// What the wizard's controls ask for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Act {
+    Back,
+    Next,
+    Cancel,
+    /// The licence was accepted, or declined.
+    Accept(bool),
+    /// Just me or All users was chosen.
+    Scope(Scope),
+    /// The folder was typed in.
+    DirEdited,
+    Browse,
+}
+
+/// What the pages hold that the user chooses.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Choices {
+    pub accepted: bool,
+    pub all_users: bool,
+    pub dir: String,
+    pub start_menu: bool,
+    pub desktop: bool,
+    pub assoc: bool,
+    pub launch: bool,
+}
+
+/// The texts the pages show that do not change.
+#[derive(Clone)]
+pub(crate) struct Texts {
+    pub title: String,
+    pub welcome: String,
+    pub licence: String,
+    pub just_me: &'static str,
+    pub all_users: &'static str,
+    pub start_menu: &'static str,
+}
+
+/// What the wizard's logic asks of its window.
+pub(crate) trait WizardView {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    /// Centres the window on the main monitor and shows it.
+    fn show(&self);
+    fn hide(&self);
+    fn title(&self) -> String;
+    /// Shows page `i` under `title` and `subtitle`, with Back on or off,
+    /// Next's label and whether it is on, and Cancel shown or not.
+    #[allow(clippy::too_many_arguments)]
+    fn set_page(
+        &self,
+        i: usize,
+        title: &str,
+        subtitle: &str,
+        back: bool,
+        next: &str,
+        next_on: bool,
+        cancel: bool,
+    );
+    fn set_header_title(&self, title: &str);
+    fn set_next_enabled(&self, on: bool);
+    fn choices(&self) -> Choices;
+    fn set_choices(&self, c: &Choices);
+    fn set_dir(&self, dir: &str);
+    fn set_summary(&self, text: &str);
+    fn set_progress(&self, fraction: f32, text: &str);
+    /// The Finish page's text, and whether Start is offered.
+    fn set_finish(&self, text: &str, launch: bool);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The wizard drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkWizard {
+    window: Window,
     title: Frame,
     subtitle: Frame,
     pages: Vec<Group>,
-    back: Button,
     next: Button,
     cancel: Button,
     back_sw: Switch,
     next_sw: Switch,
     accept: RadioRoundButton,
-    decline: RadioRoundButton,
     just_me: RadioRoundButton,
     all_users: RadioRoundButton,
     dir: Input,
@@ -144,11 +213,311 @@ pub struct Wizard {
     progress_text: Frame,
     finish_text: TextBuffer,
     launch: CheckButton,
-    page: Rc<Cell<usize>>,
-    dir_edited: Rc<Cell<bool>>,
-    existing: Option<Manifest>,
 }
 
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(t: &Texts, tx: chan::Sender<Act>) -> FltkWizard {
+    let mut window = Window::new(0, 0, W, H, None);
+    window.set_label(&t.title);
+    window.set_icon(Some(glyph::app_icon()));
+    window.set_color(colors::FACE);
+    window.make_modal(false);
+
+    // Header band.
+    let mut band = Frame::new(0, 0, W, HEADER_H, None);
+    band.set_frame(FrameType::FlatBox);
+    band.set_color(colors::WINDOW);
+    let mut title = Frame::new(16, 8, W - 80, 20, None);
+    title.set_label_font(theme::UI_FONT_BOLD);
+    title.set_label_size(theme::UI_SIZE);
+    title.set_align(Align::Left | Align::Inside);
+    let mut subtitle = Frame::new(30, 28, W - 94, 24, None);
+    subtitle.set_label_size(theme::UI_SIZE);
+    subtitle.set_align(Align::Left | Align::Top | Align::Inside | Align::Wrap);
+    let mut icon = Frame::new(W - 48, 13, 32, 32, None);
+    icon.set_image(Some(glyph::image(Glyph::Terminal, Size::Large)));
+    let mut rule = Frame::new(0, HEADER_H, W, 1, None);
+    rule.set_frame(FrameType::FlatBox);
+    rule.set_color(colors::BORDER_LIGHT);
+
+    let (px, py, pw, ph) = (24, HEADER_H + 14, W - 48, H - HEADER_H - 14 - 56);
+    let mut pages = Vec::new();
+    let mut page = |build: &mut dyn FnMut()| {
+        let g = Group::new(px, py, pw, ph, None);
+        build();
+        g.end();
+        pages.push(g);
+    };
+
+    // Welcome.
+    page(&mut || {
+        para(px, py, pw, ph, &t.welcome);
+    });
+
+    // Licence.
+    let mut accept = None;
+    page(&mut || {
+        let _ = text_box(px, py, pw, ph - 54, &t.licence);
+        let g = Group::new(px, py + ph - 48, pw, 48, None);
+        let a = controls::radio(px, py + ph - 46, pw, 20, "I accept the licence terms");
+        let mut d = controls::radio(
+            px,
+            py + ph - 24,
+            pw,
+            20,
+            "I do not accept the licence terms",
+        );
+        d.set_value(true);
+        g.end();
+        accept = Some((a, d));
+    });
+    let (mut accept, mut decline) = accept.expect("licence page");
+
+    // Install for.
+    let mut scope = None;
+    page(&mut || {
+        let g = Group::new(px, py, pw, ph, None);
+        let mut me = controls::radio(px, py, pw, 20, "Just me");
+        para(px + 20, py + 22, pw - 20, 34, t.just_me);
+        let all = controls::radio(px, py + 66, pw, 20, "All users");
+        para(px + 20, py + 88, pw - 20, 34, t.all_users);
+        g.end();
+        me.set_value(true);
+        scope = Some((me, all));
+    });
+    let (mut just_me, mut all_users) = scope.expect("scope page");
+
+    // Location.
+    let mut loc = None;
+    page(&mut || {
+        para(
+            px,
+            py,
+            pw,
+            34,
+            "Setup will install QS/400 Access for Desktop in this folder. To use another, type it or select Browse.",
+        );
+        let mut dir = controls::field(px, py + 44, pw - theme::BUTTON_W - 8, theme::FIELD_H);
+        dir.set_value(&plan::default_dir(Scope::User).display().to_string());
+        let b = controls::button(
+            px + pw - theme::BUTTON_W,
+            py + 44,
+            theme::BUTTON_W,
+            theme::BUTTON_H,
+            "Browse...",
+        );
+        loc = Some((dir, b));
+    });
+    let (mut dir, mut browse) = loc.expect("location page");
+
+    // Options.
+    let mut opt = None;
+    page(&mut || {
+        let a = controls::check(px, py, pw, 20, t.start_menu);
+        a.set_checked(true);
+        let b = controls::check(px, py + 26, pw, 20, "A shortcut on the desktop");
+        b.set_checked(true);
+        let c = controls::check(
+            px,
+            py + 52,
+            pw,
+            20,
+            "Open .qsd, .qsp, .qkm, .qsm and .qdx files with QS/400 Access for Desktop",
+        );
+        c.set_checked(true);
+        opt = Some((a, b, c));
+    });
+    let (start_menu, desktop, assoc) = opt.expect("options page");
+
+    // Ready.
+    let mut ready = None;
+    page(&mut || {
+        ready = Some(text_box(px, py, pw, ph, "").1);
+    });
+    let summary = ready.expect("ready page");
+
+    // Progress.
+    let mut prog = None;
+    page(&mut || {
+        let t = controls::label(px, py + 10, pw, 20, "Preparing");
+        let mut p = Progress::new(px, py + 36, pw, 18, None);
+        p.set_frame(FrameType::DownBox);
+        p.set_color(colors::WINDOW);
+        p.set_selection_color(colors::SELECTION);
+        p.set_minimum(0.0);
+        p.set_maximum(1.0);
+        prog = Some((p, t));
+    });
+    let (progress, progress_text) = prog.expect("progress page");
+
+    // Finish.
+    let mut fin = None;
+    page(&mut || {
+        let (_, buf) = text_box(px, py, pw, ph - 30, "");
+        let l = controls::check(px, py + ph - 22, pw, 20, "Start QS/400 Access for Desktop");
+        l.set_checked(true);
+        fin = Some((buf, l));
+    });
+    let (finish_text, launch) = fin.expect("finish page");
+
+    // Buttons.
+    let mut sep = Frame::new(0, H - 46, W, 1, None);
+    sep.set_frame(FrameType::FlatBox);
+    sep.set_color(colors::BORDER_LIGHT);
+    let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
+    let by = H - 12 - bh;
+    let mut back = controls::button(W - 12 - 3 * bw - 24, by, bw, bh, "< Back");
+    let mut next = controls::default_button(W - 12 - 2 * bw - 12, by, bw, bh, "Next >");
+    let mut cancel = controls::button(W - 12 - bw, by, bw, bh, "Cancel");
+    window.end();
+    let back_sw = Switch::for_button(&mut back);
+    let next_sw = Switch::for_button(&mut next);
+    back.emit_to(tx, Act::Back);
+    next.emit_to(tx, Act::Next);
+    cancel.emit_to(tx, Act::Cancel);
+    window.set_callback(move |_| tx.send(Act::Cancel));
+    accept.emit_to(tx, Act::Accept(true));
+    decline.emit_to(tx, Act::Accept(false));
+    just_me.emit_to(tx, Act::Scope(Scope::User));
+    all_users.emit_to(tx, Act::Scope(Scope::Machine));
+    dir.set_trigger(fltk::enums::CallbackTrigger::Changed);
+    dir.emit_to(tx, Act::DirEdited);
+    browse.emit_to(tx, Act::Browse);
+    FltkWizard {
+        window,
+        title,
+        subtitle,
+        pages,
+        next,
+        cancel,
+        back_sw,
+        next_sw,
+        accept,
+        just_me,
+        all_users,
+        dir,
+        start_menu,
+        desktop,
+        assoc,
+        summary,
+        progress,
+        progress_text,
+        finish_text,
+        launch,
+    }
+}
+
+impl WizardView for FltkWizard {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        let mut w = self.window.clone();
+        center_on(&mut w, None);
+        qsa_ui::propdialog::show_placed(&mut w);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn title(&self) -> String {
+        self.window.label()
+    }
+
+    fn set_page(
+        &self,
+        i: usize,
+        title: &str,
+        subtitle: &str,
+        back: bool,
+        next: &str,
+        next_on: bool,
+        cancel: bool,
+    ) {
+        for (n, g) in self.pages.iter().enumerate() {
+            let mut g = g.clone();
+            if n == i {
+                g.show();
+            } else {
+                g.hide();
+            }
+        }
+        self.title.clone().set_label(title);
+        self.subtitle.clone().set_label(subtitle);
+        self.back_sw.set_enabled(back);
+        self.next.clone().set_label(next);
+        self.next_sw.set_enabled(next_on);
+        let mut c = self.cancel.clone();
+        if cancel {
+            c.show();
+        } else {
+            c.hide();
+        }
+        self.window.clone().redraw();
+    }
+
+    fn set_header_title(&self, title: &str) {
+        self.title.clone().set_label(title);
+    }
+
+    fn set_next_enabled(&self, on: bool) {
+        self.next_sw.set_enabled(on);
+    }
+
+    fn choices(&self) -> Choices {
+        Choices {
+            accepted: self.accept.value(),
+            all_users: self.all_users.value(),
+            dir: self.dir.value(),
+            start_menu: self.start_menu.is_checked(),
+            desktop: self.desktop.is_checked(),
+            assoc: self.assoc.is_checked(),
+            launch: self.launch.is_checked(),
+        }
+    }
+
+    fn set_choices(&self, c: &Choices) {
+        self.all_users.clone().set_value(c.all_users);
+        self.just_me.clone().set_value(!c.all_users);
+        self.dir.clone().set_value(&c.dir);
+        self.start_menu.set_checked(c.start_menu);
+        self.desktop.set_checked(c.desktop);
+        self.assoc.set_checked(c.assoc);
+    }
+
+    fn set_dir(&self, dir: &str) {
+        self.dir.clone().set_value(dir);
+    }
+
+    fn set_summary(&self, text: &str) {
+        self.summary.clone().set_text(text);
+    }
+
+    fn set_progress(&self, fraction: f32, text: &str) {
+        self.progress.clone().set_value(f64::from(fraction));
+        self.progress_text.clone().set_label(text);
+    }
+
+    fn set_finish(&self, text: &str, launch: bool) {
+        self.finish_text.clone().set_text(text);
+        if !launch {
+            self.launch.set_checked(false);
+            self.launch.clone().hide();
+        }
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+}
+
+#[cfg_attr(windows, allow(dead_code))]
 fn text_box(x: i32, y: i32, w: i32, h: i32, text: &str) -> (TextDisplay, TextBuffer) {
     let mut buf = TextBuffer::default();
     buf.set_text(text);
@@ -163,10 +532,21 @@ fn text_box(x: i32, y: i32, w: i32, h: i32, text: &str) -> (TextDisplay, TextBuf
     (d, buf)
 }
 
+#[cfg_attr(windows, allow(dead_code))]
 fn para(x: i32, y: i32, w: i32, h: i32, text: &str) -> Frame {
     let mut f = controls::label(x, y, w, h, text);
     f.set_align(Align::Left | Align::Top | Align::Inside | Align::Wrap);
     f
+}
+
+/// The install wizard.
+pub struct Wizard {
+    view: Box<dyn WizardView>,
+    rx: chan::Receiver<Act>,
+    page: Cell<usize>,
+    /// The folder was typed or browsed to: choosing a scope leaves it.
+    dir_edited: Cell<bool>,
+    existing: Option<Manifest>,
 }
 
 /// What the Options page calls the start menu entries here.
@@ -182,39 +562,6 @@ impl Wizard {
     /// Builds the wizard, without showing it. `existing` is an install to
     /// upgrade.
     pub fn build(existing: Option<Manifest>) -> Wizard {
-        let mut window = Window::new(0, 0, W, H, None);
-        window.set_label(&format!("{} Setup", crate::PRODUCT));
-        window.set_icon(Some(glyph::app_icon()));
-        window.set_color(colors::FACE);
-        window.make_modal(false);
-
-        // Header band.
-        let mut band = Frame::new(0, 0, W, HEADER_H, None);
-        band.set_frame(FrameType::FlatBox);
-        band.set_color(colors::WINDOW);
-        let mut title = Frame::new(16, 8, W - 80, 20, None);
-        title.set_label_font(theme::UI_FONT_BOLD);
-        title.set_label_size(theme::UI_SIZE);
-        title.set_align(Align::Left | Align::Inside);
-        let mut subtitle = Frame::new(30, 28, W - 94, 24, None);
-        subtitle.set_label_size(theme::UI_SIZE);
-        subtitle.set_align(Align::Left | Align::Top | Align::Inside | Align::Wrap);
-        let mut icon = Frame::new(W - 48, 13, 32, 32, None);
-        icon.set_image(Some(glyph::image(Glyph::Terminal, Size::Large)));
-        let mut rule = Frame::new(0, HEADER_H, W, 1, None);
-        rule.set_frame(FrameType::FlatBox);
-        rule.set_color(colors::BORDER_LIGHT);
-
-        let (px, py, pw, ph) = (24, HEADER_H + 14, W - 48, H - HEADER_H - 14 - 56);
-        let mut pages = Vec::new();
-        let mut page = |build: &mut dyn FnMut()| {
-            let g = Group::new(px, py, pw, ph, None);
-            build();
-            g.end();
-            pages.push(g);
-        };
-
-        // Welcome.
         let upgrade = existing.as_ref().map(|m| {
             format!(
                 "Release {} is installed in {}. Setup will upgrade it to {}. Your settings, \
@@ -224,290 +571,115 @@ impl Wizard {
                 crate::RELEASE
             )
         });
-        page(&mut || {
-            para(
-                px,
-                py,
-                pw,
-                ph,
-                &format!(
-                    "{}Setup will guide you through installing {}.\n\n\
-                     Select Next to continue.",
-                    upgrade.clone().unwrap_or_default(),
-                    crate::PRODUCT
-                ),
-            );
-        });
-
-        // Licence.
-        let mut accept = None;
-        page(&mut || {
-            let _ = text_box(px, py, pw, ph - 54, &licence());
-            let g = Group::new(px, py + ph - 48, pw, 48, None);
-            let a = controls::radio(px, py + ph - 46, pw, 20, "I accept the licence terms");
-            let mut d = controls::radio(
-                px,
-                py + ph - 24,
-                pw,
-                20,
-                "I do not accept the licence terms",
-            );
-            d.set_value(true);
-            g.end();
-            accept = Some((a, d));
-        });
-        let (accept, decline) = accept.expect("licence page");
-
-        // Install for.
-        let mut scope = None;
-        page(&mut || {
-            let g = Group::new(px, py, pw, ph, None);
-            let mut me = controls::radio(px, py, pw, 20, "Just me");
-            para(
-                px + 20,
-                py + 22,
-                pw - 20,
-                34,
-                if cfg!(windows) {
-                    "In your own folders, for your account only. No administrator rights are needed."
-                } else {
-                    "In your home folder, for your account only."
-                },
-            );
-            let all = controls::radio(px, py + 66, pw, 20, "All users");
-            para(
-                px + 20,
-                py + 88,
-                pw - 20,
-                34,
-                if cfg!(windows) {
-                    "In Program Files, for everyone who uses this computer. Windows asks for administrator rights."
-                } else {
-                    "In /opt, for everyone who uses this computer. Setup must be run as root."
-                },
-            );
-            g.end();
-            me.set_value(true);
-            scope = Some((me, all));
-        });
-        let (just_me, all_users) = scope.expect("scope page");
-
-        // Location.
-        let mut loc = None;
-        page(&mut || {
-            para(
-                px,
-                py,
-                pw,
-                34,
-                "Setup will install QS/400 Access for Desktop in this folder. To use another, type it or select Browse.",
-            );
-            let mut dir = controls::field(px, py + 44, pw - theme::BUTTON_W - 8, theme::FIELD_H);
-            dir.set_value(&plan::default_dir(Scope::User).display().to_string());
-            let b = controls::button(
-                px + pw - theme::BUTTON_W,
-                py + 44,
-                theme::BUTTON_W,
-                theme::BUTTON_H,
-                "Browse...",
-            );
-            loc = Some((dir, b));
-        });
-        let (dir, mut browse) = loc.expect("location page");
-
-        // Options.
-        let mut opt = None;
-        page(&mut || {
-            let a = controls::check(px, py, pw, 20, start_menu_label());
-            a.set_checked(true);
-            let b = controls::check(px, py + 26, pw, 20, "A shortcut on the desktop");
-            b.set_checked(true);
-            let c = controls::check(
-                px,
-                py + 52,
-                pw,
-                20,
-                "Open .qsd, .qsp, .qkm, .qsm and .qdx files with QS/400 Access for Desktop",
-            );
-            c.set_checked(true);
-            opt = Some((a, b, c));
-        });
-        let (start_menu, desktop, assoc) = opt.expect("options page");
-
-        // Ready.
-        let mut ready = None;
-        page(&mut || {
-            ready = Some(text_box(px, py, pw, ph, "").1);
-        });
-        let summary = ready.expect("ready page");
-
-        // Progress.
-        let mut prog = None;
-        page(&mut || {
-            let t = controls::label(px, py + 10, pw, 20, "Preparing");
-            let mut p = Progress::new(px, py + 36, pw, 18, None);
-            p.set_frame(FrameType::DownBox);
-            p.set_color(colors::WINDOW);
-            p.set_selection_color(colors::SELECTION);
-            p.set_minimum(0.0);
-            p.set_maximum(1.0);
-            prog = Some((p, t));
-        });
-        let (progress, progress_text) = prog.expect("progress page");
-
-        // Finish.
-        let mut fin = None;
-        page(&mut || {
-            let (_, buf) = text_box(px, py, pw, ph - 30, "");
-            let l = controls::check(px, py + ph - 22, pw, 20, "Start QS/400 Access for Desktop");
-            l.set_checked(true);
-            fin = Some((buf, l));
-        });
-        let (finish_text, launch) = fin.expect("finish page");
-
-        // Buttons.
-        let mut sep = Frame::new(0, H - 46, W, 1, None);
-        sep.set_frame(FrameType::FlatBox);
-        sep.set_color(colors::BORDER_LIGHT);
-        let (bw, bh) = (theme::BUTTON_W, theme::BUTTON_H);
-        let by = H - 12 - bh;
-        let mut back = controls::button(W - 12 - 3 * bw - 24, by, bw, bh, "< Back");
-        let mut next = controls::default_button(W - 12 - 2 * bw - 12, by, bw, bh, "Next >");
-        let cancel = controls::button(W - 12 - bw, by, bw, bh, "Cancel");
-        window.end();
-        let back_sw = Switch::for_button(&mut back);
-        let next_sw = Switch::for_button(&mut next);
-
-        let dir_edited = Rc::new(Cell::new(false));
-        {
-            let e = dir_edited.clone();
-            let mut d = dir.clone();
-            d.set_trigger(fltk::enums::CallbackTrigger::Changed);
-            d.set_callback(move |_| e.set(true));
-        }
-        {
-            let mut d = dir.clone();
-            let e = dir_edited.clone();
-            browse.set_callback(move |_| {
-                let start = PathBuf::from(d.value());
-                if let Some(v) = qsaccess::files::choose_folder(&start, "Install Location") {
-                    d.set_value(&v.display().to_string());
-                    e.set(true);
-                }
-            });
-        }
-        // A choice of scope moves the folder to that scope's default, unless
-        // the user typed one.
-        for (mut r, s) in [
-            (just_me.clone(), Scope::User),
-            (all_users.clone(), Scope::Machine),
-        ] {
-            let mut d = dir.clone();
-            let e = dir_edited.clone();
-            r.set_callback(move |_| {
-                if !e.get() {
-                    d.set_value(&plan::default_dir(s).display().to_string());
-                }
-            });
-        }
-        let mut w = Wizard {
-            window,
-            title,
-            subtitle,
-            pages,
-            back,
-            next,
-            cancel,
-            back_sw,
-            next_sw,
-            accept,
-            decline,
-            just_me,
-            all_users,
-            dir,
-            start_menu,
-            desktop,
-            assoc,
-            summary,
-            progress,
-            progress_text,
-            finish_text,
-            launch,
-            page: Rc::new(Cell::new(0)),
-            dir_edited,
+        let texts = Texts {
+            title: format!("{} Setup", crate::PRODUCT),
+            welcome: format!(
+                "{}Setup will guide you through installing {}.\n\n\
+                 Select Next to continue.",
+                upgrade.unwrap_or_default(),
+                crate::PRODUCT
+            ),
+            licence: licence(),
+            just_me: if cfg!(windows) {
+                "In your own folders, for your account only. No administrator rights are needed."
+            } else {
+                "In your home folder, for your account only."
+            },
+            all_users: if cfg!(windows) {
+                "In Program Files, for everyone who uses this computer. Windows asks for administrator rights."
+            } else {
+                "In /opt, for everyone who uses this computer. Setup must be run as root."
+            },
+            start_menu: start_menu_label(),
+        };
+        let (tx, rx) = chan::channel::<Act>();
+        #[cfg(windows)]
+        let view = crate::ui_win::build(&texts, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn WizardView> = Box::new(build_fltk(&texts, tx));
+        let w = Wizard {
+            view,
+            rx,
+            page: Cell::new(0),
+            dir_edited: Cell::new(false),
             existing,
         };
-        if let Some(m) = w.existing.clone() {
-            let all = m.scope == Scope::Machine;
-            w.all_users.set_value(all);
-            w.just_me.set_value(!all);
-            w.dir.set_value(&m.dir.display().to_string());
+        let mut c = Choices {
+            accepted: false,
+            all_users: false,
+            dir: plan::default_dir(Scope::User).display().to_string(),
+            start_menu: true,
+            desktop: true,
+            assoc: true,
+            launch: true,
+        };
+        if let Some(m) = &w.existing {
+            c.all_users = m.scope == Scope::Machine;
+            c.dir = m.dir.display().to_string();
+            c.start_menu = m.start_menu;
+            c.desktop = m.desktop_shortcut;
+            c.assoc = m.associations;
             w.dir_edited.set(true);
-            w.start_menu.set_checked(m.start_menu);
-            w.desktop.set_checked(m.desktop_shortcut);
-            w.assoc.set_checked(m.associations);
         }
+        w.view.set_choices(&c);
         w.show_page(0);
         w
     }
 
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+
     /// Shows page `i`.
-    pub fn show_page(&mut self, i: usize) {
+    pub fn show_page(&self, i: usize) {
         self.page.set(i);
-        for (n, g) in self.pages.iter_mut().enumerate() {
-            if n == i {
-                g.show();
-            } else {
-                g.hide();
-            }
-        }
         let (_, t, s) = PAGES[i];
-        self.title.set_label(t);
-        self.subtitle.set_label(s);
-        self.back_sw.set_enabled(i > 0 && i < PAGE_PROGRESS);
-        self.next.set_label(match i {
+        let next = match i {
             PAGE_READY => "Install",
             PAGE_FINISH => "Finish",
             _ => "Next >",
-        });
-        self.next_sw
-            .set_enabled(i != PAGE_PROGRESS && (i != 1 || self.accept.value()));
-        if i == PAGE_FINISH || i == PAGE_PROGRESS {
-            self.cancel.hide();
-        } else {
-            self.cancel.show();
-        }
+        };
+        let accepted = self.view.choices().accepted;
         if i == PAGE_READY {
-            self.summary.set_text(&self.summary_text());
+            self.view.set_summary(&self.summary_text());
         }
-        self.window.redraw();
+        self.view.set_page(
+            i,
+            t,
+            s,
+            i > 0 && i < PAGE_PROGRESS,
+            next,
+            i != PAGE_PROGRESS && (i != 1 || accepted),
+            i != PAGE_FINISH && i != PAGE_PROGRESS,
+        );
     }
 
     /// Sets the install folder shown on the Location page.
-    pub fn set_location(&mut self, dir: &Path) {
-        self.dir.set_value(&dir.display().to_string());
+    pub fn set_location(&self, dir: &Path) {
+        self.view.set_dir(&dir.display().to_string());
         self.dir_edited.set(true);
     }
 
     /// Sets how far the Progress page shows the install has got.
-    pub fn set_progress(&mut self, fraction: f32, text: &str) {
-        self.progress.set_value(f64::from(fraction));
-        self.progress_text.set_label(text);
+    pub fn set_progress(&self, fraction: f32, text: &str) {
+        self.view.set_progress(fraction, text);
     }
 
     /// The choices made.
     pub fn options(&self) -> Options {
-        let scope = if self.all_users.value() {
+        let c = self.view.choices();
+        let scope = if c.all_users {
             Scope::Machine
         } else {
             Scope::User
         };
         Options {
             scope,
-            dir: PathBuf::from(self.dir.value().trim()),
-            start_menu: self.start_menu.is_checked(),
-            desktop_shortcut: self.desktop.is_checked(),
-            associations: self.assoc.is_checked(),
+            dir: PathBuf::from(c.dir.trim()),
+            start_menu: c.start_menu,
+            desktop_shortcut: c.desktop,
+            associations: c.assoc,
         }
     }
 
@@ -533,7 +705,7 @@ impl Wizard {
     }
 
     /// Shows how an install went, on the Finish page.
-    pub fn show_outcome(&mut self, o: &Outcome) {
+    pub fn show_outcome(&self, o: &Outcome) {
         let text = match o {
             Outcome::Done(r) => {
                 let mut t = r.message().text;
@@ -545,21 +717,41 @@ impl Wizard {
                 }
                 t
             }
-            Outcome::Failed(why, m) => {
-                self.launch.set_checked(false);
-                self.launch.hide();
-                match m {
-                    Some(m) => format!("{}\n\n{}\n\nMessage ID: {}", m.text, m.recovery, m.id),
-                    None => format!(
-                        "QS/400 Access for Desktop was not installed: {why}.\n\nNothing was left behind. The details are in the installer log."
-                    ),
+            Outcome::Failed(why, m) => match m {
+                Some(m) => format!("{}\n\n{}\n\nMessage ID: {}", m.text, m.recovery, m.id),
+                None => format!(
+                    "QS/400 Access for Desktop was not installed: {why}.\n\nNothing was left behind. The details are in the installer log."
+                ),
+            },
+        };
+        let failed = matches!(o, Outcome::Failed(..));
+        self.view.set_finish(&text, !failed);
+        if failed {
+            self.view.set_header_title("Setup Did Not Complete");
+        }
+    }
+
+    /// What the controls asked for, other than moving between pages.
+    fn act(&self, a: Act) {
+        match a {
+            Act::Accept(on) => self.view.set_next_enabled(on),
+            // A choice of scope moves the folder to that scope's default,
+            // unless the user typed one.
+            Act::Scope(s) => {
+                if !self.dir_edited.get() {
+                    self.view
+                        .set_dir(&plan::default_dir(s).display().to_string());
                 }
             }
-        };
-        if let Outcome::Failed(..) = o {
-            self.title.set_label("Setup Did Not Complete");
+            Act::DirEdited => self.dir_edited.set(true),
+            Act::Browse => {
+                let start = PathBuf::from(self.view.choices().dir);
+                if let Some(v) = qsaccess::files::choose_folder(&start, "Install Location") {
+                    self.set_location(&v);
+                }
+            }
+            Act::Back | Act::Next | Act::Cancel => {}
         }
-        self.finish_text.set_text(&text);
     }
 }
 
@@ -587,32 +779,15 @@ pub fn close_running(parent: Option<&dyn Owner>, ask: bool) -> bool {
 /// Runs the wizard. Returns the exit code.
 pub fn run_wizard(installer: &Path) -> i32 {
     let existing = plan::existing();
-    let mut w = Wizard::build(existing);
-    center_on(&mut w.window, None);
-    qsa_ui::propdialog::show_placed(&mut w.window);
-    let (tx, rx) = chan::channel::<u8>();
-    w.back.emit_to(tx, 1);
-    w.next.emit_to(tx, 2);
-    w.cancel.emit_to(tx, 3);
-    w.window.set_callback(move |_| tx.send(3));
-    {
-        let n = w.next_sw.clone();
-        w.accept.clone().set_callback(move |_| n.set_enabled(true));
-        let n = w.next_sw.clone();
-        w.decline
-            .clone()
-            .set_callback(move |_| n.set_enabled(false));
-    }
+    let w = Wizard::build(existing);
+    w.view.show();
     let (wtx, wrx) = mpsc::channel::<FromWork>();
     let mut result = crate::exit::CANCELLED;
-    while w.window.shown() {
+    while w.view.shown() {
         app::wait();
         while let Ok(m) = wrx.try_recv() {
             match m {
-                FromWork::Progress(f, t) => {
-                    w.progress.set_value(f64::from(f));
-                    w.progress_text.set_label(&t);
-                }
+                FromWork::Progress(f, t) => w.set_progress(f, &t),
                 FromWork::Finished(o) => {
                     result = match &o {
                         Outcome::Done(_) => crate::exit::OK,
@@ -629,66 +804,66 @@ pub fn run_wizard(installer: &Path) -> i32 {
                 }
             }
         }
-        let Some(r) = rx.recv() else { continue };
-        let page = w.page.get();
-        match r {
-            1 if page > 0 => w.show_page(page - 1),
-            2 if page == PAGE_FINISH => {
-                if result == crate::exit::OK && w.launch.is_checked() {
-                    let exe = w.options().dir.join(crate::program_name());
-                    let _ = std::process::Command::new(exe).spawn();
+        while let Some(a) = w.rx.recv() {
+            let page = w.page.get();
+            match a {
+                Act::Back if page > 0 && page < PAGE_PROGRESS => w.show_page(page - 1),
+                Act::Next if page == PAGE_FINISH => {
+                    if result == crate::exit::OK && w.view.choices().launch {
+                        let exe = w.options().dir.join(crate::program_name());
+                        let _ = std::process::Command::new(exe).spawn();
+                    }
+                    w.view.hide();
                 }
-                w.window.hide();
+                Act::Next if page == 3 => {
+                    let o = w.options();
+                    if o.dir.as_os_str().is_empty() || !o.dir.is_absolute() {
+                        MessageBox::new(&w.view.title(), "Type the full path of a folder.")
+                            .glyph(Glyph::Cross)
+                            .run(Some(w.view.owner()));
+                    } else {
+                        w.show_page(4);
+                    }
+                }
+                Act::Next if page == 2 => {
+                    if w.view.choices().all_users && !cfg!(windows) && !plan::is_admin() {
+                        let m = qsa_msg::message(qsa_msg::id::ADMIN_NEEDED, &[]);
+                        msgdetails::show_message(Some(w.view.owner()), &m);
+                    } else {
+                        w.show_page(3);
+                    }
+                }
+                Act::Next if page == PAGE_READY => {
+                    if !close_running(Some(w.view.owner()), true) {
+                        continue;
+                    }
+                    w.show_page(PAGE_PROGRESS);
+                    let opts = w.options();
+                    let installer = installer.to_owned();
+                    let wtx = wtx.clone();
+                    std::thread::spawn(move || {
+                        let o = work(&installer, &opts, &wtx);
+                        let _ = wtx.send(FromWork::Finished(o));
+                        app::awake();
+                    });
+                }
+                Act::Next if page < PAGE_READY && (page != 1 || w.view.choices().accepted) => {
+                    w.show_page(page + 1);
+                }
+                Act::Cancel if page == PAGE_FINISH => w.view.hide(),
+                Act::Cancel => {
+                    let a = MessageBox::new(
+                        &w.view.title(),
+                        "Setup is not complete. Do you want to leave Setup?",
+                    )
+                    .buttons(&["Yes", "No"], 1, 1)
+                    .run(Some(w.view.owner()));
+                    if a == 0 {
+                        w.view.hide();
+                    }
+                }
+                other => w.act(other),
             }
-            2 if page == 3 => {
-                let o = w.options();
-                if o.dir.as_os_str().is_empty() || !o.dir.is_absolute() {
-                    MessageBox::new(&w.window.label(), "Type the full path of a folder.")
-                        .glyph(Glyph::Cross)
-                        .run(Some(&w.window));
-                } else {
-                    w.show_page(4);
-                }
-            }
-            2 if page == 2 => {
-                if w.all_users.value() && !cfg!(windows) && !plan::is_admin() {
-                    let m = qsa_msg::message(qsa_msg::id::ADMIN_NEEDED, &[]);
-                    msgdetails::show_message(Some(&w.window), &m);
-                } else {
-                    w.show_page(3);
-                }
-            }
-            2 if page == PAGE_READY => {
-                if !close_running(Some(&w.window), true) {
-                    continue;
-                }
-                w.show_page(PAGE_PROGRESS);
-                let opts = w.options();
-                let installer = installer.to_owned();
-                let wtx = wtx.clone();
-                std::thread::spawn(move || {
-                    let o = work(&installer, &opts, &wtx);
-                    let _ = wtx.send(FromWork::Finished(o));
-                    app::awake();
-                });
-            }
-            2 if page < PAGE_READY => w.show_page(page + 1),
-            3 => {
-                if page == PAGE_FINISH {
-                    w.window.hide();
-                    continue;
-                }
-                let a = MessageBox::new(
-                    &w.window.label(),
-                    "Setup is not complete. Do you want to leave Setup?",
-                )
-                .buttons(&["Yes", "No"], 1, 1)
-                .run(Some(&w.window));
-                if a == 0 {
-                    w.window.hide();
-                }
-            }
-            _ => {}
         }
     }
     result
@@ -743,42 +918,19 @@ fn work(installer: &Path, opts: &Options, tx: &mpsc::Sender<FromWork>) -> Outcom
     }
 }
 
-/// The Uninstall dialog's widgets.
-pub struct UninstallDialog {
-    pub window: Window,
-    pub remove_settings: CheckButton,
-}
-
-/// Builds the Uninstall dialog for the install in `dir`.
-pub fn build_uninstall(dir: &Path, repair: bool) -> (UninstallDialog, chan::Receiver<bool>) {
-    let sessions = qsa_config::store::default_sessions_dir()
-        .map(|d| d.display().to_string())
-        .unwrap_or_else(|| "your Sessions folder".into());
-    build_uninstall_with(dir, &sessions, repair)
-}
-
-/// Builds the Uninstall (or Repair) dialog, naming the Sessions folder as
-/// `sessions`.
-pub fn build_uninstall_with(
-    dir: &Path,
-    sessions: &str,
-    repair: bool,
-) -> (UninstallDialog, chan::Receiver<bool>) {
-    let (tx, rx) = chan::channel::<bool>();
-    let (w, h) = (440, 232);
-    let m = 14;
-    let mut window = Window::new(0, 0, w, h, None);
-    window.set_label(&if repair {
+/// The Uninstall or Repair dialog's title.
+fn uninstall_title(repair: bool) -> String {
+    if repair {
         format!("Repair {}", crate::PRODUCT)
     } else {
         format!("Uninstall {}", crate::PRODUCT)
-    });
-    window.set_icon(Some(glyph::app_icon()));
-    window.set_color(colors::FACE);
-    window.make_modal(true);
-    let mut icon = Frame::new(m, m, 32, 32, None);
-    icon.set_image(Some(glyph::image(Glyph::Terminal, Size::Large)));
-    let text = if repair {
+    }
+}
+
+/// What the Uninstall or Repair dialog says, naming the Sessions folder as
+/// `sessions`.
+fn uninstall_text(dir: &Path, sessions: &str, repair: bool) -> String {
+    if repair {
         format!(
             "Setup will put back the program files, shortcuts and file types of the install in {}.\n\n\
              Your settings, system configurations and session files are not changed.",
@@ -791,7 +943,42 @@ pub fn build_uninstall_with(
              configurations unless you tick Also remove my settings.",
             dir.display()
         )
-    };
+    }
+}
+
+/// The Sessions folder, as the dialog names it.
+fn sessions_folder() -> String {
+    qsa_config::store::default_sessions_dir()
+        .map(|d| d.display().to_string())
+        .unwrap_or_else(|| "your Sessions folder".into())
+}
+
+/// The Uninstall dialog's widgets.
+#[cfg(not(windows))]
+struct UninstallDialog {
+    window: Window,
+    remove_settings: CheckButton,
+}
+
+/// Builds the Uninstall (or Repair) dialog, naming the Sessions folder as
+/// `sessions`.
+#[cfg(not(windows))]
+fn build_uninstall_with(
+    dir: &Path,
+    sessions: &str,
+    repair: bool,
+) -> (UninstallDialog, chan::Receiver<bool>) {
+    let (tx, rx) = chan::channel::<bool>();
+    let (w, h) = (440, 232);
+    let m = 14;
+    let mut window = Window::new(0, 0, w, h, None);
+    window.set_label(&uninstall_title(repair));
+    window.set_icon(Some(glyph::app_icon()));
+    window.set_color(colors::FACE);
+    window.make_modal(true);
+    let mut icon = Frame::new(m, m, 32, 32, None);
+    icon.set_image(Some(glyph::image(Glyph::Terminal, Size::Large)));
+    let text = uninstall_text(dir, sessions, repair);
     let body = qsa_ui::msgbox::break_long_words(&text, w - 3 * m - 32, |s| {
         fltk::draw::set_font(theme::UI_FONT, theme::UI_SIZE);
         fltk::draw::width(s)
@@ -830,24 +1017,46 @@ pub fn build_uninstall_with(
     )
 }
 
+/// The Uninstall (or Repair) dialog for the install in `dir`, naming the
+/// Sessions folder as `sessions`, as a screenshot view.
+pub fn uninstall_view(dir: &Path, sessions: &str, repair: bool) -> qsa_ui::goldens::View {
+    #[cfg(windows)]
+    return crate::ui_win::uninstall_view(
+        &uninstall_title(repair),
+        &uninstall_text(dir, sessions, repair),
+        repair,
+    );
+    #[cfg(not(windows))]
+    build_uninstall_with(dir, sessions, repair).0.window.into()
+}
+
 /// Asks to confirm an uninstall (or repair). `Some(remove_settings)` to go
 /// ahead.
 pub fn confirm_uninstall(dir: &Path, repair: bool) -> Option<bool> {
-    let (mut d, rx) = build_uninstall(dir, repair);
-    center_on(&mut d.window, None);
-    qsa_ui::propdialog::show_placed(&mut d.window);
-    while d.window.shown() {
-        app::wait();
-        match rx.recv() {
-            Some(true) => {
-                d.window.hide();
-                return Some(d.remove_settings.is_checked());
+    #[cfg(windows)]
+    return crate::ui_win::confirm_uninstall(
+        &uninstall_title(repair),
+        &uninstall_text(dir, &sessions_folder(), repair),
+        repair,
+    );
+    #[cfg(not(windows))]
+    {
+        let (mut d, rx) = build_uninstall_with(dir, &sessions_folder(), repair);
+        center_on(&mut d.window, None);
+        qsa_ui::propdialog::show_placed(&mut d.window);
+        while d.window.shown() {
+            app::wait();
+            match rx.recv() {
+                Some(true) => {
+                    d.window.hide();
+                    return Some(d.remove_settings.is_checked());
+                }
+                Some(false) => d.window.hide(),
+                None => {}
             }
-            Some(false) => d.window.hide(),
-            None => {}
         }
+        None
     }
-    None
 }
 
 /// Tells the user how it went.

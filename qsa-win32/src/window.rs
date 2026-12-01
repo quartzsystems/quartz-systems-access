@@ -669,6 +669,30 @@ impl Hwnd {
         }
     }
 
+    /// Makes a top-level window one that cannot be resized or maximised:
+    /// no sizing border and no Maximize button, as a dialog has.
+    pub fn set_fixed_size(self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, WS_MAXIMIZEBOX, WS_THICKFRAME,
+        };
+        // SAFETY: changing a window's own style; the frame is redrawn for
+        // it.
+        unsafe {
+            let style = GetWindowLongPtrW(self.0, GWL_STYLE);
+            let fixed = style & !((WS_THICKFRAME.0 | WS_MAXIMIZEBOX.0) as isize);
+            SetWindowLongPtrW(self.0, GWL_STYLE, fixed);
+            let _ = SetWindowPos(
+                self.0,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
     /// Sizes the window so that its client area is `width` by `height`
     /// pixels, with its menu bar, where it is.
     pub fn set_client_size(self, width: i32, height: i32) {

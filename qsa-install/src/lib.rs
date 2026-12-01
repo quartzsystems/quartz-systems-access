@@ -23,6 +23,8 @@ pub mod payload;
 pub mod plan;
 pub mod running;
 pub mod ui;
+#[cfg(windows)]
+mod ui_win;
 
 #[cfg(target_os = "linux")]
 pub mod linux;
