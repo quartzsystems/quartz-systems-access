@@ -461,7 +461,7 @@ impl Handler for ViewHandler {
                 id: COPY,
                 code: code::CLICKED,
             } => {
-                fltk::app::copy(&self.text);
+                qsa_ui::rt::copy(&self.text);
                 Reply::Handled
             }
             Event::StaticColour { id, colour } if Some(id) == self.error => {

@@ -185,7 +185,8 @@ database (`qapd::testing::sql`):
   it makes the real windows): the window and the Security tab of an open
   System Properties show one list, each sees what the other adds and
   removes at once, OK saves the dialog's list and Cancel drops it, and
-  **Trust for this system** shows in the window.
+  **Trust for this system** shows in the window. It drives FLTK's System
+  Properties, so it runs on Linux; on Windows it says so and passes.
 - Help. Building `qsaccess` fails on a help link to a topic or heading that
   does not exist, on a topic file not listed in `help/contents.txt` and on a
   link out of Help (`qsaccess/build/help.rs`). `qsaccess`'s `help` unit

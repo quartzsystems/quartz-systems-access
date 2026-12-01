@@ -20,7 +20,6 @@ use fltk::misc::Tooltip;
 use fltk::prelude::*;
 use fltk::table::{TableContext, TableRow, TableRowSelectMode};
 
-use crate::statusbar::Status;
 use crate::theme::{self, colors};
 
 type Callback = Box<dyn FnMut(Option<usize>)>;

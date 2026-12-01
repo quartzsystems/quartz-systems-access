@@ -33,14 +33,31 @@ pub mod form;
 #[cfg(windows)]
 mod win;
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, Event, FrameType, Key};
-use fltk::group::{Scroll, ScrollType};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::group::Scroll;
+#[cfg(not(windows))]
+use fltk::group::ScrollType;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::output::Output;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::ops::command::{CommandDefinition, ParmKind, ParmNode, Show};
 use qap_client::proto::types::ObjectName;
@@ -49,14 +66,24 @@ use qsa_config::System;
 use qsa_msg::id;
 use qsa_ui::MessageBox;
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::listtable::ListTable;
 use qsa_ui::msgdetails;
+#[cfg(not(windows))]
 #[cfg_attr(windows, allow(unused_imports))]
 use qsa_ui::propdialog::{center_on, show_placed, work_area};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle, lock};
@@ -96,13 +123,13 @@ enum Request {
 }
 
 /// A value's field.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 enum Widget {
     Field(Input),
     Combo(InputChoice),
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl Widget {
     fn value(&self) -> String {
         match self {
@@ -113,7 +140,7 @@ impl Widget {
 }
 
 /// A field and the node and entry it gives a value for.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct Field {
     node: u16,
     entry: usize,
@@ -139,7 +166,7 @@ trait View {
 }
 
 /// The dialog drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     string: Output,
@@ -148,6 +175,7 @@ struct FltkView {
     fields: Vec<Field>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -353,6 +381,7 @@ fn rows_needed(form: &Form, additional: bool) -> i32 {
     i32::try_from(rows).unwrap_or(1000)
 }
 
+#[cfg(not(windows))]
 /// The rows, laid out from `y`.
 struct Rows<'a> {
     form: &'a Form,
@@ -365,6 +394,7 @@ struct Rows<'a> {
     focus: Vec<(fltk::app::WidgetPtr, u16)>,
 }
 
+#[cfg(not(windows))]
 impl Rows<'_> {
     /// Node `n`'s row in `entry`, then its qualifiers' or elements' rows.
     fn row(&mut self, n: &ParmNode, entry: usize, depth: i32, labelled: bool, plus: bool) {
@@ -460,7 +490,7 @@ fn make(
 
 /// Builds the FLTK dialog for `form` at `at` (at 0, 0 when `None`), with
 /// the additional parameters shown when `additional`. It is not shown.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_with(
     form: &Form,
     additional: bool,
@@ -689,7 +719,7 @@ pub fn run(
     let mut checked: Vec<ServerMessage> = Vec::new();
     let mut status: Option<(String, Status)> = None;
     while d.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         let Some(r) = rx.recv() else { continue };
         match r {
             Request::Cancel => {

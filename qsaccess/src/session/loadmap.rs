@@ -9,21 +9,31 @@
 //! ([`build`]).
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::path::Path;
 use std::rc::Rc;
 
 #[cfg(not(windows))]
-use fltk::app;
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qkm::KeymapFile;
 use qsa_config::qsd::KeymapOverrides;
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{controls, msgdetails};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use super::window::SessionWindow;
 use crate::app::Shared;
@@ -38,6 +48,7 @@ pub enum Target {
     NewSessions,
 }
 
+#[cfg(not(windows))]
 /// The dialog's widgets.
 pub struct LoadMapDialog {
     pub window: Window,
@@ -57,6 +68,7 @@ pub fn rows(sessions: &[(String, String)]) -> Vec<Vec<Cell>> {
     out
 }
 
+#[cfg(not(windows))]
 fn build_with(file: &Path, sessions: &[(String, String)]) -> (LoadMapDialog, chan::Receiver<bool>) {
     let (tx, rx) = chan::channel::<bool>();
     let m = 10;
@@ -92,6 +104,7 @@ fn build_with(file: &Path, sessions: &[(String, String)]) -> (LoadMapDialog, cha
     (LoadMapDialog { window, list }, rx)
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(file: &Path, sessions: &[(String, String)]) -> LoadMapDialog {
     build_with(file, sessions).0
@@ -127,7 +140,7 @@ fn choose(path: &Path, sessions: &[(String, String)], parent: Option<&dyn Owner>
     center_on(&mut d.window, parent);
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(true) => {
                 if let Some(i) = d.list.selected() {

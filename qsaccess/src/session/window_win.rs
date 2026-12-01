@@ -12,7 +12,6 @@ use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use fltk::app;
 use qsa_config::settings::ColorMap;
 use qsa_ui::Owner;
 use qsa_ui::chan::Sender;
@@ -414,9 +413,9 @@ impl NativeView {
         self.owner.0
     }
 
-    /// FLTK's scale for the screen at `(x, y)` (FLTK's units).
+    /// Pixels to the program's units on the monitor at `(x, y)`.
     fn scale_at(x: i32, y: i32) -> f64 {
-        f64::from(app::screen_scale(app::screen_num(x, y))).max(0.1)
+        qsa_ui::rt::scale_at(x, y)
     }
 }
 

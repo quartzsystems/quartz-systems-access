@@ -52,14 +52,35 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, CallbackTrigger, FrameType, Key as KeyCode, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::enums::Key as KeyCode;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
-use fltk::menu::{Choice, MenuFlag};
+#[cfg(not(windows))]
+use fltk::menu::Choice;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextDisplay, WrapMode};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextDisplay;
+#[cfg(not(windows))]
+use fltk::text::WrapMode;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::messages::{PAGE, needs_reply};
 use qap_client::proto::Op;
@@ -68,13 +89,29 @@ use qap_client::spool::Paging;
 use qap_client::{Error, WatchEvent};
 use qsa_config::System;
 use qsa_msg::{Message, id};
-use qsa_ui::chan::{self, Emit, MenuEmit};
+use qsa_ui::MessageBox;
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
 use qsa_ui::inputbox::InputBox;
+#[cfg(not(windows))]
 use qsa_ui::listtable::ListTable;
 use qsa_ui::msgdetails::{self, SystemMessage};
-use qsa_ui::sampler::{MENU_H, menu_bar};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{MessageBox, Status, StatusBar, controls};
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle, lock};
@@ -153,7 +190,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     queue: Choice,
@@ -168,6 +205,7 @@ pub(crate) struct FltkView {
     status: StatusBar,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -347,7 +385,7 @@ pub fn blocked(system: &str, version: Option<u16>) -> Option<Message> {
 
 /// The FLTK window for `system`; its menus and controls send `tx` their
 /// commands.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     window.set_label(&format!("{FUNCTION} - {system}"));
@@ -665,7 +703,7 @@ impl MessagesWindow {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(qap::call_unlocked(&h, Op::ListMessages, &req));
-            app::awake();
+            qsa_ui::rt::awake();
         });
         st.listing = Some(rx);
     }
@@ -1053,7 +1091,7 @@ impl MessagesWindow {
             let r = whole_queue(&h, &queue)
                 .map(|all| all.iter().position(|m| link.leads_to(m)).map(|i| i as u32));
             let _ = tx.send(r);
-            app::awake();
+            qsa_ui::rt::awake();
         });
         self.st.borrow_mut().finding = Some((link, rx));
         self.report("Looking for the message on the queue...");
@@ -1215,13 +1253,15 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(POLL, |h| {
+    qsa_ui::rt::every(POLL, move || {
+        let mut again = false;
         pump();
         if any_open() {
-            app::repeat_timeout3(POLL, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 

@@ -13,22 +13,34 @@
 //! same with either ([`attempt`]).
 
 #[cfg(not(windows))]
-use fltk::app;
-use fltk::input::{Input, SecretInput};
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::SecretInput;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::{Error, Secret, Status};
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_net::{ConnectError, TlsError};
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
 use qsa_ui::msgdetails;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status as Shown, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status as Shown;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap;
@@ -38,6 +50,7 @@ pub const W: i32 = 380;
 /// Dialog height.
 pub const H: i32 = 168;
 
+#[cfg(not(windows))]
 /// The dialog's widgets.
 pub struct SignOnDialog {
     pub window: Window,
@@ -58,6 +71,7 @@ trait Form {
     fn owner(&self) -> &dyn Owner;
 }
 
+#[cfg(not(windows))]
 impl Form for SignOnDialog {
     fn user(&self) -> String {
         self.user.value()
@@ -78,6 +92,7 @@ impl Form for SignOnDialog {
     }
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog for `system`, the user ID filled in with `user`. It is
 /// not shown. `true` arrives for Sign On, `false` for Cancel.
 pub fn build(system: &str, user: &str) -> (SignOnDialog, chan::Receiver<bool>) {
@@ -171,7 +186,7 @@ fn run_fltk(parent: Option<&dyn Owner>, state: &Shared, sys: &System) -> bool {
         d.password.take_focus()
     };
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(false) => d.window.hide(),
             Some(true) => {

@@ -95,7 +95,10 @@ pub use windows::Win32::UI::WindowsAndMessaging::MSG as Msg;
 pub mod units {
     pub use crate::dialog::{BUTTON_HEIGHT, BUTTON_WIDTH, FIELD_HEIGHT, GAP, MARGIN, TEXT_HEIGHT};
 }
-pub use filedialog::{FileFilter, open_file, pick_folder, save_file};
+pub use filedialog::{
+    FileFilter, open_file, open_file_in, open_files_in, pick_folder, pick_folder_in, save_file,
+    save_file_in,
+};
 pub use font::Font;
 pub use imagelist::ImageList;
 pub use lists::{CheckList, ListBox};

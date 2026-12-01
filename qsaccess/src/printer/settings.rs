@@ -12,22 +12,35 @@ use qsa_ui::Owner;
 use std::path::PathBuf;
 
 #[cfg(not(windows))]
-use fltk::app;
-use fltk::button::{Button, CheckButton};
+use fltk::button::Button;
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qsp::{Paper, PrinterFile, Target};
 use qsa_config::settings::check_device;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 #[cfg(not(windows))]
 use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusLine;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use super::start::TARGETS;
 
@@ -105,7 +118,7 @@ impl Fields {
 }
 
 /// What the dialog's buttons ask for.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     Ok,
@@ -127,7 +140,7 @@ fn system_printers() -> Result<Vec<String>, String> {
 }
 
 /// The dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct SettingsDialog {
     pub window: Window,
     device: Input,
@@ -147,7 +160,7 @@ pub struct SettingsDialog {
     status: StatusLine,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl SettingsDialog {
     fn read(&self, base: &PrinterFile) -> Result<PrinterFile, String> {
         Fields {
@@ -185,6 +198,7 @@ impl SettingsDialog {
     }
 }
 
+#[cfg(not(windows))]
 fn build_with(f: &PrinterFile) -> (SettingsDialog, chan::Receiver<Act>) {
     let (tx, rx) = chan::channel::<Act>();
     let m = 12;
@@ -325,6 +339,7 @@ fn build_with(f: &PrinterFile) -> (SettingsDialog, chan::Receiver<Act>) {
     (d, rx)
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(f: &PrinterFile) -> SettingsDialog {
     build_with(f).0
@@ -357,7 +372,7 @@ fn run_fltk(parent: Option<&dyn Owner>, f: &PrinterFile) -> Option<PrinterFile> 
     center_on(&mut d.window, parent);
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(Act::Ok) => match d.read(f) {
                 Ok(f) => {

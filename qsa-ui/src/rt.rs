@@ -10,6 +10,7 @@
 //! them: pixels at 100 %, so the same on every screen scale (FLTK's own
 //! units; on Windows, pixels over the monitor's DPI times 96).
 
+#[cfg(windows)]
 use std::time::Duration;
 
 /// Wakes the loop from any thread.
@@ -51,6 +52,16 @@ pub fn add_timeout(secs: f64, f: impl FnOnce() + 'static) {
             }
         });
     }
+}
+
+/// Runs `f` every `secs` seconds on the loop's thread for as long as it
+/// returns `true`.
+pub fn every(secs: f64, mut f: impl FnMut() -> bool + 'static) {
+    add_timeout(secs, move || {
+        if f() {
+            every(secs, f);
+        }
+    });
 }
 
 /// The usable part (without the taskbar or panels) of the main monitor,

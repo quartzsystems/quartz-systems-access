@@ -25,26 +25,65 @@ use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+#[cfg(not(windows))]
 use std::sync::OnceLock;
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
+#[cfg(not(windows))]
 use fltk::draw;
-use fltk::enums::{Align, CallbackTrigger, Color, Event, Font, FrameType, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
+use fltk::enums::Color;
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::Font;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
-use fltk::group::{Scroll, ScrollType};
+#[cfg(not(windows))]
+use fltk::group::Scroll;
+#[cfg(not(windows))]
+use fltk::group::ScrollType;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::widget::Widget;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::spool::ReadEnd;
 use qsa_config::System;
 use qsa_msg::id;
+#[cfg(not(windows))]
 use qsa_print::font::{self as pfont, Face};
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Status, StatusBar, controls, msgdetails};
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use scs::{Document, Page};
 
 use super::output::{self, Purpose, ReadEvent, Reading};
@@ -60,7 +99,7 @@ pub const DPI: f64 = 96.0;
 pub(crate) const PAD: i32 = 12;
 
 /// The FLTK slots the print faces are drawn from.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn slot(face: Face) -> Font {
     match face {
         Face::Regular => Font::Times,
@@ -70,7 +109,7 @@ fn slot(face: Face) -> Font {
 }
 
 /// Registers the print faces with FLTK once.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn load_faces() {
     static DONE: OnceLock<()> = OnceLock::new();
     DONE.get_or_init(|| {
@@ -211,7 +250,7 @@ impl Drawn {
 /// PDF and printed copies place it: kept inside the default margin and
 /// scaled down to fit when it is wider or longer than the page
 /// ([`qsa_print::pdf::fit`]).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn draw_page(v: &Drawn, x: i32, y: i32) {
     let Some(page) = &v.page else { return };
     let s = v.scale;
@@ -324,7 +363,7 @@ pub struct Viewer {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     page_field: Input,
@@ -339,6 +378,7 @@ pub(crate) struct FltkView {
     drawn: Rc<RefCell<Drawn>>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -490,7 +530,7 @@ impl Viewer {
 }
 
 /// The FLTK window titled `title`; its controls send `tx` their commands.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(title: &str, tx: chan::Sender<Cmd>) -> FltkView {
     {
         load_faces();
@@ -857,7 +897,7 @@ impl Viewer {
                     .get(page)
                     .map(scs::text::page_text)
                     .unwrap_or_default();
-                app::copy(&text);
+                qsa_ui::rt::copy(&text);
                 self.view
                     .set_message(&format!("The text of page {} was copied.", page + 1));
             }

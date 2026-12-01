@@ -17,11 +17,6 @@ fltk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 qsa-win32.workspace = true
-windows-sys = { workspace = true, features = [
-    "Win32_Foundation",
-    "Win32_Graphics_Dwm",
-    "Win32_UI_WindowsAndMessaging",
-] }
 
 [lints]
 workspace = true

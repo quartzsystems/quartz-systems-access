@@ -30,21 +30,55 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::input::Input;
-use fltk::menu::{MenuFlag, MenuItem};
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
+use fltk::menu::MenuItem;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::tree::{Tree, TreeItem, TreeReason, TreeSelect};
+#[cfg(not(windows))]
+use fltk::tree::Tree;
+#[cfg(not(windows))]
+use fltk::tree::TreeItem;
+#[cfg(not(windows))]
+use fltk::tree::TreeReason;
+#[cfg(not(windows))]
+use fltk::tree::TreeSelect;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::ops::sql::{Column, ListSchemas, ListTables, Table, TableKind};
 use qsa_config::System;
-use qsa_ui::chan::{self, Emit, MenuEmit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::sampler::{MENU_H, menu_bar};
-use qsa_ui::statusbar::{Status, StatusBar};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusBar;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle};
@@ -168,7 +202,7 @@ pub enum Act {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     pattern: Input,
@@ -182,7 +216,7 @@ pub(crate) struct FltkView {
     to: fltk::button::Button,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkView {
     fn item(&self, key: &str) -> Option<TreeItem> {
         if key.is_empty() {
@@ -210,6 +244,7 @@ impl FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -335,7 +370,7 @@ fn kind_name(k: TableKind) -> &'static str {
 }
 
 /// The FLTK window for `system`; its controls send `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::SCHEMAS);
@@ -693,7 +728,7 @@ impl Schemas {
             Act::Tree => self.tree_event(),
             Act::CopyName => {
                 if let Some(name) = self.selected_name() {
-                    app::copy(&name);
+                    qsa_ui::rt::copy(&name);
                     self.report(&format!("Copied {name}."));
                 }
             }
@@ -1056,7 +1091,8 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(0.05, |h| {
+    qsa_ui::rt::every(0.05, move || {
+        let mut again = false;
         let windows: Vec<Rc<Schemas>> = WINDOWS.with(|v| v.borrow().clone());
         let open: Vec<bool> = windows.iter().map(|w| w.pump()).collect();
         WINDOWS.with(|v| {
@@ -1068,10 +1104,11 @@ fn tick() {
             });
         });
         if WINDOWS.with(|v| !v.borrow().is_empty()) {
-            app::repeat_timeout3(0.05, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 

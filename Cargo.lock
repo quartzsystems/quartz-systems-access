@@ -1674,7 +1674,6 @@ dependencies = [
  "qsa-msg",
  "qsa-win32",
  "tn5250",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

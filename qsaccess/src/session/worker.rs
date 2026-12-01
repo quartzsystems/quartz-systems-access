@@ -82,7 +82,7 @@ impl Worker {
 
 fn send(tx: &Sender<FromNet>, ev: FromNet) {
     if tx.send(ev).is_ok() {
-        fltk::app::awake();
+        qsa_ui::rt::awake();
     }
 }
 

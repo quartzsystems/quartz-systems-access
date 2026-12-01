@@ -381,8 +381,7 @@ impl Drop for NativeView {
 
 /// The tallest the dialog may be: the main monitor's work area, in pixels.
 fn screen_height() -> i32 {
-    let (_, _, _, h) = qsa_ui::propdialog::work_area();
-    (f64::from(h) * f64::from(fltk::app::screen_scale(0))).round() as i32
+    qsa_win32::runtime::work_area().height
 }
 
 /// Makes the dialog for `form` over `parent`, at `at` on the screen

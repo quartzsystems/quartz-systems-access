@@ -46,11 +46,13 @@ fn main() -> ExitCode {
     };
     let gui = !cli.silent;
     let _app = gui.then(|| {
+        #[cfg(not(windows))]
         let a = fltk::app::App::default();
         qsa_ui::theme::pin_font_rendering();
         if let Err(e) = qsa_ui::theme::init() {
             log(&format!("fonts not loaded: {e}"));
         }
+        #[cfg(not(windows))]
         a
     });
     let named_uninstall = exe

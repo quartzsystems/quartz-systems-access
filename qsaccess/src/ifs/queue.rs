@@ -29,18 +29,29 @@ use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
-use fltk::app;
-use fltk::button::{CheckButton, RadioRoundButton};
-use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
+use fltk::button::RadioRoundButton;
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::group::Group;
+#[cfg(not(windows))]
 use fltk::menu::Choice as Combo;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::ifs::{self, Files};
 use qap_client::proto::Op;
@@ -48,8 +59,14 @@ use qap_client::{Attached, Error, Pending, Wire};
 use qsa_msg::id;
 use qsa_transfer::files::transfer::{plan_download, plan_upload};
 use qsa_transfer::files::{Choice, Conflict, Direction, Job, Options, Outcome, Policy};
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::{Status, controls, theme};
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
+use qsa_ui::theme;
 
 use super::model;
 use crate::qap::{self, Handle};
@@ -152,7 +169,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("ifs transfers".into())
             .spawn(move || {
-                let wake = || app::awake();
+                let wake = || qsa_ui::rt::awake();
                 while let Ok(cmd) = crx.recv() {
                     let Cmd::Run(id, work) = cmd else { continue };
                     flag.store(false, Ordering::SeqCst);
@@ -337,9 +354,10 @@ pub(crate) trait QueueList {
 }
 
 /// The FLTK panel's list.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkList(pub ListTable);
 
+#[cfg(not(windows))]
 impl QueueList for FltkList {
     fn len(&self) -> usize {
         self.0.len()
@@ -360,7 +378,7 @@ impl QueueList for FltkList {
 
 /// The FLTK panel at `x, y`, `w` wide, its buttons sending `act`: the
 /// group, and its list.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) fn fltk_panel(
     x: i32,
     y: i32,
@@ -864,7 +882,7 @@ impl OptionsDialog {
 }
 
 /// The transfer options dialog drawn with FLTK.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkOptions {
     window: Window,
     binary: RadioRoundButton,
@@ -884,7 +902,7 @@ pub fn ccsid_of(text: &str) -> Option<u16> {
         .filter(|c| *c != 0)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkOptions {
     fn build(what: &str, o: Options) -> FltkOptions {
         let (w, h) = (440, 268);
@@ -1031,7 +1049,7 @@ impl FltkOptions {
         qsa_ui::propdialog::center_on(&mut self.window, parent);
         self.window.show();
         while self.window.shown() {
-            app::wait();
+            qsa_ui::rt::wait();
         }
         self.answer.get().unwrap_or(Asked::Cancel)
     }

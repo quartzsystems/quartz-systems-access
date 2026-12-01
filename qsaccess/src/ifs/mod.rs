@@ -51,13 +51,35 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, CallbackTrigger, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
-use fltk::menu::{MenuFlag, MenuItem};
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
+use fltk::menu::MenuItem;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::tree::{Tree, TreeItem, TreeReason, TreeSelect};
+#[cfg(not(windows))]
+use fltk::tree::Tree;
+#[cfg(not(windows))]
+use fltk::tree::TreeItem;
+#[cfg(not(windows))]
+use fltk::tree::TreeReason;
+#[cfg(not(windows))]
+use fltk::tree::TreeSelect;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::ifs::{Listing, file_name, join, parent};
 use qap_client::proto::Op;
@@ -66,13 +88,32 @@ use qap_client::{Error, Files, Status as QapStatus};
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_transfer::request::FilesRequest;
-use qsa_ui::chan::{self, Emit, MenuEmit};
+use qsa_ui::Glyph;
+use qsa_ui::MessageBox;
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::Toolbar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
 use qsa_ui::inputbox::InputBox;
+#[cfg(not(windows))]
 use qsa_ui::listtable::ListTable;
-use qsa_ui::sampler::{MENU_H, menu_bar};
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusBar;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Glyph, MessageBox, Status, Toolbar, controls, msgdetails};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle};
@@ -177,7 +218,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     path: Input,
@@ -196,7 +237,7 @@ pub(crate) struct FltkView {
     keys: RefCell<HashMap<String, String>>,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkView {
     fn item(&self, key: &str) -> Option<TreeItem> {
         let path = self.keys.borrow().get(key).cloned()?;
@@ -204,6 +245,7 @@ impl FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -406,6 +448,7 @@ fn part(label: &str) -> String {
     label.replace('\\', "\\\\").replace('/', "\\/")
 }
 
+#[cfg(not(windows))]
 /// The actions a right-click in the list offers, with what they ask for.
 const CONTEXT: [(&str, Act); 11] = [
     ("Open", Act::Open),
@@ -423,7 +466,7 @@ const CONTEXT: [(&str, Act); 11] = [
 
 /// The FLTK window for `system`; its controls send `tx` their actions. The
 /// window, and its transfer queue's list.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, tx: chan::Sender<Act>) -> (FltkView, queue::FltkList) {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
@@ -1785,7 +1828,8 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(0.05, |h| {
+    qsa_ui::rt::every(0.05, move || {
+        let mut again = false;
         let windows: Vec<Rc<Ifs>> = WINDOWS.with(|v| v.borrow().clone());
         let open: Vec<bool> = windows.iter().map(|w| w.pump()).collect();
         WINDOWS.with(|v| {
@@ -1797,10 +1841,11 @@ fn tick() {
             });
         });
         if WINDOWS.with(|v| !v.borrow().is_empty()) {
-            app::repeat_timeout3(0.05, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 

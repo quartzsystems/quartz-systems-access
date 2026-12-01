@@ -115,7 +115,7 @@ impl Reading {
             .spawn(move || {
                 let progress = |p: Progress| {
                     let _ = tx.send(ReadEvent::Progress(p));
-                    fltk::app::awake();
+                    qsa_ui::rt::awake();
                 };
                 let r = spool::read(
                     |req| lock(&h).read_spooled_file(req),
@@ -127,7 +127,7 @@ impl Reading {
                     &stop,
                 );
                 let _ = tx.send(ReadEvent::Done(r));
-                fltk::app::awake();
+                qsa_ui::rt::awake();
             })?;
         Ok(Reading {
             file,

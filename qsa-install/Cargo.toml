@@ -8,7 +8,6 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
-fltk.workspace = true
 qsa-ui.workspace = true
 qsa-msg.workspace = true
 qsa-config.workspace = true
@@ -20,6 +19,9 @@ directories.workspace = true
 sha2.workspace = true
 zstd.workspace = true
 tar.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+fltk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 qsa-win32.workspace = true

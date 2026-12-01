@@ -280,13 +280,9 @@ impl View for NativeView {
                 )
             }
             None => {
-                let (sx, sy, sw, sh) = qsa_ui::propdialog::work_area();
-                let f = f64::from(fltk::app::screen_scale(0));
-                let p = |v: i32| (f64::from(v) * f).round() as i32;
-                (
-                    p(sx) + (p(sw) - r.width) / 2,
-                    p(sy) + (p(sh) - r.height) / 2,
-                )
+                let a = qsa_win32::runtime::work_area();
+                let (sx, sy, sw, sh) = (a.x, a.y, a.width, a.height);
+                (sx + (sw - r.width) / 2, sy + (sh - r.height) / 2)
             }
         };
         w.set_rect(Rect::new(x.max(0), y.max(0), r.width, r.height));
@@ -355,7 +351,7 @@ impl View for NativeView {
         goldens::View::image(move || {
             w.set_visible(true);
             for _ in 0..10 {
-                let _ = fltk::app::wait_for(0.03);
+                let _ = qsa_ui::rt::wait_for(0.03);
             }
             let picture = qsa_win32::capture(w);
             w.set_visible(false);

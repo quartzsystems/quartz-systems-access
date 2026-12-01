@@ -9,25 +9,38 @@
 //! drawn with FLTK ([`build`]).
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use std::cell::RefCell;
+#[cfg(not(windows))]
 use std::rc::Rc;
 
 #[cfg(not(windows))]
-use fltk::app;
 use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::settings::{ColorMap, Display, ScreenSize};
+#[cfg(not(windows))]
 use qsa_ui::controls;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 #[cfg(not(windows))]
 use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusLine;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 
@@ -62,7 +75,7 @@ pub use qsa_config::settings::check_device;
 
 // On Windows nothing runs the FLTK dialog: the dialog that runs is
 // `start_win`'s.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 #[derive(Clone)]
 struct Form {
     system: Choice,
@@ -74,7 +87,7 @@ struct Form {
 }
 
 /// The dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct StartDialog {
     pub window: Window,
     form: Form,
@@ -98,7 +111,7 @@ pub(super) fn options_for(state: &Shared, system: &str) -> StartOptions {
     }
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl Form {
     fn show(&mut self, o: &StartOptions) {
         self.size.set_value(match o.size {
@@ -139,6 +152,7 @@ impl Form {
     }
 }
 
+#[cfg(not(windows))]
 fn build_with(state: &Shared, system: Option<&str>) -> (StartDialog, chan::Receiver<bool>) {
     let (tx, rx) = chan::channel::<bool>();
     let m = 12;
@@ -230,6 +244,7 @@ fn build_with(state: &Shared, system: Option<&str>) -> (StartDialog, chan::Recei
     )
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(state: &Shared, system: Option<&str>) -> StartDialog {
     build_with(state, system).0
@@ -271,7 +286,7 @@ fn run_fltk(
     center_on(&mut d.window, parent);
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(true) => match d.form.read() {
                 Ok(o) => {

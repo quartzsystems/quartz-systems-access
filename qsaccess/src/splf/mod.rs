@@ -68,14 +68,31 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
-use fltk::menu::{Choice, MenuFlag, MenuItem};
+#[cfg(not(windows))]
+use fltk::menu::Choice;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
+use fltk::menu::MenuItem;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::Op;
 use qap_client::proto::ops::spool::{
@@ -86,11 +103,31 @@ use qap_client::spool::{Action, Paging, ReadEnd};
 use qap_client::{Error, Watch, WatchEvent};
 use qsa_config::System;
 use qsa_msg::id;
-use qsa_ui::chan::{self, Emit, MenuEmit};
+#[cfg(not(windows))]
+use qsa_ui::Glyph;
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+#[cfg(not(windows))]
+use qsa_ui::Toolbar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::listtable::ListTable;
-use qsa_ui::sampler::{MENU_H, menu_bar};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Glyph, Status, StatusBar, Toolbar, controls, msgdetails};
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle, lock};
@@ -170,7 +207,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     user: InputChoice,
@@ -189,6 +226,7 @@ pub(crate) struct FltkView {
     status: StatusBar,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -398,7 +436,7 @@ fn auto_refresh_label(secs: u32) -> String {
 
 /// The FLTK window for `system`, `rows` files a page and Auto-refresh at
 /// `refresh_secs`; its menus and controls send `tx` their commands.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, rows: u32, refresh_secs: u32, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     window.set_label(&format!("Printer Output - {system}"));
@@ -782,7 +820,7 @@ impl PrinterOutput {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(qap::call_unlocked(&h, Op::ListSpooledFiles, &req));
-            app::awake();
+            qsa_ui::rt::awake();
         });
         st.listing = Some(Listing { rx });
     }
@@ -812,7 +850,7 @@ impl PrinterOutput {
                 }
             };
             let _ = tx.send(r);
-            app::awake();
+            qsa_ui::rt::awake();
         });
         self.st.borrow_mut().queues_rx = Some(rx);
     }
@@ -954,7 +992,7 @@ impl PrinterOutput {
         let w = Watch::Spool(t.clone());
         std::thread::spawn(move || {
             let _ = tx.send(lock(&h).watch(w));
-            app::awake();
+            qsa_ui::rt::awake();
         });
         self.st.borrow_mut().watch = Watching::Asking(t, rx);
     }
@@ -1312,7 +1350,7 @@ impl PrinterOutput {
                 })
                 .collect();
             let _ = tx.send(done);
-            app::awake();
+            qsa_ui::rt::awake();
         });
         self.st.borrow_mut().acting = Some(Acting { rx });
     }
@@ -1566,13 +1604,15 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(POLL, |h| {
+    qsa_ui::rt::every(POLL, move || {
+        let mut again = false;
         pump();
         if any_open() {
-            app::repeat_timeout3(POLL, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 

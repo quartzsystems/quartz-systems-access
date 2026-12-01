@@ -21,24 +21,48 @@ mod native;
 use qsa_ui::Owner;
 use std::sync::mpsc;
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
-use fltk::input::{Input, SecretInput};
+#[cfg(not(windows))]
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::SecretInput;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::Secret;
 use qsa_config::System;
 use qsa_msg::Kind;
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::groupbox;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_SIDE;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_TOP;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
 use qsa_ui::msgdetails;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use checks::{Check, Outcome, Plan};
@@ -56,7 +80,7 @@ pub const SIGN_ON_WARNING: &str = "The test sign-on is a real sign-on, signed of
     A failed one counts toward the system's limit of sign-on attempts (QMAXSIGN), which \
     can disable the profile, and is audited like any sign-on.";
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Request {
     Verify,
@@ -65,7 +89,7 @@ enum Request {
 }
 
 /// The dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct VerifyDialog {
     pub window: Window,
     pub list: ListTable,
@@ -102,6 +126,7 @@ pub fn rows(system: &System, results: &[(Check, Outcome)]) -> Vec<Vec<Cell>> {
         .collect()
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog for `system`. It is not shown.
 fn build_with(system: &System) -> (VerifyDialog, chan::Receiver<Request>) {
     let (tx, rx) = chan::channel::<Request>();
@@ -162,6 +187,7 @@ fn build_with(system: &System) -> (VerifyDialog, chan::Receiver<Request>) {
     )
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog for `system` showing `results` (for screenshots).
 pub fn build(system: &System, results: &[(Check, Outcome)]) -> VerifyDialog {
     let (mut d, _) = build_with(system);
@@ -218,7 +244,7 @@ fn run_fltk(parent: Option<&dyn Owner>, state: &Shared, mut sys: System) {
             again = false;
             running = Some(start(&mut d, &sys, &mut results));
         }
-        app::wait();
+        qsa_ui::rt::wait();
         if let Some(r) = &running {
             while let Ok(res) = r.try_recv() {
                 results.push(res);
@@ -259,8 +285,8 @@ fn run_fltk(parent: Option<&dyn Owner>, state: &Shared, mut sys: System) {
     d.password.set_value("");
 }
 
-/// Starts the checks on their own thread.
 #[cfg(not(windows))]
+/// Starts the checks on their own thread.
 fn start(
     d: &mut VerifyDialog,
     sys: &System,
@@ -292,7 +318,7 @@ pub(crate) fn spawn(
         .spawn(move || {
             checks::run(&plan, |c, o| {
                 if tx.send((c, o)).is_ok() {
-                    app::awake();
+                    qsa_ui::rt::awake();
                 }
             });
         });

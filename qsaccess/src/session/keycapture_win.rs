@@ -11,7 +11,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use fltk::app;
 use qsa_ui::terminal::native::key_press;
 use qsa_win32::metrics::scale;
 use qsa_win32::{
@@ -45,7 +44,7 @@ struct State {
 impl State {
     fn take(&self, w: Hwnd, k: &KeyInput) {
         let Some(p) = key_press(k) else { return };
-        let name = if p.key == fltk::enums::Key::ControlR {
+        let name = if p.key == qsa_ui::keys::Key::ControlR {
             if !p.up {
                 self.right_ctrl.set(true);
                 return;
@@ -176,7 +175,7 @@ pub(super) fn capture(parent: Hwnd, function: &str) -> Captured {
     w.bring_to_front();
     w.item(KEYS).focus();
     while st.answer.get().is_none() && w.exists() {
-        app::wait();
+        qsa_ui::rt::wait();
     }
     parent.set_enabled(true);
     w.destroy();

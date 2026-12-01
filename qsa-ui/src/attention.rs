@@ -6,10 +6,10 @@
 //! at instead: for news that arrives while someone types elsewhere, such
 //! as a message arriving while they work in a 5250 session.
 //!
-//! - Windows: the window is made minimised without being activated
-//!   (`SW_SHOWMINNOACTIVE`, as FLTK does for a window iconized before it
-//!   is shown), then restored with `SW_SHOWNOACTIVATE`. Its taskbar entry
-//!   flashes until it is brought forward (`FlashWindowEx`).
+//! On Windows, where the windows are of the common controls, a window does
+//! this itself (`qsa_win32::Hwnd::show_no_activate` and `flash`); this is
+//! FLTK's.
+//!
 //! - X11: the window is made iconic, given `_NET_WM_USER_TIME` 0, which
 //!   tells an EWMH window manager not to focus it, then mapped raised; its
 //!   urgency hint is set.
@@ -34,51 +34,6 @@ pub fn show_without_focus(win: &mut Window) {
 pub fn ask_attention(win: &Window) {
     if win.shown() {
         imp::ask_attention(win);
-    }
-}
-
-#[cfg(windows)]
-mod imp {
-    use fltk::prelude::*;
-    use fltk::window::Window;
-    use windows_sys::Win32::Foundation::HWND;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx, SW_SHOWNOACTIVATE, ShowWindow,
-    };
-
-    fn hwnd(win: &Window) -> HWND {
-        win.raw_handle() as HWND
-    }
-
-    pub fn show_without_focus(win: &mut Window) {
-        // Made minimised and not activated, then restored as it is.
-        win.iconize();
-        let h = hwnd(win);
-        if h.is_null() {
-            return;
-        }
-        // SAFETY: a window this process created and still owns.
-        unsafe {
-            ShowWindow(h, SW_SHOWNOACTIVATE);
-        }
-    }
-
-    pub fn ask_attention(win: &Window) {
-        let h = hwnd(win);
-        if h.is_null() {
-            return;
-        }
-        let info = FLASHWINFO {
-            cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-            hwnd: h,
-            dwFlags: FLASHW_TRAY | FLASHW_TIMERNOFG,
-            uCount: 0,
-            dwTimeout: 0,
-        };
-        // SAFETY: a window this process owns; `info` outlives the call.
-        unsafe {
-            FlashWindowEx(&info);
-        }
     }
 }
 

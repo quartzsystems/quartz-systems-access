@@ -12,7 +12,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use fltk::app;
 use qsa_ui::Owner;
 use qsa_ui::native::Native;
 use qsa_ui::statusbar::Status;
@@ -316,7 +315,7 @@ impl View for NativeView {
     fn run_modal(&self) {
         self.show();
         while self.shown() {
-            app::wait();
+            qsa_ui::rt::wait();
         }
     }
 

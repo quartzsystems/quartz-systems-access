@@ -11,8 +11,13 @@
 //! (`super::keycapture_win`), FLTK's elsewhere.
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use std::cell::RefCell;
+#[cfg(not(windows))]
 use std::rc::Rc;
 
 #[cfg(not(windows))]
@@ -21,15 +26,26 @@ use fltk::app;
 use fltk::enums::{Align, Event, FrameType};
 #[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::KeyMap;
 use qsa_config::keymap::{FUNCTIONS, function_label};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 #[cfg(not(windows))]
 use super::keys::key_name;
@@ -37,6 +53,7 @@ use super::keys::key_name;
 pub const W: i32 = 470;
 pub const H: i32 = 400;
 
+#[cfg(not(windows))]
 const COLUMNS: [(&str, i32); 2] = [("Key", 170), ("5250 function", 196)];
 
 /// One row: the key (if any) and the function.
@@ -98,7 +115,7 @@ fn change(map: &KeyMap, row: &Row, captured: Captured) -> Option<(KeyMap, Option
     Some((map, at))
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn cells(rows: &[Row]) -> Vec<Vec<Cell>> {
     rows.iter()
         .map(|r| {
@@ -110,7 +127,7 @@ fn cells(rows: &[Row]) -> Vec<Vec<Cell>> {
         .collect()
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Req {
     Change,
@@ -120,7 +137,7 @@ enum Req {
 }
 
 /// The dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct KeymapDialog {
     pub window: Window,
     pub list: ListTable,
@@ -129,7 +146,7 @@ pub struct KeymapDialog {
     change: Switch,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl KeymapDialog {
     fn fill(&mut self, select: Option<usize>) {
         self.rows = rows(&self.map.borrow());
@@ -140,6 +157,7 @@ impl KeymapDialog {
     }
 }
 
+#[cfg(not(windows))]
 fn build_with(title: &str, map: &KeyMap) -> (KeymapDialog, chan::Receiver<Req>) {
     let (tx, rx) = chan::channel::<Req>();
     let m = 10;
@@ -196,6 +214,7 @@ fn build_with(title: &str, map: &KeyMap) -> (KeymapDialog, chan::Receiver<Req>) 
     (d, rx)
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(title: &str, map: &KeyMap) -> KeymapDialog {
     build_with(title, map).0
@@ -229,7 +248,7 @@ fn run_fltk(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<Key
     d.window.show();
     let mut result = None;
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         let Some(req) = rx.recv() else { continue };
         match req {
             Req::Ok => {
@@ -313,7 +332,10 @@ fn capture(parent: &dyn Owner, function: &str) -> Captured {
                 }
                 Event::KeyDown | Event::Shortcut => {
                     *rc.borrow_mut() = false;
-                    key_name(k, st)
+                    key_name(
+                        qsa_ui::keys::Key::from_i32(k.bits()),
+                        qsa_ui::keys::Shortcut::from_bits(st.bits()),
+                    )
                 }
                 _ => return false,
             };
@@ -332,7 +354,7 @@ fn capture(parent: &dyn Owner, function: &str) -> Captured {
         if !win.shown() {
             return Captured::Cancel;
         }
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(1) => {
                 win.hide();

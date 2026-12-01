@@ -29,20 +29,60 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, CallbackTrigger, Event, FrameType, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::misc::HelpView;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::tree::{Tree, TreeReason, TreeSelect};
+#[cfg(not(windows))]
+use fltk::tree::Tree;
+#[cfg(not(windows))]
+use fltk::tree::TreeReason;
+#[cfg(not(windows))]
+use fltk::tree::TreeSelect;
+#[cfg(not(windows))]
 use fltk::window::Window;
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell as ListCell, ListTable};
-use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Glyph, MessageBox, Owner, Tabs};
+use qsa_ui::Glyph;
+use qsa_ui::MessageBox;
+use qsa_ui::Owner;
+#[cfg(not(windows))]
+use qsa_ui::Tabs;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::listtable::Cell as ListCell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::center_on;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::show_placed;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::files;
 
@@ -260,13 +300,13 @@ fn group_key(group: &str) -> String {
 }
 
 /// A tree path's item name: `/` and `\` would start a new level.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn tree_name(title: &str) -> String {
     title.replace('\\', "\\\\").replace('/', "\\/")
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     tabs: Tabs,
@@ -281,7 +321,7 @@ struct FltkView {
     paths: Rc<RefCell<Vec<(String, String)>>>,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(on: Rc<dyn Fn(Act)>) -> FltkView {
     let m = 8;
     let bh = theme::BUTTON_H;
@@ -414,6 +454,7 @@ fn build_fltk(on: Rc<dyn Fn(Act)>) -> FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -432,7 +473,7 @@ impl View for FltkView {
         w.make_modal(true);
         show_placed(&mut w);
         while w.shown() {
-            app::wait();
+            qsa_ui::rt::wait();
         }
     }
 
@@ -904,6 +945,7 @@ thread_local! {
     static WINDOW: RefCell<Option<Rc<Viewer>>> = const { RefCell::new(None) };
 }
 
+#[cfg(not(windows))]
 /// Whether `ev` is F1 pressed alone.
 pub fn is_f1(ev: Event) -> bool {
     matches!(ev, Event::KeyDown | Event::Shortcut)
@@ -911,12 +953,14 @@ pub fn is_f1(ev: Event) -> bool {
         && !app::event_state().intersects(Shortcut::Ctrl | Shortcut::Alt | Shortcut::Shift)
 }
 
+#[cfg(not(windows))]
 /// Makes F1 in `window` open `topic` (a constant of [`topic`]). A window
 /// with a handler of its own calls [`is_f1`] and [`show`] from it instead.
 pub fn attach<W: WidgetBase + WindowExt>(window: &mut W, topic: &'static str) {
     attach_at(window, topic, None);
 }
 
+#[cfg(not(windows))]
 /// [`attach`], at a heading of the topic.
 pub fn attach_at<W: WidgetBase + WindowExt>(
     window: &mut W,
@@ -932,6 +976,7 @@ pub fn attach_at<W: WidgetBase + WindowExt>(
     });
 }
 
+#[cfg(not(windows))]
 /// Gives a property dialog its help: the Help button and F1 open `topic`,
 /// at `anchor` when given.
 pub fn for_dialog(
@@ -966,7 +1011,7 @@ pub fn show_message(id: &str) {
 /// this returns when it is closed; otherwise the one Help window is shown
 /// and raised.
 pub fn show_at(topic: &str, anchor: Option<&str>) {
-    if app::modal().is_some() {
+    if qsa_ui::rt::modal_open() {
         let v = build();
         v.go(topic, anchor);
         v.view.run_modal();

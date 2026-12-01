@@ -9,6 +9,10 @@
 //!
 //! The two are real windows (never shown), so this runs as a plain program
 //! on FLTK's one UI thread (`harness = false`), not under the test harness.
+//! It drives FLTK's System Properties, so it runs where FLTK is: not on
+//! Windows, whose dialog is of the common controls.
+
+#![cfg_attr(windows, allow(dead_code, unused_imports))]
 
 use std::process::ExitCode;
 
@@ -69,6 +73,7 @@ fn names(v: &[&str]) -> Vec<String> {
     v.iter().map(|s| (*s).to_owned()).collect()
 }
 
+#[cfg(not(windows))]
 fn run() {
     let (x, y, z) = (cert("x"), cert("y"), cert("z"));
     let mut systems = Systems::new();
@@ -190,12 +195,16 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     qsa_ui::theme::pin_font_rendering();
+    #[cfg(not(windows))]
     let _app = fltk::app::App::default();
     if let Err(e) = qsa_ui::theme::init() {
         eprintln!("certs_sync: fonts not loaded: {e}");
         return ExitCode::FAILURE;
     }
+    #[cfg(not(windows))]
     run();
+    #[cfg(windows)]
+    println!("certs_sync: FLTK's System Properties are not on Windows");
     println!("ok       certs_sync");
     ExitCode::SUCCESS
 }

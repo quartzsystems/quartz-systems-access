@@ -8,22 +8,36 @@
 //! ([`build`]). What each button does is the same ([`Form`]).
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::path::Path;
 
 #[cfg(not(windows))]
-use fltk::app;
 use fltk::button::Button;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::{System, qsc};
 use qsa_msg::{Message, id};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use qsa_ui::{Glyph, MessageBox};
 
 use crate::app::Shared;
@@ -53,9 +67,11 @@ pub(crate) enum Request {
     Verify,
     Import,
     Export,
+    #[cfg_attr(windows, allow(dead_code))]
     Close,
 }
 
+#[cfg(not(windows))]
 /// The dialog's widgets.
 pub struct ListDialog {
     pub window: Window,
@@ -82,6 +98,7 @@ pub fn rows(systems: &[System]) -> Vec<Vec<Cell>> {
         .collect()
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog. It is not shown. Button presses arrive on the receiver.
 fn build_with(state: &Shared) -> (ListDialog, chan::Receiver<Request>) {
     let (tx, rx) = chan::channel::<Request>();
@@ -157,6 +174,7 @@ fn build_with(state: &Shared) -> (ListDialog, chan::Receiver<Request>) {
     (d, rx)
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(state: &Shared) -> ListDialog {
     build_with(state).0
@@ -209,6 +227,7 @@ pub(crate) trait Form {
     }
 }
 
+#[cfg(not(windows))]
 impl Form for ListDialog {
     fn fill(&self, state: &Shared, select: Option<&str>) {
         self.list
@@ -299,7 +318,7 @@ fn open_fltk(ui: &Ui) {
     center_on(&mut d.window, Some(ui.owner()));
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         let Some(request) = rx.recv() else { continue };
         match request {
             Request::Close => d.window.hide(),

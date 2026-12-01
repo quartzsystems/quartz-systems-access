@@ -15,7 +15,7 @@ use fltk::prelude::*;
 use fltk::{app, draw, widget::Widget};
 use tn5250::screen::Screen;
 
-use crate::console::{self, Canvas, GLYPH_H, GLYPH_W, Layout, Look, Oia, Paint};
+use crate::console::{Canvas, GLYPH_H, GLYPH_W, Layout, Look, Oia};
 
 /// The 5250 display widget.
 #[derive(Clone)]

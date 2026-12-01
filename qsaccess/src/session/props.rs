@@ -8,20 +8,44 @@
 //! of the common controls (`props_win`); elsewhere it is drawn with FLTK
 //! ([`build`]).
 
+#[cfg(not(windows))]
 use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
 use qsa_config::Systems;
-use qsa_config::qsd::{HOTSPOT_FUNCTION_KEYS, HOTSPOT_PAGING, Hotspots, SessionFile};
-use qsa_config::settings::{ColorMap, ScreenSize, check_device};
+#[cfg(not(windows))]
+use qsa_config::qsd::HOTSPOT_FUNCTION_KEYS;
+#[cfg(not(windows))]
+use qsa_config::qsd::HOTSPOT_PAGING;
+use qsa_config::qsd::Hotspots;
+use qsa_config::qsd::SessionFile;
+use qsa_config::settings::ColorMap;
+use qsa_config::settings::ScreenSize;
+#[cfg(not(windows))]
+use qsa_config::settings::check_device;
 use qsa_ui::Owner;
+#[cfg(not(windows))]
 use qsa_ui::PropertyDialog;
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::groupbox;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_SIDE;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_TOP;
+#[cfg(not(windows))]
 use qsa_ui::theme;
 
+#[cfg(not(windows))]
 use super::start::CCSIDS;
 
 /// Dialog width.
@@ -89,6 +113,7 @@ impl Props {
     }
 }
 
+#[cfg(not(windows))]
 /// Every field of the dialog.
 pub struct PropsForm {
     title: Input,
@@ -106,6 +131,7 @@ pub struct PropsForm {
     hotspots: Hotspots,
 }
 
+#[cfg(not(windows))]
 impl PropsForm {
     /// The values entered, or what is wrong with them.
     pub fn read(&self) -> Result<Props, String> {
@@ -143,6 +169,7 @@ impl PropsForm {
 /// The label of the automatic sign-on check box.
 pub const AUTO_SIGN_ON: &str = "Sign on automatically (QAP ticket, no password)";
 
+#[cfg(not(windows))]
 /// Builds the dialog for `p`. `systems` fills the System list; a system
 /// not configured is listed too, so the session's own value can stay.
 /// `qap_version` is the QAP version the session's system speaks, when

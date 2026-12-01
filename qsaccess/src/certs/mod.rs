@@ -30,23 +30,52 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::CheckButton;
-use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::group::Scroll;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextDisplay};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextDisplay;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::system::CaCertificate;
 use qsa_msg::{Message, id};
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell as ListCell, ListTable};
-use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Glyph, MessageBox, Tabs, msgdetails};
+use qsa_ui::Glyph;
+use qsa_ui::MessageBox;
+#[cfg(not(windows))]
+use qsa_ui::Tabs;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+use qsa_ui::listtable::Cell as ListCell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::center_on;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::show_placed;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::files;
@@ -73,6 +102,7 @@ pub const COLUMNS: [(&str, i32); 6] = [
     ("SHA-256 fingerprint", 150),
     ("Trusted for", 110),
 ];
+#[cfg(not(windows))]
 /// The fingerprint's column, drawn in the system-output font.
 const FINGERPRINT_COLUMN: usize = 4;
 
@@ -313,7 +343,7 @@ pub struct Certs {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     tabs: Tabs,
@@ -325,6 +355,7 @@ struct FltkView {
     for_row: Vec<Switch>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -481,7 +512,7 @@ pub fn build(state: &Shared, now: Option<i64>, store: Option<usize>) -> Rc<Certs
 
 /// The FLTK window saying the operating system's store supplies `store`
 /// certificates; its controls send `tx` their requests.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(store: usize, tx: chan::Sender<Req>) -> FltkView {
     let m = 10;
     let bw = theme::BUTTON_W + 20;
@@ -1008,19 +1039,19 @@ pub fn view_view(c: &Certificate, systems: &[String], now: i64) -> qsa_ui::golde
     view_dialog(c, systems, now).into()
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn show_view_fltk(parent: Option<&dyn Owner>, c: &Certificate, systems: &[String]) {
     let mut d = view_dialog(c, systems, clock());
     center_on(&mut d, parent);
     show_placed(&mut d);
     while d.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
     }
 }
 
 /// Builds View's FLTK dialog for a certificate: every field, the PEM text,
 /// Copy and Close. It is not shown.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
     let (w, h) = (580, 566);
     let m = 12;
@@ -1071,7 +1102,7 @@ fn view_dialog(c: &Certificate, systems: &[String], now: i64) -> Window {
     let mut close = controls::default_button(w - m - bw, by, bw, bh, "Close");
     win.end();
     let text = view_text(c, systems, now);
-    copy.set_callback(move |_| app::copy(&text));
+    copy.set_callback(move |_| qsa_ui::rt::copy(&text));
     let mut wc = win.clone();
     close.set_callback(move |_| wc.hide());
     win
@@ -1117,7 +1148,7 @@ impl SystemsDialog {
 }
 
 /// The FLTK choice of systems.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkSystems {
     window: Window,
     checks: Vec<(String, CheckButton)>,
@@ -1125,7 +1156,7 @@ struct FltkSystems {
     answer: Rc<Cell<Option<bool>>>,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkSystems {
     /// Builds the dialog: `intro`, then a tick for each system (name,
     /// ticked now). It is not shown.
@@ -1220,7 +1251,7 @@ impl FltkSystems {
         center_on(&mut self.window, parent);
         show_placed(&mut self.window);
         while self.window.shown() {
-            app::wait();
+            qsa_ui::rt::wait();
             match self.answer.take() {
                 Some(true) => {
                     let ticked = self.ticked();

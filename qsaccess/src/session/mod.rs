@@ -192,12 +192,14 @@ pub fn tick_while_playing() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    fltk::app::add_timeout3(0.1, |h| {
+    qsa_ui::rt::every(0.1, move || {
+        let mut again = false;
         if any_playing() {
-            fltk::app::repeat_timeout3(0.1, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 
@@ -226,7 +228,7 @@ pub fn pick_position(parent: Option<&dyn Owner>) -> Option<(usize, usize, String
     }
     let mut result = None;
     'wait: while open.iter().any(|s| s.shown()) {
-        fltk::app::wait();
+        qsa_ui::rt::wait();
         pump();
         for s in &open {
             match s.take_pick() {

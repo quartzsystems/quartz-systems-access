@@ -9,25 +9,39 @@
 //! On Windows it is a dialog of the common controls (`native`); elsewhere
 //! FLTK's.
 
-use fltk::app;
-use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_net::x509::CertInfo;
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::glyph::{self, Glyph, Size};
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 pub const W: i32 = 520;
 pub const H: i32 = 330;
 
 /// Builds the FLTK dialog without showing it. `true` arrives on the receiver
 /// for Trust for this system, `false` for Cancel.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub fn build(system: &str, reason: &str, info: &CertInfo) -> (Window, chan::Receiver<bool>) {
     let (tx, rx) = chan::channel::<bool>();
     let m = 12;
@@ -130,13 +144,13 @@ pub fn ask(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertIn
     ask_fltk(parent, system, reason, info)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn ask_fltk(parent: Option<&dyn Owner>, system: &str, reason: &str, info: &CertInfo) -> bool {
     let (mut win, rx) = build(system, reason, info);
     center_on(&mut win, parent);
     win.show();
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         if let Some(answer) = rx.recv() {
             win.hide();
             return answer;

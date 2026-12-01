@@ -22,22 +22,45 @@ use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use fltk::button::{Button, CheckButton, RadioRoundButton};
-use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
+use fltk::button::Button;
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
+use fltk::button::RadioRoundButton;
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::group::Group;
-use fltk::input::{Input, MultilineInput};
+#[cfg(not(windows))]
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::MultilineInput;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::messages::is_reply_to;
 use qap_client::proto::ops::messages::{Key, Queue, QueuedMessage, Recipient};
 use qap_client::{Watch, WatchEvent};
 use qsa_config::System;
 use qsa_msg::id;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::Status;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusLine;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Status, controls};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle, lock};
@@ -90,7 +113,7 @@ pub struct SendDialog {
 }
 
 /// The dialog drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct FltkView {
     pub window: Window,
     pub to_user: RadioRoundButton,
@@ -105,6 +128,7 @@ pub struct FltkView {
     pub send: Button,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -235,7 +259,7 @@ impl SendDialog {
 
 /// The FLTK dialog for `system`, to `to` when given; its controls send
 /// `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &System, to: Option<&str>, tx: chan::Sender<Act>) -> FltkView {
     {
         let m = 12;

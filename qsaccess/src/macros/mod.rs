@@ -19,17 +19,31 @@ pub mod player;
 pub mod recorder;
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::path::Path;
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qsm::MacroFile;
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 
@@ -37,14 +51,14 @@ pub const RUN_W: i32 = 420;
 pub const RUN_H: i32 = 300;
 
 /// The Run Macro dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct RunDialog {
     pub window: Window,
     pub list: ListTable,
 }
 
 /// Builds the FLTK Run Macro dialog: `sessions` are (title, system).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub fn build_run(name: &str, sessions: &[(String, String)]) -> (RunDialog, chan::Receiver<u8>) {
     let (tx, rx) = chan::channel::<u8>();
     let m = 10;
@@ -129,13 +143,13 @@ fn ask_run(name: &str, sessions: &[(String, String)], parent: Option<&dyn Owner>
     ask_run_fltk(name, sessions, parent)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn ask_run_fltk(name: &str, sessions: &[(String, String)], parent: Option<&dyn Owner>) -> Choice {
     let (mut d, rx) = build_run(name, sessions);
     center_on(&mut d.window, parent);
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(1) => {
                 if let Some(i) = d.list.selected() {

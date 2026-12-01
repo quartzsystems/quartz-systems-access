@@ -23,7 +23,6 @@ use qsa_ui::Owner;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use fltk::app;
 use qap_client::proto::ops::command::CommandDefinition;
 use qap_client::proto::ops::signon::PasswordStatus;
 use qap_client::proto::types::JobId;
@@ -46,7 +45,7 @@ pub fn target_for(system: &System) -> Target {
         system.name.clone()
     };
     let mut t = Target::new(host, system.ports.qap, crate::trust::for_system(system));
-    t.wake = Some(Arc::new(app::awake));
+    t.wake = Some(Arc::new(qsa_ui::rt::awake));
     t
 }
 
@@ -237,11 +236,11 @@ pub fn busy<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|s| {
         let h = s.spawn(|| {
             let r = f();
-            app::awake();
+            qsa_ui::rt::awake();
             r
         });
         while !h.is_finished() {
-            let _ = app::wait_for(0.05);
+            let _ = qsa_ui::rt::wait_for(0.05);
         }
         h.join().expect("QAP call panicked")
     })

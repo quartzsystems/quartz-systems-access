@@ -8,23 +8,34 @@
 //! drawn with FLTK ([`build`]). Both check the fields with [`Fields::read`].
 
 #[cfg(not(windows))]
-use fltk::app;
 use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qsp::{PrinterFile, Target};
 use qsa_config::settings::check_device;
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
 use qsa_ui::controls;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 #[cfg(not(windows))]
 use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusLine;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::session::start::CCSIDS;
@@ -95,7 +106,7 @@ pub(crate) fn systems(state: &Shared, system: Option<&str>) -> (Vec<String>, Opt
 }
 
 /// The dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct StartDialog {
     pub window: Window,
     system: Choice,
@@ -108,7 +119,7 @@ pub struct StartDialog {
     status: StatusLine,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl StartDialog {
     /// The session the fields describe, or what is wrong with them.
     fn read(&self, state: &Shared) -> Result<PrinterFile, String> {
@@ -125,6 +136,7 @@ impl StartDialog {
     }
 }
 
+#[cfg(not(windows))]
 fn build_with(state: &Shared, system: Option<&str>) -> (StartDialog, chan::Receiver<bool>) {
     let (tx, rx) = chan::channel::<bool>();
     let m = 12;
@@ -217,6 +229,7 @@ fn build_with(state: &Shared, system: Option<&str>) -> (StartDialog, chan::Recei
     )
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog without showing it (for screenshots).
 pub fn build(state: &Shared, system: Option<&str>) -> StartDialog {
     build_with(state, system).0
@@ -257,7 +270,7 @@ fn run_fltk(
     center_on(&mut d.window, parent);
     d.window.show();
     while d.window.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(true) => match d.read(state) {
                 Ok(f) => {

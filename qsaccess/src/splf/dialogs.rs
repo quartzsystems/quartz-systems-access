@@ -13,23 +13,41 @@
 // callers; what runs is `dialogs_win`.
 #![cfg_attr(windows, allow(dead_code, unused_imports))]
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::ops::spool::{OutputQueue, SpooledFile};
 use qap_client::proto::types::ObjectName;
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use qsa_ui::goldens::View;
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::center_on;
+#[cfg(not(windows))]
+use qsa_ui::propdialog::show_placed;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use qsa_ui::{Glyph, MessageBox, msgdetails};
 
 use super::model::{self, Done, Outcome};
@@ -42,6 +60,7 @@ pub(super) fn what(files: &[SpooledFile]) -> String {
     }
 }
 
+#[cfg(not(windows))]
 /// A modal window of `w` by `h` titled `title`.
 fn dialog(title: &str, w: i32, h: i32) -> Window {
     let mut win = Window::new(0, 0, w, h, None);
@@ -52,6 +71,7 @@ fn dialog(title: &str, w: i32, h: i32) -> Window {
     win
 }
 
+#[cfg(not(windows))]
 fn text(x: i32, y: i32, w: i32, h: i32, s: &str) -> Frame {
     let mut f = Frame::new(x, y, w, h, None);
     f.set_label(s);
@@ -60,6 +80,7 @@ fn text(x: i32, y: i32, w: i32, h: i32, s: &str) -> Frame {
     f
 }
 
+#[cfg(not(windows))]
 /// Shows `win` over `parent` and waits until `answer` gives something or
 /// the window closes (`None`).
 fn run<T>(
@@ -70,7 +91,7 @@ fn run<T>(
     center_on(&mut win, parent);
     show_placed(&mut win);
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         if let Some(a) = answer() {
             win.hide();
             return a;
@@ -101,6 +122,7 @@ pub fn ask_hold(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> Option<boo
     }
 }
 
+#[cfg(not(windows))]
 /// The Move dialog's widgets.
 pub struct MoveDialog {
     pub window: Window,
@@ -110,6 +132,7 @@ pub struct MoveDialog {
     rx: chan::Receiver<bool>,
 }
 
+#[cfg(not(windows))]
 /// Move: an output queue, picked from `queues` or typed, and whether to
 /// put the files at its top. `current` is filled in.
 pub fn build_move(files: &[SpooledFile], queues: &[OutputQueue], current: &str) -> MoveDialog {
@@ -194,6 +217,7 @@ fn ask_move_fltk(
     })
 }
 
+#[cfg(not(windows))]
 /// The delete confirmation, listing every file.
 pub struct DeleteDialog {
     pub window: Window,
@@ -209,6 +233,7 @@ pub const DELETE_COLUMNS: [(&str, i32); 5] = [
     ("Output queue", 110),
 ];
 
+#[cfg(not(windows))]
 pub fn build_delete(files: &[SpooledFile]) -> DeleteDialog {
     let (tx, rx) = chan::channel::<bool>();
     let (w, m) = (560, 12);
@@ -283,6 +308,7 @@ fn ask_delete_fltk(parent: Option<&dyn Owner>, files: &[SpooledFile]) -> bool {
     run(d.window.clone(), parent, || d.rx.recv().map(Some)).unwrap_or(false)
 }
 
+#[cfg(not(windows))]
 /// Properties: every field of the file.
 pub fn build_properties(
     f: &SpooledFile,
@@ -332,6 +358,7 @@ fn show_properties_fltk(parent: Option<&dyn Owner>, f: &SpooledFile) {
     run::<()>(win, parent, || rx.recv().map(|_| None));
 }
 
+#[cfg(not(windows))]
 /// Print: which printer of this computer.
 pub struct PrintDialog {
     pub window: Window,
@@ -339,6 +366,7 @@ pub struct PrintDialog {
     rx: chan::Receiver<bool>,
 }
 
+#[cfg(not(windows))]
 pub fn build_print(f: &SpooledFile, printers: &[String], default: Option<&str>) -> PrintDialog {
     let (tx, rx) = chan::channel::<bool>();
     let (w, h, m) = (420, 110, 12);
@@ -401,6 +429,7 @@ fn ask_print_fltk(
     })
 }
 
+#[cfg(not(windows))]
 /// The summary of actions on several files.
 pub struct SummaryWindow {
     pub window: Window,
@@ -408,6 +437,7 @@ pub struct SummaryWindow {
     rx: chan::Receiver<Option<usize>>,
 }
 
+#[cfg(not(windows))]
 pub fn build_summary(done: &[Done]) -> SummaryWindow {
     let (tx, rx) = chan::channel::<Option<usize>>();
     let (w, m) = (660, 12);

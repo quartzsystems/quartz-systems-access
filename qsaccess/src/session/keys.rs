@@ -2,7 +2,7 @@
 // licensed under the terms of the MIT license which can be found in the
 // root directory of this project.
 
-//! From FLTK key events to 5250 keys, through the keyboard map.
+//! From key events to 5250 keys, through the keyboard map.
 //!
 //! Key names are those of [`qsa_config::keymap`]. Right Ctrl is told apart
 //! from left Ctrl by FLTK's key codes (`Control_R` / `Control_L`, which FLTK
@@ -10,8 +10,8 @@
 //! only if no other key went down while it was held, so Right Ctrl+C still
 //! copies.
 
-use fltk::enums::{Key, Shortcut};
 use qsa_config::KeyMap;
+use qsa_ui::keys::{Key, Shortcut};
 use qsa_ui::terminal::KeyPress;
 use tn5250::input::Key as K5250;
 

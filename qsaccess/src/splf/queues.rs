@@ -15,22 +15,40 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, CallbackTrigger};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::Error;
 use qap_client::proto::Op;
 use qap_client::proto::ops::spool::{ListOutputQueues, OutputQueue, OutputQueues};
 use qap_client::spool::Paging;
 use qsa_config::System;
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Status, StatusBar, controls};
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle};
@@ -130,7 +148,7 @@ thread_local! {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct FltkView {
     pub window: Window,
     pub library: InputChoice,
@@ -141,6 +159,7 @@ pub struct FltkView {
     pub status: StatusBar,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -201,7 +220,7 @@ impl View for FltkView {
 }
 
 /// The FLTK window for `system`; its controls send `tx` their commands.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &System, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::PRINTER_OUTPUT);
@@ -336,7 +355,7 @@ impl QueuesWindow {
                 p.wait(t)?.decode::<OutputQueues>()
             })();
             let _ = tx.send(r);
-            app::awake();
+            qsa_ui::rt::awake();
         });
         st.listing = Some(rx);
     }

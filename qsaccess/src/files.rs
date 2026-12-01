@@ -6,7 +6,12 @@
 
 use std::path::{Path, PathBuf};
 
-use fltk::dialog::{NativeFileChooser, NativeFileChooserOptions, NativeFileChooserType};
+#[cfg(not(windows))]
+use fltk::dialog::NativeFileChooser;
+#[cfg(not(windows))]
+use fltk::dialog::NativeFileChooserOptions;
+#[cfg(not(windows))]
+use fltk::dialog::NativeFileChooserType;
 
 /// Session files, display and printer, for choosers.
 pub const SESSION_PATTERN: &str = "Session Files (*.{qsd,qsp})\tDisplay Session Files (*.qsd)\tPrinter Session Files (*.qsp)\tAll Files (*)";
@@ -36,6 +41,7 @@ pub fn sessions_dir() -> PathBuf {
 
 /// `pattern`, `"Name (*.ext)\tAll Files (*)"`, as the native dialog's
 /// filter: one `Name\t*.ext` line per entry.
+#[cfg(not(windows))]
 fn native_filter(pattern: &str) -> String {
     pattern
         .split('\t')
@@ -47,6 +53,7 @@ fn native_filter(pattern: &str) -> String {
         .join("\n")
 }
 
+#[cfg(not(windows))]
 fn run(
     kind: NativeFileChooserType,
     dir: &Path,
@@ -78,6 +85,7 @@ pub fn choose_open(title: &str, pattern: &str) -> Option<PathBuf> {
     choose_open_in(&start_dir(), title, pattern)
 }
 
+#[cfg(not(windows))]
 /// Asks for an existing file, starting in `dir`.
 pub fn choose_open_in(dir: &Path, title: &str, pattern: &str) -> Option<PathBuf> {
     run(
@@ -94,6 +102,7 @@ pub fn choose_save(title: &str, pattern: &str, name: &str) -> Option<PathBuf> {
     choose_save_in(&start_dir(), title, pattern, name)
 }
 
+#[cfg(not(windows))]
 /// Asks for a file to write in `dir`, suggesting `name`. The caller asks
 /// before replacing a file, once it has added any missing extension.
 pub fn choose_save_in(dir: &Path, title: &str, pattern: &str, name: &str) -> Option<PathBuf> {
@@ -106,6 +115,7 @@ pub fn choose_save_in(dir: &Path, title: &str, pattern: &str, name: &str) -> Opt
     )
 }
 
+#[cfg(not(windows))]
 /// Asks for one or more existing files, starting in `dir`.
 pub fn choose_open_many(dir: &Path, title: &str) -> Vec<PathBuf> {
     let mut d = NativeFileChooser::new(NativeFileChooserType::BrowseMultiFile);
@@ -121,12 +131,61 @@ pub fn choose_open_many(dir: &Path, title: &str) -> Vec<PathBuf> {
 
 /// The folder downloads go to by default: the user's Downloads folder,
 /// else the home directory.
+/// A pattern's file types as the Windows dialogs take them: a name, and
+/// `*.{a,b}` as `*.a;*.b`.
+#[cfg(windows)]
+fn win_filters(pattern: &str) -> Vec<qsa_win32::FileFilter> {
+    pattern
+        .split('\t')
+        .filter_map(|f| {
+            let (name, glob) = f.rsplit_once(" (")?;
+            let glob = glob.trim_end_matches(')');
+            let spec = match glob.split_once("{") {
+                Some((before, rest)) => {
+                    let (alts, after) = rest.split_once('}').unwrap_or((rest, ""));
+                    alts.split(',')
+                        .map(|a| format!("{before}{a}{after}"))
+                        .collect::<Vec<_>>()
+                        .join(";")
+                }
+                None => glob.to_owned(),
+            };
+            Some(qsa_win32::FileFilter::new(name, &spec))
+        })
+        .collect()
+}
+
+/// Asks for a file to open, starting in `dir`.
+#[cfg(windows)]
+pub fn choose_open_in(dir: &Path, title: &str, pattern: &str) -> Option<PathBuf> {
+    qsa_win32::open_file_in(None, title, &win_filters(pattern), Some(dir))
+}
+
+/// Asks where to save a file named `name` to start with, in `dir`.
+#[cfg(windows)]
+pub fn choose_save_in(dir: &Path, title: &str, pattern: &str, name: &str) -> Option<PathBuf> {
+    qsa_win32::save_file_in(None, title, name, "", &win_filters(pattern), Some(dir))
+}
+
+/// Asks for files to open, starting in `dir`.
+#[cfg(windows)]
+pub fn choose_open_many(dir: &Path, title: &str) -> Vec<PathBuf> {
+    qsa_win32::open_files_in(None, title, &[], Some(dir))
+}
+
+/// Asks for a folder, starting in `dir`.
+#[cfg(windows)]
+pub fn choose_folder(dir: &Path, title: &str) -> Option<PathBuf> {
+    qsa_win32::pick_folder_in(None, title, Some(dir))
+}
+
 pub fn downloads_dir() -> PathBuf {
     directories::UserDirs::new()
         .and_then(|u| u.download_dir().map(Path::to_path_buf))
         .unwrap_or_else(start_dir)
 }
 
+#[cfg(not(windows))]
 /// Asks for a folder, starting in `dir`.
 pub fn choose_folder(dir: &Path, title: &str) -> Option<PathBuf> {
     run(NativeFileChooserType::BrowseDir, dir, title, None, None)
@@ -164,6 +223,7 @@ pub fn file_name_for(title: &str, ext: &str) -> String {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
     fn filters_in_native_form() {
         assert_eq!(
@@ -178,6 +238,17 @@ mod tests {
             native_filter("Certificates (*.{pem,crt,cer})\tAll Files (*)"),
             "Certificates\t*.{pem,crt,cer}\nAll Files\t*"
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn filters_for_windows() {
+        let f = win_filters(SESSION_PATTERN);
+        assert_eq!(
+            f[0],
+            qsa_win32::FileFilter::new("Session Files", "*.qsd;*.qsp")
+        );
+        assert_eq!(f[3], qsa_win32::FileFilter::new("All Files", "*"));
     }
 
     #[test]

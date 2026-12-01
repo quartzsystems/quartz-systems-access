@@ -9,7 +9,6 @@ authors.workspace = true
 
 [dependencies]
 qsa-glyph.workspace = true
-fltk.workspace = true
 qsa-ui.workspace = true
 qsa-config.workspace = true
 directories.workspace = true
@@ -38,6 +37,9 @@ qsa-icons.workspace = true
 pulldown-cmark.workspace = true
 qsa-msg.workspace = true
 qsa-config.workspace = true
+
+[target.'cfg(not(windows))'.dependencies]
+fltk.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 qsa-win32.workspace = true

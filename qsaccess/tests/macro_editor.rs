@@ -47,8 +47,11 @@ fn run() {
     assert!(new.changed());
 
     // What Close asks, and that Escape is Cancel.
-    let (win, _) = editor::unsaved_box("Sign on").build();
-    drop(win);
+    #[cfg(not(windows))]
+    {
+        let (win, _) = editor::unsaved_box("Sign on").build();
+        drop(win);
+    }
 }
 
 fn main() -> ExitCode {
@@ -57,6 +60,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     qsa_ui::theme::pin_font_rendering();
+    #[cfg(not(windows))]
     let _app = fltk::app::App::default();
     if let Err(e) = qsa_ui::theme::init() {
         eprintln!("macro_editor: fonts not loaded: {e}");

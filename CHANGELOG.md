@@ -98,6 +98,9 @@ each crate's name. Breaking changes are marked **Breaking**.
   Change Key in the Keyboard Map is a window of them too.
 - Windows: the 5250 Printer is a window of the common controls, with the
   same menus, toolbar, state, Received Output and status bar.
+- Windows: FLTK is no longer part of the Windows build. Every window is of
+  the common controls, the program runs Windows' own message loop, and
+  building it no longer needs CMake.
 - Windows: Setup is a wizard of the common controls, with the same pages
   under a header band, and Uninstall and Repair ask in a dialog of them.
 - Windows: Session Manager is a window of the common controls, with the

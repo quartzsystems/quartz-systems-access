@@ -1,6 +1,6 @@
 # QS/400 Access for Desktop
 
-QS/400 Access for Desktop is the native desktop client for QS/400, the operating system from Quartz Systems, on Windows and Linux. It is written in Rust on FLTK, with plain Windows-style controls on every platform (see Look below). It provides:
+QS/400 Access for Desktop is the native desktop client for QS/400, the operating system from Quartz Systems, on Windows and Linux. It is written in Rust: on Windows its windows are the system's own common controls, and on Linux they are drawn with FLTK in plain Windows-style controls (see Look below). It provides:
 
 - 5250 display and printer sessions over Telnet or Telnet TLS, kept as
   session files in Session Manager, with keyboard maps, macros and automatic
@@ -26,11 +26,10 @@ Build with `cargo build --release`; the binary is `qsaccess`, and `qsaccess
 
 - **Controls.** On Windows, the system's own common controls (version 6,
   per-monitor DPI aware), from the `qsa-win32` crate, and so the look of
-  every other Windows program. The Windows build is moving to them a window
-  at a time: message boxes are the system's task dialogs now, and the other
-  windows are still plain Windows-style controls drawn by the program from a
-  fixed palette, as they are on Linux, where the desktop theme is never
-  read.
+  every other Windows program: every window and dialog, with message boxes
+  as the system's task dialogs. The Windows build has no FLTK in it. On
+  Linux, plain Windows-style controls drawn with FLTK from a fixed palette;
+  the desktop theme is never read.
 - **UI text.** On Windows, the system's own Segoe UI. Elsewhere, the bundled
   Selawik.
 - **System output** (certificate fingerprints and PEM text, Run Command's

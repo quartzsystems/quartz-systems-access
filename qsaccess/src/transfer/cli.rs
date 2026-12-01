@@ -155,6 +155,7 @@ pub fn run(args: &[String], dir: Option<ConfigDir>) -> Exit {
         return exit;
     }
     let state = AppState::load(dir).shared();
+    #[cfg(not(windows))]
     let _app = fltk::app::App::default();
     if let Err(e) = qsa_ui::theme::init() {
         crate::log!("fonts not loaded: {e}");

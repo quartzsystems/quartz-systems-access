@@ -26,20 +26,43 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, CallbackTrigger, FrameType};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::CallbackTrigger;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextDisplay, WrapMode};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextDisplay;
+#[cfg(not(windows))]
+use fltk::text::WrapMode;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::messages::needs_reply;
 use qap_client::proto::ops::messages::{Key, Queue, QueuedMessage};
 use qsa_msg::id;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::Status;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusLine;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Status, controls};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use qsa_ui::Owner;
 
@@ -101,7 +124,7 @@ pub struct ArrivedWindow {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct FltkView {
     pub window: Window,
     pub header: Frame,
@@ -118,6 +141,7 @@ pub struct FltkView {
     pub status: StatusLine,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -244,7 +268,7 @@ impl ArrivedWindow {
 }
 
 /// The FLTK window; its controls send `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(tx: chan::Sender<Act>) -> FltkView {
     let m = 12;
     let fh = theme::FIELD_H;

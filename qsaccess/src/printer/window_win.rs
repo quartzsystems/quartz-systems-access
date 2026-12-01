@@ -9,7 +9,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use fltk::app;
 use qsa_ui::Owner;
 use qsa_ui::chan::Sender;
 use qsa_ui::glyph::Glyph;
@@ -376,7 +375,7 @@ impl View for NativeView {
     }
 
     fn set_rect(&self, x: i32, y: i32, w: i32, h: i32) {
-        let f = f64::from(app::screen_scale(app::screen_num(x, y))).max(0.1);
+        let f = qsa_ui::rt::scale_at(x, y);
         let p = |v: i32| (f64::from(v) * f).round() as i32;
         self.hwnd().set_rect(Rect::new(p(x), p(y), p(w), p(h)));
     }

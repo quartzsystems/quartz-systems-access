@@ -7,27 +7,39 @@
 //! controls ([`native`]); elsewhere it is drawn with FLTK ([`build`]).
 
 #[cfg(not(windows))]
-use fltk::app;
 use fltk::draw;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::widget::Widget;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_ui::Owner;
+#[cfg(not(windows))]
 use qsa_ui::controls;
+#[cfg(not(windows))]
 use qsa_ui::glyph::{self, Glyph, Size};
 #[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
-use crate::{PRODUCT, VERSION};
+#[cfg(not(windows))]
+use crate::PRODUCT;
+use crate::VERSION;
 
 /// Width of the About box.
 pub const W: i32 = 420;
 /// Height of the About box.
 pub const H: i32 = 200;
 
+#[cfg(not(windows))]
 /// Builds the About box. It is not shown.
 pub fn build() -> Window {
     let mut win = Window::new(0, 0, W, H, None);
@@ -104,7 +116,7 @@ pub fn show(parent: Option<&dyn Owner>) {
     center_on(&mut win, parent);
     win.show();
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
     }
 }
 

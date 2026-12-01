@@ -5,7 +5,7 @@
 //! The file dialogs: the system's common item dialogs for opening a file,
 //! saving one, and picking a folder.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
@@ -49,8 +49,41 @@ fn run(
     title: &str,
     filters: &[FileFilter],
     file_name: &str,
+    folder: Option<&Path>,
     options: u32,
 ) -> Option<PathBuf> {
+    prepare(dialog, title, filters, file_name, folder, options);
+    // SAFETY: a live dialog object. `Show` returns when the dialog has
+    // closed. The path the result gives is allocated by COM and freed here
+    // once copied.
+    unsafe {
+        dialog.Show(owner.map(|owner| owner.0)).ok()?;
+        let item = dialog.GetResult().ok()?;
+        path_of(&item)
+    }
+}
+
+/// An item's path in the file system.
+fn path_of(item: &windows::Win32::UI::Shell::IShellItem) -> Option<PathBuf> {
+    // SAFETY: a live item; the path it gives is allocated by COM and freed
+    // here once copied.
+    unsafe {
+        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let chosen = path.to_string().ok().map(PathBuf::from);
+        CoTaskMemFree(Some(path.0 as *const _));
+        chosen
+    }
+}
+
+/// Sets a dialog's title, file types, file name, folder and options.
+fn prepare(
+    dialog: &IFileDialog,
+    title: &str,
+    filters: &[FileFilter],
+    file_name: &str,
+    folder: Option<&Path>,
+    options: u32,
+) {
     let title = wide(title);
     let file_name = wide(file_name);
     let names: Vec<(Vec<u16>, Vec<u16>)> = filters
@@ -76,18 +109,25 @@ fn run(
         if file_name.len() > 1 {
             let _ = dialog.SetFileName(pcwstr(&file_name));
         }
+        // The nearest folder that exists: the dialog ignores one that does
+        // not.
+        if let Some(dir) = folder.and_then(|d| d.ancestors().find(|p| p.is_dir())) {
+            let dir = wide(&dir.display().to_string());
+            if let Ok(item) = windows::Win32::UI::Shell::SHCreateItemFromParsingName::<
+                _,
+                _,
+                windows::Win32::UI::Shell::IShellItem,
+            >(pcwstr(&dir), None)
+            {
+                let _ = dialog.SetFolder(&item);
+            }
+        }
         if let Ok(current) = dialog.GetOptions() {
             // Only what is in the file system: a path is what is wanted.
             let _ = dialog.SetOptions(windows::Win32::UI::Shell::FILEOPENDIALOGOPTIONS(
                 current.0 | options | FOS_FORCEFILESYSTEM.0,
             ));
         }
-        dialog.Show(owner.map(|owner| owner.0)).ok()?;
-        let item = dialog.GetResult().ok()?;
-        let path = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let chosen = path.to_string().ok().map(PathBuf::from);
-        CoTaskMemFree(Some(path.0 as *const _));
-        chosen
     }
 }
 
@@ -100,6 +140,18 @@ pub fn save_file(
     file_name: &str,
     extension: &str,
     filters: &[FileFilter],
+) -> Option<PathBuf> {
+    save_file_in(owner, title, file_name, extension, filters, None)
+}
+
+/// As [`save_file`], starting in `folder`.
+pub fn save_file_in(
+    owner: Option<Hwnd>,
+    title: &str,
+    file_name: &str,
+    extension: &str,
+    filters: &[FileFilter],
+    folder: Option<&Path>,
 ) -> Option<PathBuf> {
     // SAFETY: the class and the interface are the system's own; COM was
     // initialised for this thread by `App::new`.
@@ -119,24 +171,91 @@ pub fn save_file(
         title,
         filters,
         file_name,
+        folder,
         (FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST).0,
     )
 }
 
 /// Asks for a file to open, which must exist.
 pub fn open_file(owner: Option<Hwnd>, title: &str, filters: &[FileFilter]) -> Option<PathBuf> {
+    open_file_in(owner, title, filters, None)
+}
+
+/// As [`open_file`], starting in `folder`.
+pub fn open_file_in(
+    owner: Option<Hwnd>,
+    title: &str,
+    filters: &[FileFilter],
+    folder: Option<&Path>,
+) -> Option<PathBuf> {
     // SAFETY: as in `save_file`.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
     let dialog: IFileDialog = dialog.cast().ok()?;
-    run(&dialog, owner, title, filters, "", FOS_FILEMUSTEXIST.0)
+    run(
+        &dialog,
+        owner,
+        title,
+        filters,
+        "",
+        folder,
+        FOS_FILEMUSTEXIST.0,
+    )
+}
+
+/// Asks for any number of files to open, which must exist, starting in
+/// `folder`. None if the user cancelled.
+pub fn open_files_in(
+    owner: Option<Hwnd>,
+    title: &str,
+    filters: &[FileFilter],
+    folder: Option<&Path>,
+) -> Vec<PathBuf> {
+    use windows::Win32::UI::Shell::FOS_ALLOWMULTISELECT;
+    // SAFETY: as in `save_file`.
+    let Ok(open) = (unsafe {
+        CoCreateInstance::<_, IFileOpenDialog>(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)
+    }) else {
+        return Vec::new();
+    };
+    let Ok(dialog) = open.cast::<IFileDialog>() else {
+        return Vec::new();
+    };
+    prepare(
+        &dialog,
+        title,
+        filters,
+        "",
+        folder,
+        (FOS_FILEMUSTEXIST | FOS_ALLOWMULTISELECT).0,
+    );
+    // SAFETY: live dialog objects; `Show` returns when the dialog has
+    // closed, and the results are read after.
+    unsafe {
+        if dialog.Show(owner.map(|o| o.0)).is_err() {
+            return Vec::new();
+        }
+        let Ok(items) = open.GetResults() else {
+            return Vec::new();
+        };
+        let n = items.GetCount().unwrap_or(0);
+        (0..n)
+            .filter_map(|i| items.GetItemAt(i).ok())
+            .filter_map(|item| path_of(&item))
+            .collect()
+    }
 }
 
 /// Asks for a folder.
 pub fn pick_folder(owner: Option<Hwnd>, title: &str) -> Option<PathBuf> {
+    pick_folder_in(owner, title, None)
+}
+
+/// As [`pick_folder`], starting in `folder`.
+pub fn pick_folder_in(owner: Option<Hwnd>, title: &str, folder: Option<&Path>) -> Option<PathBuf> {
     // SAFETY: as in `save_file`.
     let dialog: IFileOpenDialog =
         unsafe { CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER) }.ok()?;
     let dialog: IFileDialog = dialog.cast().ok()?;
-    run(&dialog, owner, title, &[], "", FOS_PICKFOLDERS.0)
+    run(&dialog, owner, title, &[], "", folder, FOS_PICKFOLDERS.0)
 }

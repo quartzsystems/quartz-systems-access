@@ -37,11 +37,21 @@
 //! [`View`]: on Windows a window of the common controls (`runcmd_win`),
 //! elsewhere FLTK's ([`build`]).
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, Event, Key};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::types::JobId;
 use qap_client::proto::{Op, ServerMessage};
@@ -49,14 +59,26 @@ use qap_client::{Attached, CheckOutcome, CommandOutcome, Error, Pending, Status 
 use qsa_config::settings::redact_command;
 use qsa_msg::{Message, id};
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell, ListTable};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
 use qsa_ui::msgdetails;
 #[cfg(not(windows))]
 use qsa_ui::propdialog::{center_on, show_placed};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle, lock};
@@ -95,7 +117,7 @@ pub enum Line {
 }
 
 /// The window's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct RunCommandWindow {
     pub window: Window,
     pub command: Input,
@@ -136,7 +158,7 @@ pub(crate) trait View {
     fn session_off(&self);
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl View for RunCommandWindow {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -281,6 +303,7 @@ pub fn outcome_status(command: &str, o: &CommandOutcome) -> (String, Status) {
     }
 }
 
+#[cfg(not(windows))]
 fn build_with(system: &str) -> (RunCommandWindow, chan::Receiver<Request>) {
     let (tx, rx) = chan::channel::<Request>();
     let m = 10;
@@ -380,6 +403,7 @@ fn build_with(system: &str) -> (RunCommandWindow, chan::Receiver<Request>) {
     (d, rx)
 }
 
+#[cfg(not(windows))]
 /// Builds the window for `system` showing `command`, `lines` and the
 /// status a run left (for screenshots). It is not shown.
 pub fn build(
@@ -490,7 +514,7 @@ pub fn open(parent: Option<&dyn Owner>, state: &Shared, system: &str) {
     let mut history: Vec<String> = state.borrow().settings.commands(&sys.name).to_vec();
     let mut pos = history.len();
     while d.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         if let Some(r) = &running
             && let Some(done) = r.pending.try_wait()
         {

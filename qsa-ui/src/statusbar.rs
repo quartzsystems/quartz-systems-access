@@ -22,3 +22,17 @@ pub enum Status {
 mod widgets;
 #[cfg(not(windows))]
 pub use widgets::*;
+
+#[cfg(windows)]
+impl Status {
+    /// The text colour for the status.
+    pub fn color(self) -> crate::theme::colors::Color {
+        use crate::theme::colors;
+        match self {
+            Status::Neutral => colors::TEXT,
+            Status::Active => colors::STATUS_ACTIVE,
+            Status::Error => colors::STATUS_ERROR,
+            Status::Muted => colors::DISABLED_TEXT,
+        }
+    }
+}

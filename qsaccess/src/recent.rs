@@ -6,9 +6,15 @@
 //! window. Each keeps the list generation it last drew and redraws its
 //! submenu when [`crate::app::AppState::recent_gen`] moves on.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(not(windows))]
+use std::path::PathBuf;
 
-use fltk::menu::{MenuBar, MenuFlag};
+#[cfg(not(windows))]
+use fltk::menu::MenuBar;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
 use fltk::prelude::*;
 
 /// Longest path shown in full; longer ones lose their middle.
@@ -66,6 +72,7 @@ pub fn native_label(n: usize, p: &Path) -> String {
     format!("{key} {}", shorten(p).replace('&', "&&"))
 }
 
+#[cfg(not(windows))]
 /// Rebuilds the submenu at `path` (for example `&File/Recent Se&ssions`)
 /// from `recent`. `add` adds one item: it is given the menu, the item path
 /// and the index.

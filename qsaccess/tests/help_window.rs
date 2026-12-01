@@ -121,6 +121,7 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     qsa_ui::theme::pin_font_rendering();
+    #[cfg(not(windows))]
     let _app = fltk::app::App::default();
     if let Err(e) = qsa_ui::theme::init() {
         eprintln!("help_window: fonts not loaded: {e}");

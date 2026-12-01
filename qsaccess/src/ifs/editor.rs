@@ -34,12 +34,29 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, Color, FrameType, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Color;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextEditor};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextEditor;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::ifs::{self, Files, ReadOptions, Stamp, WriteOptions};
 use qap_client::proto::Op;
@@ -47,12 +64,26 @@ use qap_client::proto::ops::ifs::{Entry, WriteMode};
 use qap_client::{Client, Error, Status as QapStatus};
 use qsa_config::System;
 use qsa_msg::{Message, id};
-use qsa_ui::chan::{self, MenuEmit};
+use qsa_ui::MessageBox;
+#[cfg(not(windows))]
+use qsa_ui::Status;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
 use qsa_ui::inputbox::InputBox;
-use qsa_ui::sampler::{MENU_H, menu_bar};
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::StatusBar;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{MessageBox, Status, controls, msgdetails};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::qap::{self, Handle};
 
@@ -206,7 +237,7 @@ pub fn save<F: Files + ?Sized>(
 
 /// The 1-based line and column of byte `pos` in `buf`, the column in
 /// characters.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub fn line_column(buf: &TextBuffer, pos: i32) -> (i32, i32) {
     let start = buf.line_start(pos);
     let line = buf.count_lines(0, pos) + 1;
@@ -275,7 +306,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     editor: TextEditor,
@@ -284,6 +315,7 @@ pub(crate) struct FltkView {
     dirty: Rc<Cell<bool>>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -390,7 +422,7 @@ impl View for FltkView {
 
 /// The FLTK window, `read_only` with `notice` above the text; its menus
 /// send `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(text: &str, notice: Option<&Message>, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
@@ -894,7 +926,7 @@ impl Editor {
         self.find_dialog_fltk(replace);
     }
 
-    #[cfg_attr(windows, allow(dead_code))]
+    #[cfg(not(windows))]
     fn find_dialog_fltk(&self, replace: bool) {
         let (what, with, case) = self.find.borrow().clone();
         let (w, h) = (420, if replace { 150 } else { 118 });
@@ -945,7 +977,7 @@ impl Editor {
         loop {
             chosen.set(0);
             while chosen.get() == 0 && win.shown() {
-                app::wait();
+                qsa_ui::rt::wait();
             }
             *self.find.borrow_mut() = (find.value(), repl.value(), case_b.is_checked());
             match chosen.get() {
@@ -1056,7 +1088,8 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(0.05, |h| {
+    qsa_ui::rt::every(0.05, move || {
+        let mut again = false;
         let editors: Vec<Rc<Editor>> = EDITORS.with(|v| v.borrow().clone());
         let open: Vec<bool> = editors.iter().map(|e| e.pump()).collect();
         EDITORS.with(|v| {
@@ -1068,10 +1101,11 @@ fn tick() {
             });
         });
         if EDITORS.with(|v| !v.borrow().is_empty()) {
-            app::repeat_timeout3(0.05, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 
@@ -1120,8 +1154,10 @@ pub fn open_copy(h: &Handle, path: &str) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg_attr(windows, allow(unused_imports))]
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
     fn binary_files_and_places() {
         assert!(is_binary(65535, b"text"));

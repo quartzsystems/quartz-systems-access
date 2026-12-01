@@ -16,17 +16,33 @@
 //! On Windows the dialog is one of the common controls ([`native`]);
 //! elsewhere it is drawn with FLTK ([`OptionsDialog`]).
 
+#[cfg(not(windows))]
 use fltk::button::CheckButton;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::ops::messages::Queue;
-use qsa_config::settings::{Arrival, MessageOptions};
+#[cfg(not(windows))]
+use qsa_config::settings::Arrival;
+use qsa_config::settings::MessageOptions;
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{controls, groupbox};
+#[cfg(not(windows))]
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::groupbox;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, lock};
@@ -35,6 +51,7 @@ use crate::qap::{self, lock};
 pub const W: i32 = 440;
 pub const H: i32 = 286;
 
+#[cfg(not(windows))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Act {
     Operator,
@@ -42,6 +59,7 @@ enum Act {
     Cancel,
 }
 
+#[cfg(not(windows))]
 /// The dialog.
 pub struct OptionsDialog {
     pub window: Window,
@@ -53,6 +71,7 @@ pub struct OptionsDialog {
     authorized: bool,
 }
 
+#[cfg(not(windows))]
 fn arrival_choice(x: i32, y: i32, w: i32, value: Arrival) -> Choice {
     let mut c = controls::combo(x, y, w, theme::FIELD_H);
     for a in Arrival::ALL {
@@ -63,6 +82,7 @@ fn arrival_choice(x: i32, y: i32, w: i32, value: Arrival) -> Choice {
     c
 }
 
+#[cfg(not(windows))]
 fn arrival_of(c: &Choice) -> Arrival {
     usize::try_from(c.value())
         .ok()
@@ -70,6 +90,7 @@ fn arrival_of(c: &Choice) -> Arrival {
         .unwrap_or_default()
 }
 
+#[cfg(not(windows))]
 impl OptionsDialog {
     /// The dialog for `system` as `profile` with `o`; `QSYSOPR` offered
     /// when `authorized`. Not shown (screenshots use it so).
@@ -165,7 +186,7 @@ impl OptionsDialog {
         qsa_ui::propdialog::center_on(&mut win, parent);
         qsa_ui::propdialog::show_placed(&mut win);
         while win.shown() {
-            if fltk::app::wait_for(0.05).is_err() {
+            if !qsa_ui::rt::wait_for(0.05) {
                 return None;
             }
             while let Some(a) = self.rx.recv() {

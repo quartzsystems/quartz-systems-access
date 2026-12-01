@@ -21,24 +21,38 @@
 //! (`manager_win`), elsewhere FLTK's ([`FltkView`]).
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qsd::{self, SessionFile};
 use qsa_config::qsp::{self, PrinterFile};
 use qsa_config::settings::same_path;
 use qsa_msg::{Message, id};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell as LCell, ListTable};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+use qsa_ui::listtable::Cell as LCell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use qsa_ui::{Glyph, InputBox, MessageBox};
 
 use crate::app::Shared;
@@ -360,7 +374,7 @@ pub struct Manager {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct FltkView {
     pub window: Window,
     pub list: ListTable,
@@ -373,6 +387,7 @@ pub struct FltkView {
     folder: Switch,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -458,7 +473,7 @@ pub fn build(state: &Shared) -> Rc<Manager> {
 }
 
 /// The window drawn with FLTK; its controls send `tx` their requests.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(tx: chan::Sender<Req>) -> FltkView {
     let m = 10;
     let bw = theme::BUTTON_W + 14;
@@ -548,10 +563,12 @@ pub fn open(state: &Shared, parent: Option<&dyn Owner>) {
             m.view.centre(parent);
             MANAGER.with(|slot| *slot.borrow_mut() = Some(m.clone()));
             // Wakes the event loop so that [`pump`] can look at the folders.
-            app::add_timeout3(POLL.as_secs_f64(), |h| {
+            qsa_ui::rt::every(POLL.as_secs_f64(), move || {
+                let mut again = false;
                 if shown() {
-                    app::repeat_timeout3(POLL.as_secs_f64(), h);
+                    again = true;
                 }
+                again
             });
             m
         }

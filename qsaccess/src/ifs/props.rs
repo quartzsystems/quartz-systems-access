@@ -10,8 +10,11 @@
 //! the common controls (`props_win`); elsewhere it is drawn with FLTK
 //! ([`build`]).
 
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::prelude::*;
 #[cfg(not(windows))]
 use qap_client::Files;
@@ -20,7 +23,12 @@ use qap_client::ifs::join;
 use qap_client::ifs::parent;
 use qsa_config::System;
 use qsa_ui::Owner;
-use qsa_ui::{PropertyDialog, controls, theme};
+#[cfg(not(windows))]
+use qsa_ui::PropertyDialog;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::theme;
 
 use super::model::{self, Row, Target};
 #[cfg(not(windows))]
@@ -71,6 +79,7 @@ pub fn fields(row: &Row) -> Vec<(&'static str, String)> {
     out
 }
 
+#[cfg(not(windows))]
 /// The dialog for `row`, not shown, and its Name field.
 pub fn build(row: &Row) -> (PropertyDialog, Input) {
     let mut d = PropertyDialog::new(&format!("Properties - {}", row.entry.name), W, H);

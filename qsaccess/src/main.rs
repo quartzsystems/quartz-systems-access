@@ -8,7 +8,10 @@
 
 use std::path::{Path, PathBuf};
 
-use fltk::{app, prelude::*};
+#[cfg(not(windows))]
+use fltk::app;
+#[cfg(not(windows))]
+use fltk::prelude::*;
 use qsa_config::ConfigDir;
 use qsa_config::settings::Geometry;
 use qsaccess::app::{AppState, Shared};
@@ -97,6 +100,7 @@ fn main() {
         }
     }
 
+    #[cfg(not(windows))]
     let app = app::App::default();
     if let Err(e) = qsa_ui::theme::init() {
         qsaccess::log!("fonts not loaded: {e}");
@@ -118,21 +122,25 @@ fn main() {
                 qsa_ui::msgdetails::show_details(None, &m);
                 return;
             }
-            _ => {}
+            _ => return,
         }
+        #[cfg(not(windows))]
         let mut win = match part.as_str() {
             "details" => qsa_ui::msgdetails::details_window(&m),
             "message" => qsa_ui::msgdetails::message_box(&m).build().0,
             _ => qsa_ui::sampler::build(),
         };
-        qsa_ui::propdialog::center_on(&mut win, None);
-        win.show();
-        if let Some(path) = &args.snapshot {
-            snap(&win, path);
+        #[cfg(not(windows))]
+        {
+            qsa_ui::propdialog::center_on(&mut win, None);
+            win.show();
+            if let Some(path) = &args.snapshot {
+                snap(&win, path);
+                return;
+            }
+            app.run().unwrap();
             return;
         }
-        app.run().unwrap();
-        return;
     }
 
     // Everything saved in Documents is in one folder: what an earlier
@@ -151,7 +159,7 @@ fn main() {
     if let Some(g) = state.borrow().settings.window
         && args.snapshot.is_none()
     {
-        let (_, _, sw, sh) = qsa_ui::propdialog::work_area();
+        let (_, _, sw, sh) = qsa_ui::rt::work_area();
         ui.set_size(g.w.clamp(320, sw.max(320)), g.h.clamp(240, sh.max(240)));
     }
     ui.centre();
@@ -166,7 +174,7 @@ fn main() {
     let _server = server.map(|s| {
         s.spawn(move |received, link| {
             let _ = args_tx.send((received, link));
-            app::awake();
+            qsa_ui::rt::awake();
         })
     });
 
@@ -179,7 +187,7 @@ fn main() {
         let (x, y, w, h) = ui.geometry();
         qsaccess::log!(
             "main window at {x},{y} {w}x{h}, in work area {:?}",
-            qsa_ui::propdialog::work_area()
+            qsa_ui::rt::work_area()
         );
     }
     mainwin::report_startup_errors(&ui);
@@ -188,7 +196,7 @@ fn main() {
     // main window (on Windows) is not one: the loop ends by the check at
     // its end, which knows every kind of window.
     loop {
-        app.wait();
+        qsa_ui::rt::wait();
         while let Some(action) = rx.recv() {
             ui.handle(action);
         }
@@ -298,10 +306,11 @@ fn snapshot(state: &Shared, ui: &mainwin::Ui, view: Option<&str>, path: &Path) {
         _ => ui.view(),
     };
     let img = match v {
+        #[cfg(not(windows))]
         View::Fltk(mut win) => {
             win.show();
             for _ in 0..20 {
-                app::wait_for(0.02).ok();
+                qsa_ui::rt::wait_for(0.02);
             }
             qsa_ui::snapshot::capture(&win)
         }
@@ -314,9 +323,10 @@ fn snapshot(state: &Shared, ui: &mainwin::Ui, view: Option<&str>, path: &Path) {
 }
 
 /// Lets the window draw, writes it to `path` as PNG, and returns.
+#[cfg(not(windows))]
 fn snap(win: &fltk::window::Window, path: &Path) {
     for _ in 0..20 {
-        app::wait_for(0.02).ok();
+        qsa_ui::rt::wait_for(0.02);
     }
     let img = qsa_ui::snapshot::capture(win);
     if let Err(e) = qsa_ui::snapshot::write_png(path, &img) {

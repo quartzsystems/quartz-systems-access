@@ -12,17 +12,32 @@
 //! Session writes it.
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, MenuEmit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Event, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::group::Group;
-use fltk::menu::{MenuBar, MenuFlag};
+#[cfg(not(windows))]
+use fltk::menu::MenuBar;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::qkm::KeymapFile;
 use qsa_config::qsd::{self, SessionFile};
@@ -31,12 +46,25 @@ use qsa_config::settings::{ColorMap, Geometry, ScreenSize as CfgSize};
 use qsa_config::{AddressLookup, KeyMap, System};
 use qsa_msg::{Message, id};
 use qsa_net::{TlsError, TlsOptions};
+use qsa_ui::MessageBox;
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+#[cfg(not(windows))]
+use qsa_ui::Toolbar;
 use qsa_ui::console::{Look, Oia, Scheme};
+#[cfg(not(windows))]
+use qsa_ui::controls;
 use qsa_ui::glyph::Glyph;
-use qsa_ui::sampler::{MENU_H, menu_bar};
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
 use qsa_ui::terminal::TerminalView;
+#[cfg(not(windows))]
 use qsa_ui::theme::colors;
-use qsa_ui::{MessageBox, Status, StatusBar, Toolbar, controls, msgdetails};
 use tn5250::input::Key as K5250;
 use tn5250::negotiate::{AutoSignOn, Mode, Outcome, Request, ScreenSize, Ticket};
 use tn5250::record::Record;
@@ -53,9 +81,11 @@ use super::start::StartOptions;
 use super::worker::{Ended, FromNet, ToNet, Worker};
 use super::{keymapdlg, pdf, props};
 use crate::app::Shared;
+use crate::files;
 use crate::macros::player::{Act, Player};
 use crate::macros::recorder::Recorder as MacroRecorder;
-use crate::{files, recent};
+#[cfg(not(windows))]
+use crate::recent;
 
 /// Width of the keypad panel.
 pub const KEYPAD_W: i32 = 3 * 54 + 4 * 4;
@@ -100,10 +130,13 @@ pub const KEYPAD: &[(&str, K5250)] = &[
     ("Clear", K5250::Clear),
 ];
 
+#[cfg(not(windows))]
 /// Path of the Recent Sessions submenu.
 const RECENT_MENU: &str = "&File/Recent Se&ssions";
+#[cfg(not(windows))]
 /// Path of the Record item, relabelled while recording.
 const RECORD_ITEM: &str = "&Macro/&Record...";
+#[cfg(not(windows))]
 /// Path of the submenu of the session's own macros.
 const RUN_MENU: &str = "&Macro/R&un";
 
@@ -192,6 +225,9 @@ pub(crate) struct TermCallbacks {
     pub key: Box<dyn FnMut(&qsa_ui::terminal::KeyPress) -> bool>,
     pub click: Box<dyn FnMut(usize, usize)>,
     pub hover: HoverCb,
+    /// Read by FLTK's terminal; the window on Windows reads the clipboard
+    /// itself.
+    #[cfg_attr(windows, allow(dead_code))]
     pub paste: Box<dyn FnMut(&str)>,
 }
 
@@ -236,7 +272,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     term: TerminalView,
@@ -248,7 +284,7 @@ struct FltkView {
     keypad_on: Cell<bool>,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(
     title: &str,
     rows: usize,
@@ -438,6 +474,7 @@ fn build_fltk(
     v
 }
 
+#[cfg(not(windows))]
 impl FltkView {
     /// Places every part for the window's size: bars across the top and
     /// bottom, the keypad (when shown) at the right, the terminal in the
@@ -461,6 +498,7 @@ impl FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for Rc<FltkView> {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -614,7 +652,7 @@ impl View for Rc<FltkView> {
     }
 
     fn copy(&self, text: &str) {
-        app::copy(text);
+        qsa_ui::rt::copy(text);
     }
 
     fn beep(&self, error: bool) {
@@ -1083,7 +1121,7 @@ impl SessionWindow {
         };
         match geometry {
             Some(g) if g.w > 100 && g.h > 100 => {
-                let (sx, sy, sw, sh) = app::screen_work_area(0);
+                let (sx, sy, sw, sh) = qsa_ui::rt::work_area();
                 let x = g.x.clamp(sx, (sx + sw - 100).max(sx));
                 let y = g.y.clamp(sy, (sy + sh - 100).max(sy));
                 self.view.set_rect(x, y, g.w, g.h);
@@ -1591,7 +1629,7 @@ impl SessionWindow {
 
     fn key_event(&self, p: &qsa_ui::terminal::KeyPress) -> bool {
         if self.st.borrow().pick == Pick::Waiting {
-            if p.key == Key::Escape {
+            if p.key == qsa_ui::keys::Key::Escape {
                 self.st.borrow_mut().pick = Pick::Cancelled;
             }
             return true;

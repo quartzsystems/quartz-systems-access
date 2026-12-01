@@ -12,25 +12,46 @@
 //! with the common controls (`editor_win`), elsewhere with FLTK.
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use fltk::app;
-use fltk::button::{Button, CheckButton};
-use fltk::input::{Input, IntInput};
+#[cfg(not(windows))]
+use fltk::button::Button;
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::IntInput;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::keymap::FUNCTIONS;
 use qsa_config::qsm::{Action, DEFAULT_TIMEOUT_MS, MacroFile, Step};
 use qsa_config::settings::ScreenSize;
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use qsa_ui::{Glyph, MessageBox};
 
 use crate::files;
@@ -97,7 +118,7 @@ pub struct Editor {
 }
 
 /// The editor drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     list: ListTable,
@@ -108,6 +129,7 @@ struct FltkView {
     one: Vec<Switch>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -204,7 +226,7 @@ pub fn build(m: MacroFile, file: Option<PathBuf>) -> Rc<Editor> {
 
 /// The FLTK editor titled `title` with `m`'s name, description and size;
 /// its controls send `tx` their requests.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(title: &str, m: &MacroFile, tx: chan::Sender<Req>) -> FltkView {
     let mm = 10;
     let fh = theme::FIELD_H;
@@ -672,7 +694,7 @@ impl Fields {
 
 /// The FLTK Step dialog's fields.
 #[derive(Clone)]
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct StepForm {
     kind: Choice,
     text: Input,
@@ -685,7 +707,7 @@ struct StepForm {
     pick: Switch,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn int_field(x: i32, y: i32, w: i32) -> IntInput {
     let mut i = IntInput::new(x, y, w, theme::FIELD_H, None);
     i.set_frame(fltk::enums::FrameType::DownBox);
@@ -695,7 +717,7 @@ fn int_field(x: i32, y: i32, w: i32) -> IntInput {
     i
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl StepForm {
     fn show_kind(&self) {
         let k = self.kind.value().max(0) as usize;
@@ -725,7 +747,7 @@ impl StepForm {
 }
 
 /// Builds the FLTK Step dialog for `step` without showing it.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_step(title: &str, step: &Step) -> (Window, StepForm, chan::Receiver<u8>) {
     let (tx, rx) = chan::channel::<u8>();
     let (w, h) = (430, 270);
@@ -824,13 +846,13 @@ fn edit_step(parent: &dyn Owner, title: &str, step: &Step, size: ScreenSize) -> 
     edit_step_fltk(parent, title, step, size)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn edit_step_fltk(parent: &dyn Owner, title: &str, step: &Step, size: ScreenSize) -> Option<Step> {
     let (mut win, form, rx) = build_step(title, step);
     center_on(&mut win, Some(parent));
     win.show();
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         match rx.recv() {
             Some(1) => match form.fields().checked(&step.extra, size) {
                 Ok(s) => {

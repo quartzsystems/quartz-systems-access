@@ -14,21 +14,53 @@ use qsa_ui::Owner;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::button::CheckButton;
-use fltk::enums::{Align, FrameType};
-use fltk::input::{Input, IntInput};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::IntInput;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use qsa_config::system::{PORT_FIELDS, Ports};
+use qsa_config::system::PORT_FIELDS;
+#[cfg(not(windows))]
+use qsa_config::system::Ports;
 use qsa_config::{AddressLookup, CaCertificate, Invalid, System, Systems};
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::groupbox::{self, CONTENT_SIDE, CONTENT_TOP};
-use qsa_ui::listtable::{Cell, ListTable};
+use qsa_ui::MessageBox;
+#[cfg(not(windows))]
+use qsa_ui::PropertyDialog;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::groupbox;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_SIDE;
+#[cfg(not(windows))]
+use qsa_ui::groupbox::CONTENT_TOP;
+#[cfg(not(windows))]
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+#[cfg(not(windows))]
 use qsa_ui::statusbar::Status;
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{MessageBox, PropertyDialog};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
-use crate::certs::model::{self, Entry, What};
+use crate::certs::model;
+#[cfg(not(windows))]
+use crate::certs::model::Entry;
+#[cfg(not(windows))]
+use crate::certs::model::What;
 use crate::files;
 
 /// Dialog width.
@@ -42,6 +74,7 @@ pub const TAB_CONNECTION: usize = 1;
 pub const TAB_PORTS: usize = 2;
 pub const TAB_SECURITY: usize = 3;
 
+#[cfg(not(windows))]
 /// Every field of the dialog.
 pub struct SystemForm {
     name: Input,
@@ -62,6 +95,7 @@ pub struct SystemForm {
     ca_changed: Changed,
 }
 
+#[cfg(not(windows))]
 /// Shows the certificate of a row of the Security tab over a window.
 type ShowRow = dyn Fn(Option<usize>, Option<&dyn Owner>);
 
@@ -87,6 +121,7 @@ const LOOKUPS: [(AddressLookup, &str); 3] = [
     (AddressLookup::Never, "Never"),
 ];
 
+#[cfg(not(windows))]
 fn port_field(x: i32, y: i32, value: u16) -> IntInput {
     let mut i = IntInput::new(x, y, 64, theme::FIELD_H, None);
     i.set_frame(FrameType::DownBox);
@@ -115,6 +150,7 @@ fn port_rows() -> Vec<(&'static str, Option<usize>, Option<usize>)> {
     rows
 }
 
+#[cfg(not(windows))]
 /// Builds the dialog for `system`. It is not shown.
 pub fn build(title: &str, system: &System) -> (PropertyDialog, SystemForm) {
     let mut d = PropertyDialog::new(title, W, H);
@@ -388,6 +424,7 @@ when Use TLS for all connections is selected.",
     (d, form)
 }
 
+#[cfg(not(windows))]
 impl SystemForm {
     /// The CA list the Security tab is editing.
     pub fn ca_list(&self) -> Rc<RefCell<Vec<CaCertificate>>> {
@@ -513,6 +550,7 @@ impl Drop for Editing {
     }
 }
 
+#[cfg(not(windows))]
 /// Shares the CA list `form` is editing for the system saved as `system`
 /// with Certificate Management: while the dialog is open that list is the
 /// one both show and change, and a change in either shows in the other at

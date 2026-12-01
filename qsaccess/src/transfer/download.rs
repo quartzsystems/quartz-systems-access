@@ -25,24 +25,47 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use fltk::app;
-use fltk::button::{CheckButton, RadioRoundButton};
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
+use fltk::button::RadioRoundButton;
+#[cfg(not(windows))]
 use fltk::enums::Align;
+#[cfg(not(windows))]
 use fltk::group::Group;
-use fltk::input::{Input, MultilineInput};
+#[cfg(not(windows))]
+use fltk::input::Input;
+#[cfg(not(windows))]
+use fltk::input::MultilineInput;
+#[cfg(not(windows))]
 use fltk::menu::Choice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::ops::sql::Column;
 use qsa_config::System;
 use qsa_transfer::{
     Dates, Download, Encoding, Existing, Failure, FileOptions, Format, Source, download,
 };
-use qsa_ui::chan::{self, Emit};
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::statusbar::{Status, StatusLine};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Tabs, controls, msgdetails};
+#[cfg(not(windows))]
+use qsa_ui::Tabs;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
+use qsa_ui::statusbar::Status;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusLine;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle};
@@ -130,7 +153,7 @@ pub enum Act {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     tabs: Tabs,
@@ -161,7 +184,7 @@ pub(crate) struct FltkView {
     fixed_group: Group,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkView {
     fn input(&self, f: F) -> Option<Input> {
         Some(match f {
@@ -218,6 +241,7 @@ impl FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -355,7 +379,7 @@ const EXISTING: [(&str, Existing); 3] = [
 ];
 
 /// The FLTK window for `system`; its controls send `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::DATA_TRANSFER);
@@ -1197,7 +1221,8 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(0.05, |h| {
+    qsa_ui::rt::every(0.05, move || {
+        let mut again = false;
         let windows: Vec<Rc<DownloadWindow>> = WINDOWS.with(|v| v.borrow().clone());
         let open: Vec<bool> = windows.iter().map(|w| w.pump()).collect();
         WINDOWS.with(|v| {
@@ -1209,10 +1234,11 @@ fn tick() {
             });
         });
         if WINDOWS.with(|v| !v.borrow().is_empty()) {
-            app::repeat_timeout3(0.05, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 

@@ -62,14 +62,37 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Instant;
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::button::Button;
-use fltk::enums::{Align, Event, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Event;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
-use fltk::menu::{Choice, MenuBar, MenuFlag, MenuItem};
+#[cfg(not(windows))]
+use fltk::menu::Choice;
+#[cfg(not(windows))]
+use fltk::menu::MenuBar;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
+use fltk::menu::MenuItem;
+#[cfg(not(windows))]
 use fltk::misc::InputChoice;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextEditor};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextEditor;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::Op;
 use qap_client::proto::ops::sql::{Column, CommitLevel, Naming, SetOptions, SqlValue};
@@ -77,12 +100,32 @@ use qap_client::proto::types::JobId;
 use qsa_config::System;
 use qsa_msg::id;
 use qsa_sql::{BitData, DateStyle, Style};
-use qsa_ui::chan::{self, Emit, MenuEmit};
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::sampler::{MENU_H, menu_bar};
-use qsa_ui::statusbar::{Panel, StatusBar};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{Status, Tabs, controls, msgdetails};
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::Tabs;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+#[cfg(not(windows))]
+use qsa_ui::controls;
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::Panel;
+#[cfg(not(windows))]
+use qsa_ui::statusbar::StatusBar;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap;
@@ -237,7 +280,7 @@ pub(crate) trait View {
 }
 
 /// A result page's widgets, drawn with FLTK.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkResult {
     list: ListTable,
     more: Button,
@@ -246,7 +289,7 @@ struct FltkResult {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub(crate) struct FltkView {
     window: Window,
     menu: MenuBar,
@@ -269,6 +312,7 @@ pub(crate) struct FltkView {
     tx: chan::Sender<Act>,
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -612,7 +656,7 @@ thread_local! {
 const POLL: f64 = 0.05;
 
 /// A menu label with `/`, `&` and `\` kept as they are.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn menu_text(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('/', "\\/")
@@ -621,7 +665,7 @@ fn menu_text(s: &str) -> String {
 
 /// The FLTK window for `system`, Stop at First Error ticked when
 /// `stop_on_error`; its controls send `tx` their actions.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(system: &str, stop_on_error: bool, tx: chan::Sender<Act>) -> FltkView {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::RUN_SQL);
@@ -1339,7 +1383,7 @@ impl RunSql {
             crx,
             etx,
             Arc::clone(&cancel),
-            Box::new(app::awake),
+            Box::new(qsa_ui::rt::awake),
         );
         if let Err(e) = std::thread::Builder::new()
             .name(format!("run sql {}", sys.name))
@@ -1398,7 +1442,7 @@ impl RunSql {
         std::thread::spawn(move || {
             if let Ok(all) = qap::lock(&h).all_schemas("%") {
                 let _ = tx.send(all.into_iter().map(|s| s.name).collect());
-                app::awake();
+                qsa_ui::rt::awake();
             }
         });
     }
@@ -1650,7 +1694,7 @@ impl RunSql {
             };
             (out, matches!(r.standing, Standing::Incomplete(_)))
         };
-        app::copy(&out);
+        qsa_ui::rt::copy(&out);
         let what = if row { "Row" } else { "Cell" };
         let note = if incomplete {
             " from an incomplete result"
@@ -1942,7 +1986,7 @@ enum Which {
 }
 
 /// The history list: a statement to insert, or `None`.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn history_dialog(parent: Option<&dyn Owner>, system: &str, items: &[String]) -> Option<String> {
     let (w, h) = (640, 400);
     let mut win = Window::new(0, 0, w, h, None);
@@ -1990,7 +2034,7 @@ fn history_dialog(parent: Option<&dyn Owner>, system: &str, items: &[String]) ->
     qsa_ui::propdialog::center_on(&mut win, parent);
     qsa_ui::propdialog::show_placed(&mut win);
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
     }
     chosen.get().and_then(|i| items.get(i).cloned())
 }
@@ -2041,13 +2085,15 @@ fn tick() {
     if TICKING.with(|t| t.replace(true)) {
         return;
     }
-    app::add_timeout3(POLL, |h| {
+    qsa_ui::rt::every(POLL, move || {
+        let mut again = false;
         pump();
         if any_open() {
-            app::repeat_timeout3(POLL, h);
+            again = true;
         } else {
             TICKING.with(|t| t.set(false));
         }
+        again
     });
 }
 
@@ -2149,6 +2195,7 @@ impl RunSql {
 mod tests {
     use super::*;
 
+    #[cfg(not(windows))]
     #[test]
     fn titles_info_and_tooltips() {
         assert_eq!(result_title(0, &Standing::More), "Result 1");

@@ -16,23 +16,55 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+#[cfg(not(windows))]
 use fltk::app;
-use fltk::enums::{Align, Key, Shortcut};
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::Key;
+#[cfg(not(windows))]
+use fltk::enums::Shortcut;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
-use fltk::menu::{MenuBar, MenuFlag, MenuItem};
+#[cfg(not(windows))]
+use fltk::menu::MenuBar;
+#[cfg(not(windows))]
+use fltk::menu::MenuFlag;
+#[cfg(not(windows))]
+use fltk::menu::MenuItem;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qsa_config::AddressLookup;
 use qsa_config::qsp::{self, PrinterFile, Target as OutTarget};
 use qsa_config::settings::Geometry;
 use qsa_msg::{Message, id};
 use qsa_net::{TlsError, TlsOptions};
-use qsa_ui::chan::{self, MenuEmit};
-use qsa_ui::glyph::{self, Glyph, Size};
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::sampler::{MENU_H, menu_bar};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{MessageBox, Status, StatusBar, Toolbar, msgdetails};
+use qsa_ui::MessageBox;
+use qsa_ui::Status;
+#[cfg(not(windows))]
+use qsa_ui::StatusBar;
+#[cfg(not(windows))]
+use qsa_ui::Toolbar;
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::MenuEmit;
+use qsa_ui::glyph::Glyph;
+#[cfg(not(windows))]
+use qsa_ui::glyph::{self, Size};
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::sampler::MENU_H;
+#[cfg(not(windows))]
+use qsa_ui::sampler::menu_bar;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use tn5250::negotiate::{Mode, Outcome};
 use tn5250::printer::{FormFeed, Options as PrinterOptions, Paper as SourcePaper};
 use tn5250::session::Target;
@@ -159,7 +191,7 @@ pub(crate) trait View {
 }
 
 /// The window drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkView {
     window: Window,
     menu: MenuBar,
@@ -199,7 +231,7 @@ pub(crate) const CONTEXT: [(&str, Cmd); 4] = [
     ("Delete", Cmd::Delete),
 ];
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(title: &str, w: i32, h: i32, tx: chan::Sender<Cmd>) -> FltkView {
     let mut window = Window::new(0, 0, w, h, None);
     window.set_label(title);
@@ -341,6 +373,7 @@ fn build_fltk(title: &str, w: i32, h: i32, tx: chan::Sender<Cmd>) -> FltkView {
     }
 }
 
+#[cfg(not(windows))]
 impl View for FltkView {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -759,7 +792,7 @@ impl PrinterWindow {
         // Wake the event loop when it is due, and each second for the
         // countdown.
         for s in 1..=wait.as_secs() {
-            app::add_timeout3(s as f64, |_| app::awake());
+            qsa_ui::rt::add_timeout(s as f64, qsa_ui::rt::awake);
         }
     }
 

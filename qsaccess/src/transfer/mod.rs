@@ -25,24 +25,36 @@ pub mod upload;
 mod upload_win;
 
 use qsa_ui::Owner;
+#[cfg(not(windows))]
 use std::cell::Cell as StdCell;
+#[cfg(not(windows))]
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use fltk::app;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::prelude::*;
+#[cfg(not(windows))]
 use fltk::window::Window;
 use qap_client::proto::Op;
 use qsa_config::System;
 use qsa_msg::{Message, id};
 use qsa_transfer::Progress;
-use qsa_ui::listtable::{Cell, ListTable};
-use qsa_ui::theme::{self, colors};
-use qsa_ui::{controls, msgdetails};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::listtable::Cell;
+#[cfg(not(windows))]
+use qsa_ui::listtable::ListTable;
+use qsa_ui::msgdetails;
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 
 use crate::app::Shared;
 use crate::qap::{self, Handle};
@@ -148,7 +160,7 @@ enum Msg<T, P> {
 }
 
 /// The FLTK progress dialog's widgets.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub struct ProgressDialog {
     pub window: Window,
     pub rows: Frame,
@@ -156,7 +168,7 @@ pub struct ProgressDialog {
 }
 
 /// The FLTK progress dialog for transfer `name`, not shown.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 pub fn progress_dialog(name: &str) -> ProgressDialog {
     let (w, h) = (380, 120);
     let mut window = Window::new(0, 0, w, h, None);
@@ -202,10 +214,10 @@ pub fn progress_view(name: &str, rows: &str) -> qsa_ui::goldens::View {
 }
 
 /// The FLTK progress dialog shown, Cancel (or closing it) setting `cancel`.
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkProgress(ProgressDialog);
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 impl FltkProgress {
     fn show(parent: Option<&dyn Owner>, name: &str, cancel: &Arc<AtomicBool>) -> FltkProgress {
         let mut d = progress_dialog(name);
@@ -265,11 +277,11 @@ pub fn with_progress_as<T: Send + 'static, P: Send + 'static>(
     std::thread::spawn(move || {
         let report = move |p: P| {
             let _ = ptx.send(Msg::Progress(p));
-            app::awake();
+            qsa_ui::rt::awake();
         };
         let r = work(&report, &flag);
         let _ = tx.send(Msg::Done(r));
-        app::awake();
+        qsa_ui::rt::awake();
     });
     #[cfg(windows)]
     #[allow(unused_mut)]
@@ -277,7 +289,7 @@ pub fn with_progress_as<T: Send + 'static, P: Send + 'static>(
     #[cfg(not(windows))]
     let mut d = FltkProgress::show(parent, name, &cancel);
     loop {
-        let _ = app::wait_for(0.05);
+        let _ = qsa_ui::rt::wait_for(0.05);
         loop {
             match rx.try_recv() {
                 Ok(Msg::Progress(p)) => {
@@ -322,7 +334,7 @@ pub fn pick_table(parent: Option<&dyn Owner>, h: &Handle, title: &str) -> Option
     pick_table_fltk(parent, h, title, schemas)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn pick_table_fltk(
     parent: Option<&dyn Owner>,
     h: &Handle,
@@ -403,7 +415,7 @@ fn pick_table_fltk(
     qsa_ui::propdialog::center_on(&mut win, parent);
     qsa_ui::propdialog::show_placed(&mut win);
     while win.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
     }
     if !chosen.get() {
         return None;

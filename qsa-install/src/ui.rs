@@ -7,25 +7,54 @@
 //! Finish), and the Uninstall and Repair dialogs.
 
 use qsa_ui::Owner;
-use qsa_ui::chan::{self, Emit};
+use qsa_ui::chan;
+#[cfg(not(windows))]
+use qsa_ui::chan::Emit;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 
-use fltk::app;
-use fltk::button::{Button, CheckButton, RadioRoundButton};
-use fltk::enums::{Align, FrameType};
+#[cfg(not(windows))]
+use fltk::button::Button;
+#[cfg(not(windows))]
+use fltk::button::CheckButton;
+#[cfg(not(windows))]
+use fltk::button::RadioRoundButton;
+#[cfg(not(windows))]
+use fltk::enums::Align;
+#[cfg(not(windows))]
+use fltk::enums::FrameType;
+#[cfg(not(windows))]
 use fltk::frame::Frame;
+#[cfg(not(windows))]
 use fltk::group::Group;
+#[cfg(not(windows))]
 use fltk::input::Input;
+#[cfg(not(windows))]
 use fltk::misc::Progress;
+#[cfg(not(windows))]
 use fltk::prelude::*;
-use fltk::text::{TextBuffer, TextDisplay};
+#[cfg(not(windows))]
+use fltk::text::TextBuffer;
+#[cfg(not(windows))]
+use fltk::text::TextDisplay;
+#[cfg(not(windows))]
 use fltk::window::Window;
-use qsa_ui::controls::{self, Switch};
-use qsa_ui::glyph::{self, Glyph, Size};
+#[cfg(not(windows))]
+use qsa_ui::controls;
+#[cfg(not(windows))]
+use qsa_ui::controls::Switch;
+#[cfg(not(windows))]
+use qsa_ui::glyph;
+use qsa_ui::glyph::Glyph;
+#[cfg(not(windows))]
+use qsa_ui::glyph::Size;
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
-use qsa_ui::theme::{self, colors};
+#[cfg(not(windows))]
+use qsa_ui::theme;
+#[cfg(not(windows))]
+use qsa_ui::theme::colors;
 use qsa_ui::{MessageBox, msgdetails};
 
 use crate::install::{self, Report};
@@ -191,7 +220,7 @@ pub(crate) trait WizardView {
 }
 
 /// The wizard drawn with FLTK (every platform but Windows).
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 struct FltkWizard {
     window: Window,
     title: Frame,
@@ -215,7 +244,7 @@ struct FltkWizard {
     launch: CheckButton,
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn build_fltk(t: &Texts, tx: chan::Sender<Act>) -> FltkWizard {
     let mut window = Window::new(0, 0, W, H, None);
     window.set_label(&t.title);
@@ -407,6 +436,7 @@ fn build_fltk(t: &Texts, tx: chan::Sender<Act>) -> FltkWizard {
     }
 }
 
+#[cfg(not(windows))]
 impl WizardView for FltkWizard {
     fn owner(&self) -> &dyn Owner {
         &self.window
@@ -517,7 +547,7 @@ impl WizardView for FltkWizard {
     }
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn text_box(x: i32, y: i32, w: i32, h: i32, text: &str) -> (TextDisplay, TextBuffer) {
     let mut buf = TextBuffer::default();
     buf.set_text(text);
@@ -532,7 +562,7 @@ fn text_box(x: i32, y: i32, w: i32, h: i32, text: &str) -> (TextDisplay, TextBuf
     (d, buf)
 }
 
-#[cfg_attr(windows, allow(dead_code))]
+#[cfg(not(windows))]
 fn para(x: i32, y: i32, w: i32, h: i32, text: &str) -> Frame {
     let mut f = controls::label(x, y, w, h, text);
     f.set_align(Align::Left | Align::Top | Align::Inside | Align::Wrap);
@@ -784,7 +814,7 @@ pub fn run_wizard(installer: &Path) -> i32 {
     let (wtx, wrx) = mpsc::channel::<FromWork>();
     let mut result = crate::exit::CANCELLED;
     while w.view.shown() {
-        app::wait();
+        qsa_ui::rt::wait();
         while let Ok(m) = wrx.try_recv() {
             match m {
                 FromWork::Progress(f, t) => w.set_progress(f, &t),
@@ -844,7 +874,7 @@ pub fn run_wizard(installer: &Path) -> i32 {
                     std::thread::spawn(move || {
                         let o = work(&installer, &opts, &wtx);
                         let _ = wtx.send(FromWork::Finished(o));
-                        app::awake();
+                        qsa_ui::rt::awake();
                     });
                 }
                 Act::Next if page < PAGE_READY && (page != 1 || w.view.choices().accepted) => {
@@ -873,7 +903,7 @@ pub fn run_wizard(installer: &Path) -> i32 {
 fn work(installer: &Path, opts: &Options, tx: &mpsc::Sender<FromWork>) -> Outcome {
     let send = |f: f32, t: &str| {
         let _ = tx.send(FromWork::Progress(f, t.to_owned()));
-        app::awake();
+        qsa_ui::rt::awake();
     };
     #[cfg(windows)]
     if opts.scope == Scope::Machine && !plan::is_admin() {
@@ -1045,7 +1075,7 @@ pub fn confirm_uninstall(dir: &Path, repair: bool) -> Option<bool> {
         center_on(&mut d.window, None);
         qsa_ui::propdialog::show_placed(&mut d.window);
         while d.window.shown() {
-            app::wait();
+            qsa_ui::rt::wait();
             match rx.recv() {
                 Some(true) => {
                     d.window.hide();

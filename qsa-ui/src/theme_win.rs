@@ -23,10 +23,16 @@ pub mod colors {
         }
     }
 
+    /// Text.
+    pub const TEXT: Color = Color(0x00, 0x00, 0x00);
+    /// Text that is not a value (an SQL null): grey.
+    pub const DISABLED_TEXT: Color = Color(0x8C, 0x8C, 0x8C);
     /// An error's text: red.
     pub const STATUS_ERROR: Color = Color(0xC0, 0x00, 0x00);
     /// Active, connected: green.
     pub const STATUS_ACTIVE: Color = Color(0x00, 0x80, 0x00);
+    /// Quartz Systems' green, for the About box's rule.
+    pub const QUARTZ_ACCENT: Color = Color(0x00, 0xD9, 0x92);
 }
 
 /// The bundled faces: Cascadia Mono, regular and bold.
