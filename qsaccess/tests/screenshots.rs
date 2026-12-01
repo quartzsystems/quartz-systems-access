@@ -24,7 +24,6 @@ use std::path::{Path, PathBuf};
 
 use std::process::ExitCode;
 
-use fltk::window::Window;
 use qsa_config::KeyMap;
 use qsa_config::settings::{ColorMap, ScreenSize};
 use qsa_config::system::CaCertificate;
@@ -293,7 +292,7 @@ fn printer_file(state: &Shared) -> qsa_config::qsp::PrinterFile {
 }
 
 /// The printer window, connected over TLS, with three jobs received.
-fn printer_session(state: &Shared) -> Window {
+fn printer_session(state: &Shared) -> View {
     use qsaccess::printer::spool::{JobRecord, JobStatus, Problem};
     use qsaccess::printer::window::{PrinterWindow, State};
     let p = PrinterWindow::build(state, printer_file(state), None);
@@ -344,9 +343,9 @@ fn printer_session(state: &Shared) -> Window {
             failed,
         ],
     );
-    let w = p.window.clone();
+    let v = p.view();
     std::mem::forget(p);
-    w
+    v
 }
 
 /// A system's message as the test system sends one.
@@ -1768,7 +1767,7 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         "start-5250-printer".to_owned(),
         qsaccess::printer::start::view(state, Some("sys1.example.net")),
     ));
-    out.push(("printer-session".to_owned(), printer_session(state).into()));
+    out.push(("printer-session".to_owned(), printer_session(state)));
     out.push((
         "printer-settings".to_owned(),
         qsaccess::printer::settings::view(&printer_file(state)),

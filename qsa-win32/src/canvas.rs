@@ -44,6 +44,11 @@ impl Colour {
     pub fn gray_text() -> Colour {
         Colour::system(COLOR_GRAYTEXT)
     }
+
+    /// The colour of a dialog's or a button's face.
+    pub fn face() -> Colour {
+        Colour::system(windows::Win32::Graphics::Gdi::COLOR_BTNFACE)
+    }
 }
 
 /// What a control that is drawn by its owner is painted on, in pixels
@@ -246,6 +251,24 @@ impl Canvas {
                 windows::Win32::Graphics::Gdi::TEXT_ALIGN_OPTIONS(align),
             );
             SelectObject(self.memory, before);
+        }
+    }
+
+    /// Draws image `index` of `images` with its top left corner at `x`,
+    /// `y`, blended over what is there.
+    pub fn image(&mut self, images: &crate::ImageList, index: usize, x: i32, y: i32) {
+        use windows::Win32::UI::Controls::{ILD_TRANSPARENT, ImageList_Draw};
+        // SAFETY: the memory context is this canvas's own; the list is
+        // valid while borrowed, and an index past its end draws nothing.
+        unsafe {
+            let _ = ImageList_Draw(
+                images.handle(),
+                index as i32,
+                self.memory,
+                x,
+                y,
+                ILD_TRANSPARENT,
+            );
         }
     }
 

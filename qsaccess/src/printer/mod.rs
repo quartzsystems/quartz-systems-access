@@ -16,6 +16,8 @@ pub mod settings;
 pub mod spool;
 pub mod start;
 pub mod window;
+#[cfg(windows)]
+mod window_win;
 pub mod worker;
 
 use qsa_ui::Owner;
@@ -23,7 +25,6 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use fltk::prelude::*;
 use qsa_config::FileError;
 use qsa_config::qsp::PrinterFile;
 use qsa_ui::msgdetails;
@@ -50,18 +51,14 @@ pub fn start(parent: &dyn qsa_ui::Owner, state: &Shared, system: Option<&str>) {
 fn show(p: &PrinterWindow, parent: Option<&dyn Owner>) {
     p.place(parent);
     let others = windows();
-    let mut w = p.window.clone();
     for _ in 0..others.len() {
-        let (x, y) = (w.x(), w.y());
-        if !others
-            .iter()
-            .any(|o| o.window.x() == x && o.window.y() == y)
-        {
+        let at = p.position();
+        if !others.iter().any(|o| o.position() == at) {
             break;
         }
-        w.resize(x + 24, y + 24, w.w(), w.h());
+        p.move_by(24, 24);
     }
-    qsa_ui::propdialog::show_placed(&mut w);
+    p.show();
 }
 
 /// Opens a printer window for the `.qsp` file at `path`, and connects if
@@ -103,13 +100,7 @@ pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn Owner>) -> boo
 
 /// The open printer windows, in the order they were opened.
 pub fn windows() -> Vec<Rc<PrinterWindow>> {
-    PRINTERS.with(|v| {
-        v.borrow()
-            .iter()
-            .filter(|p| p.window.shown())
-            .cloned()
-            .collect()
-    })
+    PRINTERS.with(|v| v.borrow().iter().filter(|p| p.shown()).cloned().collect())
 }
 
 /// Adds a window built elsewhere (tests) to the ones [`pump`] serves.
@@ -135,11 +126,11 @@ pub fn pump() {
 pub fn close_all() {
     for p in windows() {
         p.disconnect();
-        p.window.clone().hide();
+        p.hide();
     }
 }
 
 /// Whether any printer window is open.
 pub fn any_open() -> bool {
-    PRINTERS.with(|v| v.borrow().iter().any(|p| p.window.shown()))
+    PRINTERS.with(|v| v.borrow().iter().any(|p| p.shown()))
 }

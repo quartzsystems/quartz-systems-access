@@ -49,7 +49,7 @@ pub const W: i32 = 680;
 pub const H: i32 = 420;
 
 /// Height of the strip that shows the session's state.
-const INFO_H: i32 = 26;
+pub(crate) const INFO_H: i32 = 26;
 
 /// The first wait before connecting again, and the longest.
 pub const RETRY_FIRST: Duration = Duration::from_secs(5);
@@ -57,7 +57,7 @@ pub const RETRY_MAX: Duration = Duration::from_secs(300);
 
 /// What menus, toolbar and the list ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cmd {
+pub(crate) enum Cmd {
     Save,
     SaveAs,
     Settings,
@@ -132,9 +132,36 @@ struct St {
     spooler: Spooler,
 }
 
-/// One printer session window.
-pub struct PrinterWindow {
-    pub window: Window,
+/// What the logic asks of the window: its menus, the session's state,
+/// Received Output and the status bar.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self);
+    fn hide(&self);
+    fn set_title(&self, title: &str);
+    /// Where the window is and its size, in FLTK's units (the session
+    /// file's).
+    fn rect(&self) -> (i32, i32, i32, i32);
+    fn set_rect(&self, x: i32, y: i32, w: i32, h: i32);
+    fn centre_on(&self, parent: Option<&dyn Owner>);
+    /// The state strip: the system, the device, the state (in the error
+    /// colour when `error`), and the lock when `tls`.
+    fn set_info(&self, system: &str, device: &str, state: &str, error: bool, tls: bool);
+    /// Communication > Connect and Disconnect.
+    fn set_can(&self, connect: bool, disconnect: bool);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, kind: Status);
+    fn set_rows(&self, rows: Vec<Vec<Cell>>);
+    fn select(&self, row: Option<usize>);
+    fn selected(&self) -> Option<usize>;
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkView {
+    window: Window,
     menu: MenuBar,
     table: ListTable,
     status: StatusBar,
@@ -142,6 +169,274 @@ pub struct PrinterWindow {
     device_label: Frame,
     state_label: Frame,
     lock: Frame,
+}
+
+/// The toolbar: a glyph, a tip and a command; `None` a gap.
+pub(crate) const TOOLS: [Option<(Glyph, &str, Cmd)>; 6] = [
+    Some((Glyph::Connect, "Connect", Cmd::Connect)),
+    Some((Glyph::Disconnect, "Disconnect", Cmd::Disconnect)),
+    None,
+    Some((Glyph::Folder, "Open Output Folder", Cmd::OpenFolder)),
+    Some((Glyph::System, "Settings", Cmd::Settings)),
+    Some((Glyph::Printer, "Print Test Page", Cmd::TestPage)),
+];
+
+/// Received Output's columns and their widths, the last taking the rest.
+pub(crate) const COLUMNS: [(&str, i32); 6] = [
+    ("Time", 118),
+    ("Pages", 50),
+    ("Size", 70),
+    ("Target", 110),
+    ("Status", 130),
+    ("Output file", 0),
+];
+
+/// A row's menu, on a right-click.
+pub(crate) const CONTEXT: [(&str, Cmd); 4] = [
+    ("Open", Cmd::Open),
+    ("Show in Folder", Cmd::ShowInFolder),
+    ("Print Again", Cmd::PrintAgain),
+    ("Delete", Cmd::Delete),
+];
+
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(title: &str, w: i32, h: i32, tx: chan::Sender<Cmd>) -> FltkView {
+    let mut window = Window::new(0, 0, w, h, None);
+    window.set_label(title);
+    window.set_icon(Some(qsa_ui::glyph::app_icon()));
+    window.set_color(colors::FACE);
+    window.size_range(480, 300, 0, 0);
+
+    let mut menu = menu_bar(0, 0, w);
+    let mut add = |path: &str, sc: Shortcut, c: Cmd, flag: MenuFlag| {
+        menu.add_emit_to(path, sc, flag, tx, c);
+    };
+    let n = MenuFlag::Normal;
+    add("&File/&Save Session", Shortcut::Ctrl | 's', Cmd::Save, n);
+    add(
+        "&File/Save Session &As...",
+        Shortcut::None,
+        Cmd::SaveAs,
+        MenuFlag::MenuDivider,
+    );
+    add("&File/Se&ttings...", Shortcut::None, Cmd::Settings, n);
+    add(
+        "&File/Open Output &Folder",
+        Shortcut::None,
+        Cmd::OpenFolder,
+        n,
+    );
+    add(
+        "&File/Print &Test Page",
+        Shortcut::None,
+        Cmd::TestPage,
+        MenuFlag::MenuDivider,
+    );
+    add("&File/&Close", Shortcut::Alt | Key::F4, Cmd::Close, n);
+    add("&Edit/&Open Output", Shortcut::None, Cmd::Open, n);
+    add(
+        "&Edit/&Show in Folder",
+        Shortcut::None,
+        Cmd::ShowInFolder,
+        n,
+    );
+    add("&Edit/&Print Again", Shortcut::None, Cmd::PrintAgain, n);
+    add(
+        "&Edit/&Delete",
+        Shortcut::None | Key::Delete,
+        Cmd::Delete,
+        n,
+    );
+    add("&Communication/&Connect", Shortcut::None, Cmd::Connect, n);
+    add(
+        "&Communication/&Disconnect",
+        Shortcut::None,
+        Cmd::Disconnect,
+        n,
+    );
+    add(
+        "&Help/&Help Topics",
+        Shortcut::None | Key::F1,
+        Cmd::HelpTopics,
+        n,
+    );
+    add(
+        "&Help/&About QS\\/400 Access for Desktop...",
+        Shortcut::None,
+        Cmd::About,
+        n,
+    );
+
+    let mut tb = Toolbar::new(0, MENU_H, w);
+    for tool in TOOLS {
+        match tool {
+            Some((g, tip, c)) => {
+                tb.add(g, tip, move || tx.send(c));
+            }
+            None => tb.separator(),
+        }
+    }
+    tb.end();
+
+    // The session's state.
+    let y = MENU_H + Toolbar::HEIGHT;
+    let info = fltk::group::Group::new(0, y, w, INFO_H, None);
+    let label = |x: i32, w: i32| {
+        let mut f = Frame::new(x, y + 3, w, INFO_H - 6, None);
+        f.set_align(Align::Left | Align::Inside);
+        f.set_label_size(theme::UI_SIZE);
+        f
+    };
+    let system_label = label(8, 230);
+    let device_label = label(244, 160);
+    let state_label = label(410, w - 410 - 30);
+    let mut lock = Frame::new(w - 26, y + 5, 16, 16, None);
+    lock.set_image(Some(glyph::image(Glyph::Lock, Size::Small)));
+    lock.set_tooltip("The connection is encrypted with TLS");
+    lock.hide();
+    info.end();
+    info.resizable(&state_label);
+
+    let mut caption = Frame::new(8, y + INFO_H, 200, 18, "Received output");
+    caption.set_align(Align::Left | Align::Inside);
+    caption.set_label_size(theme::UI_SIZE);
+    let top = y + INFO_H + 18;
+    let fixed: i32 = COLUMNS.iter().map(|(_, w)| w).sum();
+    let columns: Vec<(&str, i32)> = COLUMNS
+        .iter()
+        .map(|(t, cw)| (*t, if *cw == 0 { w - 12 - fixed - 20 } else { *cw }))
+        .collect();
+    let mut table = ListTable::new(6, top, w - 12, h - top - StatusBar::HEIGHT - 4, &columns);
+    table.on_activate(move |row| {
+        if row.is_some() {
+            tx.send(Cmd::Open);
+        }
+    });
+    table.on_context(move |row| {
+        if row.is_none() {
+            return;
+        }
+        let labels: Vec<&str> = CONTEXT.iter().map(|(l, _)| *l).collect();
+        let menu = MenuItem::new(&labels);
+        if let Some(item) = menu.popup(app::event_x(), app::event_y()) {
+            let label = item.label().unwrap_or_default();
+            if let Some((_, c)) = CONTEXT.iter().find(|(l, _)| *l == label) {
+                tx.send(*c);
+            }
+        }
+    });
+    let status = StatusBar::new(0, h - StatusBar::HEIGHT, w);
+    window.resizable(table.table());
+    window.end();
+    window.set_callback(move |_| tx.send(Cmd::Close));
+    FltkView {
+        window,
+        menu,
+        table,
+        status,
+        system_label,
+        device_label,
+        state_label,
+        lock,
+    }
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        qsa_ui::propdialog::show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_title(&self, title: &str) {
+        self.window.clone().set_label(title);
+    }
+
+    fn rect(&self) -> (i32, i32, i32, i32) {
+        let w = &self.window;
+        (w.x(), w.y(), w.w(), w.h())
+    }
+
+    fn set_rect(&self, x: i32, y: i32, w: i32, h: i32) {
+        self.window.clone().resize(x, y, w, h);
+    }
+
+    fn centre_on(&self, parent: Option<&dyn Owner>) {
+        qsa_ui::propdialog::center_on(&mut self.window.clone(), parent);
+    }
+
+    fn set_info(&self, system: &str, device: &str, state: &str, error: bool, tls: bool) {
+        self.system_label.clone().set_label(system);
+        self.device_label.clone().set_label(device);
+        let mut l = self.state_label.clone();
+        l.set_label(state);
+        l.set_label_color(if error {
+            colors::STATUS_ERROR
+        } else {
+            colors::TEXT
+        });
+        let mut lock = self.lock.clone();
+        if tls {
+            lock.show();
+        } else {
+            lock.hide();
+        }
+        self.window.clone().redraw();
+    }
+
+    fn set_can(&self, connect: bool, disconnect: bool) {
+        for (path, on) in [
+            ("&Communication/&Connect", connect),
+            ("&Communication/&Disconnect", disconnect),
+        ] {
+            if let Some(mut item) = self.menu.find_item(path) {
+                if on {
+                    item.activate();
+                } else {
+                    item.deactivate();
+                }
+            }
+        }
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, kind: Status) {
+        self.status.clone().set_status(text, kind);
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<Cell>>) {
+        self.table.clone().set_rows(rows);
+    }
+
+    fn select(&self, row: Option<usize>) {
+        self.table.clone().select(row);
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.table.selected()
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+}
+
+/// One printer session window.
+pub struct PrinterWindow {
+    view: Box<dyn View>,
     rx: chan::Receiver<Cmd>,
     state: Shared,
     st: RefCell<St>,
@@ -220,162 +515,14 @@ impl PrinterWindow {
             .session
             .window
             .map_or((W, H), |g| (g.w.max(480), g.h.max(300)));
-        let mut window = Window::new(0, 0, w, h, None);
-        window.set_label(&window_title(&doc, file.as_deref()));
-        window.set_icon(Some(qsa_ui::glyph::app_icon()));
-        window.set_color(colors::FACE);
-        window.size_range(480, 300, 0, 0);
-
-        let mut menu = menu_bar(0, 0, w);
-        let mut add = |path: &str, sc: Shortcut, c: Cmd, flag: MenuFlag| {
-            menu.add_emit_to(path, sc, flag, tx, c);
-        };
-        let n = MenuFlag::Normal;
-        add("&File/&Save Session", Shortcut::Ctrl | 's', Cmd::Save, n);
-        add(
-            "&File/Save Session &As...",
-            Shortcut::None,
-            Cmd::SaveAs,
-            MenuFlag::MenuDivider,
-        );
-        add("&File/Se&ttings...", Shortcut::None, Cmd::Settings, n);
-        add(
-            "&File/Open Output &Folder",
-            Shortcut::None,
-            Cmd::OpenFolder,
-            n,
-        );
-        add(
-            "&File/Print &Test Page",
-            Shortcut::None,
-            Cmd::TestPage,
-            MenuFlag::MenuDivider,
-        );
-        add("&File/&Close", Shortcut::Alt | Key::F4, Cmd::Close, n);
-        add("&Edit/&Open Output", Shortcut::None, Cmd::Open, n);
-        add(
-            "&Edit/&Show in Folder",
-            Shortcut::None,
-            Cmd::ShowInFolder,
-            n,
-        );
-        add("&Edit/&Print Again", Shortcut::None, Cmd::PrintAgain, n);
-        add(
-            "&Edit/&Delete",
-            Shortcut::None | Key::Delete,
-            Cmd::Delete,
-            n,
-        );
-        add("&Communication/&Connect", Shortcut::None, Cmd::Connect, n);
-        add(
-            "&Communication/&Disconnect",
-            Shortcut::None,
-            Cmd::Disconnect,
-            n,
-        );
-        add(
-            "&Help/&Help Topics",
-            Shortcut::None | Key::F1,
-            Cmd::HelpTopics,
-            n,
-        );
-        add(
-            "&Help/&About QS\\/400 Access for Desktop...",
-            Shortcut::None,
-            Cmd::About,
-            n,
-        );
-
-        let mut tb = Toolbar::new(0, MENU_H, w);
-        for (g, tip, c) in [
-            (Glyph::Connect, "Connect", Cmd::Connect),
-            (Glyph::Disconnect, "Disconnect", Cmd::Disconnect),
-        ] {
-            tb.add(g, tip, move || tx.send(c));
-        }
-        tb.separator();
-        for (g, tip, c) in [
-            (Glyph::Folder, "Open Output Folder", Cmd::OpenFolder),
-            (Glyph::System, "Settings", Cmd::Settings),
-            (Glyph::Printer, "Print Test Page", Cmd::TestPage),
-        ] {
-            tb.add(g, tip, move || tx.send(c));
-        }
-        tb.end();
-
-        // The session's state.
-        let y = MENU_H + Toolbar::HEIGHT;
-        let info = fltk::group::Group::new(0, y, w, INFO_H, None);
-        let label = |x: i32, w: i32| {
-            let mut f = Frame::new(x, y + 3, w, INFO_H - 6, None);
-            f.set_align(Align::Left | Align::Inside);
-            f.set_label_size(theme::UI_SIZE);
-            f
-        };
-        let system_label = label(8, 230);
-        let device_label = label(244, 160);
-        let state_label = label(410, w - 410 - 30);
-        let mut lock = Frame::new(w - 26, y + 5, 16, 16, None);
-        lock.set_image(Some(glyph::image(Glyph::Lock, Size::Small)));
-        lock.set_tooltip("The connection is encrypted with TLS");
-        lock.hide();
-        info.end();
-        info.resizable(&state_label);
-
-        let mut caption = Frame::new(8, y + INFO_H, 200, 18, "Received output");
-        caption.set_align(Align::Left | Align::Inside);
-        caption.set_label_size(theme::UI_SIZE);
-        let top = y + INFO_H + 18;
-        let mut table = ListTable::new(
-            6,
-            top,
-            w - 12,
-            h - top - StatusBar::HEIGHT - 4,
-            &[
-                ("Time", 118),
-                ("Pages", 50),
-                ("Size", 70),
-                ("Target", 110),
-                ("Status", 130),
-                ("Output file", w - 12 - 118 - 50 - 70 - 110 - 130 - 20),
-            ],
-        );
-        table.on_activate(move |row| {
-            if row.is_some() {
-                tx.send(Cmd::Open);
-            }
-        });
-        table.on_context(move |row| {
-            if row.is_none() {
-                return;
-            }
-            let menu = MenuItem::new(&["Open", "Show in Folder", "Print Again", "Delete"]);
-            if let Some(item) = menu.popup(app::event_x(), app::event_y()) {
-                let c = match item.label().as_deref() {
-                    Some("Open") => Cmd::Open,
-                    Some("Show in Folder") => Cmd::ShowInFolder,
-                    Some("Print Again") => Cmd::PrintAgain,
-                    Some("Delete") => Cmd::Delete,
-                    _ => return,
-                };
-                tx.send(c);
-            }
-        });
-        let status = StatusBar::new(0, h - StatusBar::HEIGHT, w);
-        window.resizable(table.table());
-        window.end();
-        window.set_callback(move |_| tx.send(Cmd::Close));
-
+        let title = window_title(&doc, file.as_deref());
+        #[cfg(windows)]
+        let view = super::window_win::build(&title, w, h, tx);
+        #[cfg(not(windows))]
+        let view: Box<dyn View> = Box::new(build_fltk(&title, w, h, tx));
         let spooler = Spooler::new(spool::Output::from_file(&doc));
         let pw = Rc::new(PrinterWindow {
-            window,
-            menu,
-            table,
-            status,
-            system_label,
-            device_label,
-            state_label,
-            lock,
+            view,
             rx,
             state: state.clone(),
             st: RefCell::new(St {
@@ -398,8 +545,39 @@ impl PrinterWindow {
 
     /// Centres the window on `parent`, or on the main screen.
     pub fn place(&self, parent: Option<&dyn Owner>) {
-        let mut w = self.window.clone();
-        qsa_ui::propdialog::center_on(&mut w, parent);
+        self.view.centre_on(parent);
+    }
+
+    /// Shows the window and raises it.
+    pub fn show(&self) {
+        self.view.show();
+    }
+
+    /// Hides the window.
+    pub fn hide(&self) {
+        self.view.hide();
+    }
+
+    /// Whether the window is open.
+    pub fn shown(&self) -> bool {
+        self.view.shown()
+    }
+
+    /// Where the window is, in FLTK's units.
+    pub fn position(&self) -> (i32, i32) {
+        let (x, y, _, _) = self.view.rect();
+        (x, y)
+    }
+
+    /// Moves the window by `dx`, `dy`.
+    pub fn move_by(&self, dx: i32, dy: i32) {
+        let (x, y, w, h) = self.view.rect();
+        self.view.set_rect(x + dx, y + dy, w, h);
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
     }
 
     pub fn auto_connect(&self) -> bool {
@@ -445,11 +623,6 @@ impl PrinterWindow {
     fn refresh(&self) {
         let st = self.st.borrow();
         let doc = &st.doc;
-        let mut s = self.system_label.clone();
-        s.set_label(&format!("System: {}", doc.system.name));
-        let mut d = self.device_label.clone();
-        d.set_label(&format!("Device: {}", doc.printer.device_name));
-        let mut l = self.state_label.clone();
         let text = match (st.state, st.retry_at) {
             (State::Reconnecting, Some(at)) => format!(
                 "State: Reconnecting in {} s",
@@ -459,54 +632,32 @@ impl PrinterWindow {
             ),
             (s, _) => format!("State: {}", s.text()),
         };
-        l.set_label(&text);
-        l.set_label_color(match st.state.status() {
-            Status::Error => colors::STATUS_ERROR,
-            _ => colors::TEXT,
-        });
-        let mut lock = self.lock.clone();
         let tls = matches!(st.security, Security::Tls { .. })
             && matches!(
                 st.state,
                 State::Ready | State::Receiving | State::Printing | State::Error
             );
-        if tls {
-            lock.show();
-        } else {
-            lock.hide();
-        }
-        let mut bar = self.status.clone();
-        bar.set_status(
+        self.view.set_info(
+            &format!("System: {}", doc.system.name),
+            &format!("Device: {}", doc.printer.device_name),
+            &text,
+            st.state.status() == Status::Error,
+            tls,
+        );
+        self.view.set_status(
             &format!("{}: {}", doc.printer.device_name, st.state.text()),
             st.state.status(),
         );
         let connected = st.worker.is_some();
-        let menu = self.menu.clone();
-        for (path, on) in [
-            ("&Communication/&Connect", !connected),
-            (
-                "&Communication/&Disconnect",
-                connected || st.retry_at.is_some(),
-            ),
-        ] {
-            if let Some(mut item) = menu.find_item(path) {
-                if on {
-                    item.activate();
-                } else {
-                    item.deactivate();
-                }
-            }
-        }
-        drop(st);
-        self.window.clone().redraw();
+        self.view
+            .set_can(!connected, connected || st.retry_at.is_some());
     }
 
     fn report(&self, m: &Message, modal: bool) {
         crate::log!("{m}");
-        let mut bar = self.status.clone();
-        bar.set_message(&m.to_string());
+        self.view.set_message(&m.to_string());
         if modal {
-            msgdetails::show_message(Some(&self.window), m);
+            msgdetails::show_message(Some(self.view.owner()), m);
         }
     }
 
@@ -630,19 +781,19 @@ impl PrinterWindow {
         }
         self.st.borrow_mut().jobs.push(r);
         self.fill_table();
-        let n = self.table.len();
+        let n = self.st.borrow().jobs.len();
         if n > 0 {
-            self.table.clone().select(Some(n - 1));
+            self.view.select(Some(n - 1));
         }
     }
 
     fn fill_table(&self) {
         let rows: Vec<Vec<Cell>> = self.st.borrow().jobs.iter().map(row).collect();
-        self.table.clone().set_rows(rows);
+        self.view.set_rows(rows);
     }
 
     fn selected_job(&self) -> Option<(usize, JobRecord)> {
-        let i = self.table.selected()?;
+        let i = self.view.selected()?;
         self.st.borrow().jobs.get(i).cloned().map(|r| (i, r))
     }
 
@@ -668,7 +819,7 @@ impl PrinterWindow {
             Some(false) => self.refresh(),
             None => {}
         }
-        self.window.shown()
+        self.view.shown()
     }
 
     fn command(&self, c: Cmd) {
@@ -686,7 +837,7 @@ impl PrinterWindow {
             Cmd::TestPage => self.test_page(),
             Cmd::Close => {
                 self.disconnect();
-                self.window.clone().hide();
+                self.view.hide();
             }
             Cmd::Open => {
                 if let Some((_, r)) = self.selected_job()
@@ -715,7 +866,7 @@ impl PrinterWindow {
                 self.disconnect();
                 self.report(&qsa_msg::message(id::DISCONNECTED, &[&system]), false);
             }
-            Cmd::About => crate::about::show(Some(&self.window)),
+            Cmd::About => crate::about::show(Some(self.view.owner())),
             Cmd::HelpTopics => crate::help::show(crate::help::topic::PRINTER_5250),
         }
     }
@@ -800,7 +951,7 @@ impl PrinterWindow {
                 &format!("Delete the output of this job?\n\n{}", names.join("\n")),
             )
             .buttons(&["Delete", "Cancel"], 1, 1)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
             if choice != 0 {
                 return;
             }
@@ -818,7 +969,7 @@ impl PrinterWindow {
 
     fn settings(&self) {
         let doc = self.st.borrow().doc.clone();
-        let Some(new) = super::settings::run(Some(&self.window), &doc) else {
+        let Some(new) = super::settings::run(Some(self.view.owner()), &doc) else {
             return;
         };
         let reconnect = new.printer.device_name != doc.printer.device_name
@@ -841,9 +992,9 @@ impl PrinterWindow {
             let st = self.st.borrow();
             window_title(&st.doc, st.file.as_deref())
         };
-        self.window.clone().set_label(&title);
+        self.view.set_title(&title);
         if reconnect && self.st.borrow().worker.is_some() {
-            self.status.clone().set_message(
+            self.view.set_message(
                 "The device and message queue take effect when the session connects again.",
             );
         }
@@ -853,12 +1004,8 @@ impl PrinterWindow {
     fn save(&self, ask: bool) {
         let (doc, file) = {
             let mut st = self.st.borrow_mut();
-            st.doc.session.window = Some(Geometry {
-                x: self.window.x(),
-                y: self.window.y(),
-                w: self.window.w(),
-                h: self.window.h(),
-            });
+            let (x, y, w, h) = self.view.rect();
+            st.doc.session.window = Some(Geometry { x, y, w, h });
             (st.doc.clone(), st.file.clone())
         };
         let path = match file {
@@ -890,9 +1037,7 @@ impl PrinterWindow {
                     let mut app_state = self.state.borrow_mut();
                     app_state.note_recent(&path);
                 }
-                self.window
-                    .clone()
-                    .set_label(&window_title(&doc, Some(&path)));
+                self.view.set_title(&window_title(&doc, Some(&path)));
                 self.report(
                     &qsa_msg::message(id::SESSION_SAVED, &[&path.display().to_string()]),
                     false,
@@ -1069,7 +1214,7 @@ impl PrinterWindow {
                 info,
             })) => {
                 if trust::ask_and_trust(
-                    Some(&self.window),
+                    Some(self.view.owner()),
                     &self.state,
                     system,
                     &reason,

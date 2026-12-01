@@ -337,7 +337,9 @@ Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `help-contents`, `help-search`, `help-topic-table`,
-  `session`, `session-keypad`: windows of the common controls.
+  `session`, `session-keypad`, `printer-session`: windows of the common
+  controls. `message-arrived` and `transfer-download-output`: their rich edit
+  panes show as under the pointer since the Help port.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
