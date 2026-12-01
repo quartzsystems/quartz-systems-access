@@ -127,9 +127,25 @@ pub fn to_rgb(image: &qsa_win32::Image) -> Rgb {
     }
 }
 
+/// Runs `f` with the pointer at the top left corner of the main monitor,
+/// where no window that is captured is, and puts it back after: a control
+/// under the pointer shows it (an edit's border darkens, a row lights up),
+/// and where the pointer happens to be must not change a golden.
+fn pointer_away<T>(f: impl FnOnce() -> T) -> T {
+    let was = qsa_win32::pointer();
+    qsa_win32::move_pointer(0, 0);
+    let r = f();
+    qsa_win32::move_pointer(was.0, was.1);
+    r
+}
+
 /// Shows `dialog` (a task dialog), waits until it has drawn, captures it
 /// and closes it with `close`, for a golden.
 pub fn capture_task_dialog(dialog: &qsa_win32::TaskDialog, close: u16) -> Rgb {
+    pointer_away(|| capture_task_dialog_here(dialog, close))
+}
+
+fn capture_task_dialog_here(dialog: &qsa_win32::TaskDialog, close: u16) -> Rgb {
     let mut picture = None;
     qsa_win32::task_dialog_watched(None, dialog, &mut |window, shown_ms| {
         // The timer ticks about five times a second; the second tick is
@@ -192,6 +208,13 @@ impl qsa_win32::Handler for Capturing {
 /// Shows `template` with `handler` as a modal dialog, captures it once it
 /// has drawn, and closes it, for a golden.
 pub fn capture_modal(
+    template: &qsa_win32::DialogTemplate,
+    handler: std::rc::Rc<dyn qsa_win32::Handler>,
+) -> Rgb {
+    pointer_away(|| capture_modal_here(template, handler))
+}
+
+fn capture_modal_here(
     template: &qsa_win32::DialogTemplate,
     handler: std::rc::Rc<dyn qsa_win32::Handler>,
 ) -> Rgb {
@@ -262,7 +285,11 @@ impl qsa_win32::Handler for CapturingPage {
 
 /// Shows a property sheet open on page `start`, captures it once it has
 /// drawn and cancels it, for a golden.
-pub fn capture_sheet(title: &str, mut pages: Vec<Page>, start: usize) -> Rgb {
+pub fn capture_sheet(title: &str, pages: Vec<Page>, start: usize) -> Rgb {
+    pointer_away(|| capture_sheet_here(title, pages, start))
+}
+
+fn capture_sheet_here(title: &str, mut pages: Vec<Page>, start: usize) -> Rgb {
     let picture = std::rc::Rc::new(std::cell::RefCell::new(None));
     if let Some(p) = pages.get_mut(start) {
         p.2 = std::rc::Rc::new(CapturingPage {
@@ -309,16 +336,18 @@ pub fn centre(w: qsa_win32::Hwnd, parent: Option<&dyn Owner>) {
 /// let draw, captured with its frame and hidden again.
 pub fn window_view(w: qsa_win32::Hwnd) -> crate::goldens::View {
     crate::goldens::View::image(move || {
-        w.set_visible(true);
-        for _ in 0..10 {
-            let _ = app::wait_for(0.03);
-        }
-        let picture = qsa_win32::capture(w);
-        w.set_visible(false);
-        picture.map(|p| to_rgb(&p)).unwrap_or(Rgb {
-            w: 1,
-            h: 1,
-            px: vec![0, 0, 0],
+        pointer_away(|| {
+            w.set_visible(true);
+            for _ in 0..10 {
+                let _ = app::wait_for(0.03);
+            }
+            let picture = qsa_win32::capture(w);
+            w.set_visible(false);
+            picture.map(|p| to_rgb(&p)).unwrap_or(Rgb {
+                w: 1,
+                h: 1,
+                px: vec![0, 0, 0],
+            })
         })
     })
 }
