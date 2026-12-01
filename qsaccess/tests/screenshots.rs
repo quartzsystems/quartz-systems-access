@@ -1463,31 +1463,16 @@ fn ifs_views() -> Vec<(String, View)> {
     })
     .view();
     vec![
-        ("ifs-home".to_owned(), home_view.w.window.clone().into()),
-        ("ifs-large-folder".to_owned(), large.w.window.clone().into()),
-        (
-            "ifs-unauthorized".to_owned(),
-            private.w.window.clone().into(),
-        ),
-        ("ifs-broken-link".to_owned(), broken.w.window.clone().into()),
+        ("ifs-home".to_owned(), home_view.into_view()),
+        ("ifs-large-folder".to_owned(), large.into_view()),
+        ("ifs-unauthorized".to_owned(), private.into_view()),
+        ("ifs-broken-link".to_owned(), broken.into_view()),
         ("ifs-delete-files".to_owned(), confirm(&files)),
         ("ifs-delete-folder".to_owned(), confirm(&folder)),
-        (
-            "ifs-transfers-running".to_owned(),
-            running.w.window.clone().into(),
-        ),
-        (
-            "ifs-transfers-failed".to_owned(),
-            failed.w.window.clone().into(),
-        ),
-        (
-            "ifs-transfers-finished".to_owned(),
-            finished.w.window.clone().into(),
-        ),
-        (
-            "ifs-transfer-options".to_owned(),
-            options.window.clone().into(),
-        ),
+        ("ifs-transfers-running".to_owned(), running.into_view()),
+        ("ifs-transfers-failed".to_owned(), failed.into_view()),
+        ("ifs-transfers-finished".to_owned(), finished.into_view()),
+        ("ifs-transfer-options".to_owned(), options.view()),
         ("ifs-existing-file".to_owned(), exists),
     ]
 }

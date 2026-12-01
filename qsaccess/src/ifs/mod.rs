@@ -27,6 +27,10 @@
 //! - The system's messages are shown as it sent them; a folder the profile
 //!   may not read shows its message in the list.
 //! - Before QAP version 5 the window does not open: `QAD5001`.
+//!
+//! What the window does is [`Ifs`]'s on every platform; what shows it is a
+//! [`View`], its tree's items named by key: on Windows a window of the
+//! common controls (`window_win`), elsewhere FLTK's ([`FltkView`]).
 
 pub mod editor;
 #[cfg(windows)]
@@ -36,6 +40,10 @@ pub mod props;
 #[cfg(windows)]
 mod props_win;
 pub mod queue;
+#[cfg(windows)]
+mod queue_win;
+#[cfg(windows)]
+mod window_win;
 
 use qsa_ui::Owner;
 use std::cell::{Cell, RefCell};
@@ -47,7 +55,7 @@ use fltk::app;
 use fltk::enums::{Align, CallbackTrigger, Key, Shortcut};
 use fltk::frame::Frame;
 use fltk::input::Input;
-use fltk::menu::{MenuBar, MenuFlag, MenuItem};
+use fltk::menu::{MenuFlag, MenuItem};
 use fltk::prelude::*;
 use fltk::tree::{Tree, TreeItem, TreeReason, TreeSelect};
 use fltk::window::Window;
@@ -111,22 +119,286 @@ pub enum Act {
     Close,
 }
 
-/// The window's widgets.
-pub struct Widgets {
-    pub window: Window,
-    pub menu: MenuBar,
-    pub path: Input,
-    pub pattern: Input,
-    pub tree: Tree,
-    pub list: ListTable,
+/// What happened in the tree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TreeEvent {
+    Opened,
+    Selected,
+}
+
+/// What the logic asks of the window. The tree's items are named by key: a
+/// top folder's is its path as a [`part`], another's its parent's, a `/`
+/// and its name as a part.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self, parent: Option<&dyn Owner>);
+    fn hide(&self);
+    /// The wait cursor while a call is under way.
+    fn set_wait(&self, on: bool);
+    fn path(&self) -> String;
+    fn set_path(&self, text: &str);
+    fn pattern(&self) -> String;
+    /// Adds the item `key` labelled `label` at the end of `parent`'s, or of
+    /// the top level's.
+    fn tree_add(&self, parent: Option<&str>, key: &str, label: &str);
+    fn tree_clear_children(&self, key: &str);
+    /// Closes an item, without telling the logic.
+    fn tree_close(&self, key: &str);
+    fn tree_first_child_label(&self, key: &str) -> Option<String>;
+    /// What happened in the tree, for [`Act::Tree`].
+    fn tree_event(&self) -> Option<(TreeEvent, String)>;
+    /// The list's rows, each row's icon, and the column sorted on.
+    fn set_rows(
+        &self,
+        rows: Vec<Vec<qsa_ui::listtable::Cell>>,
+        icons: Vec<Glyph>,
+        sort: (usize, bool),
+    );
+    fn selected_rows(&self) -> Vec<usize>;
+    fn select_rows(&self, rows: &[usize]);
+    fn len(&self) -> usize;
+    /// Whether the list shows rows within `n` of the last.
+    fn near_end(&self, n: usize) -> bool;
+    fn top_row(&self) -> usize;
+    fn set_top_row(&self, row: usize);
+    /// A folder's refusal in the list area, the list empty.
+    fn show_note(&self, text: &str);
+    fn hide_note(&self);
+    fn set_nav(&self, back: bool, forward: bool);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, status: Status);
+    fn queue_shown(&self) -> bool;
+    /// Shows or hides the transfer queue under the list.
+    fn show_queue(&self, on: bool);
+    /// The paths dropped on the window since last asked.
+    fn take_dropped(&self) -> Vec<PathBuf>;
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkView {
+    window: Window,
+    path: Input,
+    pattern: Input,
+    tree: Tree,
+    list: ListTable,
     /// A folder's refusal, shown in the list area.
-    pub note: Frame,
-    pub status: StatusBar,
-    pub queue: queue::Queue,
+    note: Frame,
+    status: StatusBar,
+    queue: fltk::group::Group,
     back: fltk::button::Button,
     forward: fltk::button::Button,
     /// Paths dropped on the list, until taken.
     dropped: Rc<RefCell<Vec<PathBuf>>>,
+    /// The tree's items' paths in FLTK's tree, by key.
+    keys: RefCell<HashMap<String, String>>,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkView {
+    fn item(&self, key: &str) -> Option<TreeItem> {
+        let path = self.keys.borrow().get(key).cloned()?;
+        self.tree.find_item(&path)
+    }
+}
+
+impl View for FltkView {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self, parent: Option<&dyn Owner>) {
+        let mut win = self.window.clone();
+        qsa_ui::propdialog::center_on(&mut win, parent);
+        qsa_ui::propdialog::show_placed(&mut win);
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_wait(&self, on: bool) {
+        self.window.clone().set_cursor(if on {
+            fltk::enums::Cursor::Wait
+        } else {
+            fltk::enums::Cursor::Default
+        });
+    }
+
+    fn path(&self) -> String {
+        self.path.value()
+    }
+
+    fn set_path(&self, text: &str) {
+        self.path.clone().set_value(text);
+    }
+
+    fn pattern(&self) -> String {
+        self.pattern.value()
+    }
+
+    fn tree_add(&self, parent: Option<&str>, key: &str, label: &str) {
+        let mut tree = self.tree.clone();
+        let at = match parent {
+            Some(p) => match self.keys.borrow().get(p) {
+                Some(pp) => format!("{pp}/{}", part(label)),
+                None => return,
+            },
+            None => part(label),
+        };
+        if let Some(item) = tree.add(&at) {
+            let path = tree.item_pathname(&item).unwrap_or(at);
+            self.keys.borrow_mut().insert(key.to_owned(), path);
+        }
+    }
+
+    fn tree_clear_children(&self, key: &str) {
+        if let Some(item) = self.item(key) {
+            self.tree.clone().clear_children(&item);
+            let prefix = format!("{key}/");
+            self.keys
+                .borrow_mut()
+                .retain(|k, _| !k.starts_with(&prefix));
+        }
+        self.tree.clone().redraw();
+    }
+
+    fn tree_close(&self, key: &str) {
+        if let Some(mut item) = self.item(key) {
+            item.close();
+        }
+    }
+
+    fn tree_first_child_label(&self, key: &str) -> Option<String> {
+        self.item(key)?.child(0)?.label()
+    }
+
+    fn tree_event(&self) -> Option<(TreeEvent, String)> {
+        let item = self.tree.callback_item()?;
+        let path = self.tree.item_pathname(&item).ok()?;
+        let key = self
+            .keys
+            .borrow()
+            .iter()
+            .find(|(_, v)| **v == path)
+            .map(|(k, _)| k.clone())?;
+        let e = match self.tree.callback_reason() {
+            TreeReason::Opened => TreeEvent::Opened,
+            TreeReason::Selected => TreeEvent::Selected,
+            _ => return None,
+        };
+        Some((e, key))
+    }
+
+    fn set_rows(
+        &self,
+        rows: Vec<Vec<qsa_ui::listtable::Cell>>,
+        icons: Vec<Glyph>,
+        sort: (usize, bool),
+    ) {
+        let mut list = self.list.clone();
+        list.set_rows(rows);
+        list.set_icons(icons.into_iter().map(Some).collect());
+        list.set_sort(Some(sort));
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.list.selected_rows()
+    }
+
+    fn select_rows(&self, rows: &[usize]) {
+        self.list.clone().select_rows(rows);
+    }
+
+    fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    fn near_end(&self, n: usize) -> bool {
+        self.list.near_end(n)
+    }
+
+    fn top_row(&self) -> usize {
+        usize::try_from(self.list.table().top_row()).unwrap_or(0)
+    }
+
+    fn set_top_row(&self, row: usize) {
+        self.list.table().clone().set_top_row(row as i32);
+    }
+
+    fn show_note(&self, text: &str) {
+        self.list.clone().set_rows(Vec::new());
+        let mut n = self.note.clone();
+        n.set_label(text);
+        n.show();
+        n.redraw();
+    }
+
+    fn hide_note(&self) {
+        self.note.clone().hide();
+    }
+
+    fn set_nav(&self, back: bool, forward: bool) {
+        for (b, on) in [(&self.back, back), (&self.forward, forward)] {
+            let mut b = b.clone();
+            if on {
+                b.activate();
+            } else {
+                b.deactivate();
+            }
+        }
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, status: Status) {
+        self.status.clone().set_status(text, status);
+    }
+
+    fn queue_shown(&self) -> bool {
+        self.queue.visible()
+    }
+
+    fn show_queue(&self, on: bool) {
+        let mut g = self.queue.clone();
+        if on == g.visible() {
+            return;
+        }
+        let t = self.list.table();
+        let (x, y, w) = (t.x(), t.y(), t.w());
+        let bottom = self.window.h() - StatusBar::HEIGHT - 6;
+        let list_h = if on {
+            bottom - y - queue::PANEL_H - 6
+        } else {
+            bottom - y
+        };
+        self.list.table().clone().resize(x, y, w, list_h);
+        let mut n = self.note.clone();
+        n.resize(n.x(), n.y(), n.w(), list_h - ListTable::HEADER_H - 2);
+        g.resize(x, bottom - queue::PANEL_H, w, queue::PANEL_H);
+        if on {
+            g.show();
+        } else {
+            g.hide();
+        }
+        self.window.clone().redraw();
+    }
+
+    fn take_dropped(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.dropped.borrow_mut())
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
 }
 
 /// A label as a tree path part: its `/` and `\` kept.
@@ -149,8 +421,10 @@ const CONTEXT: [(&str, Act); 11] = [
     ("Properties", Act::Properties),
 ];
 
-fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
-    let (tx, rx) = chan::channel::<Act>();
+/// The FLTK window for `system`; its controls send `tx` their actions. The
+/// window, and its transfer queue's list.
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(system: &str, tx: chan::Sender<Act>) -> (FltkView, queue::FltkList) {
     let mut window = Window::new(0, 0, W, H, None);
     crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
     window.set_label(&format!("{FUNCTION} - {system}"));
@@ -291,58 +565,46 @@ fn build_widgets(system: &str) -> (Widgets, chan::Receiver<Act>) {
             tx.send(Act::Dropped);
         });
     }
-    let queue = queue::Queue::new(lx, ty + th - queue::PANEL_H, W - lx - m, move |a| {
-        tx.send(Act::Queue(a));
-    });
-    queue.group.clone().hide();
+    let (mut queue, queue_list) =
+        queue::fltk_panel(lx, ty + th - queue::PANEL_H, W - lx - m, move |a| {
+            tx.send(Act::Queue(a));
+        });
+    queue.hide();
     let status = StatusBar::new(0, H - StatusBar::HEIGHT, W);
     window.resizable(list.table());
     window.end();
     window.set_callback(move |_| tx.send(Act::Close));
-    let w = Widgets {
-        window,
-        menu,
-        path,
-        pattern,
-        tree,
-        list,
-        note,
-        status,
-        queue,
-        back,
-        forward,
-        dropped,
-    };
-    (w, rx)
+    let _ = menu;
+    (
+        FltkView {
+            window,
+            path,
+            pattern,
+            tree,
+            list,
+            note,
+            status,
+            queue,
+            back,
+            forward,
+            dropped,
+            keys: RefCell::new(HashMap::new()),
+        },
+        queue::FltkList(queue_list),
+    )
 }
 
-impl Widgets {
-    /// Shows or hides the transfer queue under the list, the list taking
-    /// the room it leaves.
-    fn show_queue(&self, on: bool) {
-        let mut g = self.queue.group.clone();
-        if on == g.visible() {
-            return;
-        }
-        let t = self.list.table();
-        let (x, y, w) = (t.x(), t.y(), t.w());
-        let bottom = self.window.h() - StatusBar::HEIGHT - 6;
-        let list_h = if on {
-            bottom - y - queue::PANEL_H - 6
-        } else {
-            bottom - y
-        };
-        self.list.table().clone().resize(x, y, w, list_h);
-        let mut n = self.note.clone();
-        n.resize(n.x(), n.y(), n.w(), list_h - ListTable::HEADER_H - 2);
-        g.resize(x, bottom - queue::PANEL_H, w, queue::PANEL_H);
-        if on {
-            g.show();
-        } else {
-            g.hide();
-        }
-        self.window.clone().redraw();
-    }
+/// The window for `system`, and its transfer queue; the controls send `tx`
+/// their actions.
+fn make(system: &str, tx: chan::Sender<Act>) -> (Box<dyn View>, queue::Queue) {
+    #[cfg(windows)]
+    let (view, list) = window_win::build(system, tx);
+    #[cfg(not(windows))]
+    let (view, list): (Box<dyn View>, Box<dyn queue::QueueList>) = {
+        let (v, l) = build_fltk(system, tx);
+        (Box::new(v), Box::new(l))
+    };
+    (view, queue::Queue::new(list))
 }
 
 /// What the transfer options dialog answered.
@@ -369,7 +631,8 @@ thread_local! {
 
 /// The Integrated File System window.
 pub struct Ifs {
-    pub w: Widgets,
+    w: Box<dyn View>,
+    queue: queue::Queue,
     rx: chan::Receiver<Act>,
     sys: System,
     h: Option<Handle>,
@@ -395,9 +658,12 @@ pub struct Ifs {
 }
 
 impl Ifs {
-    fn new(w: Widgets, rx: chan::Receiver<Act>, sys: &System, home: &str) -> Ifs {
+    fn new(sys: &System, home: &str) -> Ifs {
+        let (tx, rx) = chan::channel::<Act>();
+        let (w, queue) = make(&sys.name, tx);
         let s = Ifs {
             w,
+            queue,
             rx,
             sys: sys.clone(),
             h: None,
@@ -419,15 +685,14 @@ impl Ifs {
             shared_said: Cell::new(false),
             stale: RefCell::new(None),
         };
-        let mut tree = s.w.tree.clone();
         for p in [s.home.clone(), "/".to_owned()] {
             if s.folders.borrow().values().any(|v| *v == p) {
                 continue;
             }
-            if let Some(item) = tree.add(&part(&p)) {
-                s.folders.borrow_mut().insert(s.key(&item), p.clone());
-                s.placeholder(&item);
-            }
+            let key = part(&p);
+            s.w.tree_add(None, &key, &p);
+            s.folders.borrow_mut().insert(key.clone(), p.clone());
+            s.placeholder(&key);
         }
         s
     }
@@ -443,10 +708,9 @@ impl Ifs {
         total: u32,
         note: Option<&str>,
     ) -> Ifs {
-        let (w, rx) = build_widgets(&system.name);
-        let s = Ifs::new(w, rx, system, home);
+        let s = Ifs::new(system, home);
         *s.cur.borrow_mut() = path.to_owned();
-        s.w.path.clone().set_value(path);
+        s.w.set_path(path);
         let mut l = Listing::new(path, "*");
         l.next = u32::try_from(rows.len()).unwrap_or(u32::MAX);
         l.total = Some(total);
@@ -476,16 +740,24 @@ impl Ifs {
             Option<f64>,
         )>,
     ) {
-        self.w.queue.show(items);
+        self.queue.show(items);
         self.w.show_queue(true);
     }
 
+    /// The window as a screenshot view; the window stays for the capture,
+    /// which is taken later.
+    pub fn into_view(self) -> qsa_ui::goldens::View {
+        let v = self.w.view();
+        std::mem::forget(self);
+        v
+    }
+
     fn parent_window(&self) -> Option<&dyn Owner> {
-        Some(&self.w.window as &dyn Owner)
+        Some(self.w.owner())
     }
 
     fn report(&self, text: &str) {
-        self.w.status.clone().set_message(text);
+        self.w.set_message(text);
     }
 
     fn said(&self, m: &qsa_msg::Message) {
@@ -503,71 +775,61 @@ impl Ifs {
     fn call<T: Send>(&self, f: impl FnOnce(&mut qap_client::Client) -> T + Send) -> Option<T> {
         let h = self.h.as_ref()?;
         self.busy.set(true);
-        let mut win = self.w.window.clone();
-        win.set_cursor(fltk::enums::Cursor::Wait);
+        self.w.set_wait(true);
         let r = qap::busy(|| f(&mut qap::lock(h)));
-        win.set_cursor(fltk::enums::Cursor::Default);
+        self.w.set_wait(false);
         self.busy.set(false);
         Some(r)
     }
 
     // The tree.
 
-    fn key(&self, item: &TreeItem) -> String {
-        self.w.tree.item_pathname(item).unwrap_or_default()
+    /// The item `key` to be opened: a placeholder under it, closed.
+    fn placeholder(&self, key: &str) {
+        self.w.tree_add(Some(key), &format!("{key}/..."), "...");
+        self.w.tree_close(key);
     }
 
-    fn placeholder(&self, item: &TreeItem) {
-        let mut tree = self.w.tree.clone();
-        let k = self.key(item);
-        tree.add(&format!("{k}/..."));
-        item.clone().close();
-    }
-
-    fn unread(&self, item: &TreeItem) -> bool {
-        item.child(0)
-            .and_then(|c| c.label())
+    fn unread(&self, key: &str) -> bool {
+        self.w
+            .tree_first_child_label(key)
             .is_some_and(|l| l == "...")
     }
 
     fn tree_event(&self) {
-        let tree = &self.w.tree;
-        let Some(item) = tree.callback_item() else {
+        let Some((reason, key)) = self.w.tree_event() else {
             return;
         };
-        let Some(path) = self.folders.borrow().get(&self.key(&item)).cloned() else {
+        let Some(path) = self.folders.borrow().get(&key).cloned() else {
             return;
         };
-        match tree.callback_reason() {
-            TreeReason::Opened if self.unread(&item) => self.fill_tree(&item, &path),
-            TreeReason::Selected => self.go_to(&path, true),
-            _ => {}
+        match reason {
+            TreeEvent::Opened if self.unread(&key) => self.fill_tree(&key, &path),
+            TreeEvent::Selected => self.go_to(&path, true),
+            TreeEvent::Opened => {}
         }
     }
 
-    /// The folders in `path`, under `item`.
-    fn fill_tree(&self, item: &TreeItem, path: &str) {
+    /// The folders in `path`, under the item `key`.
+    fn fill_tree(&self, key: &str, path: &str) {
         let p = path.to_owned();
         let Some(r) = self.call(move |c| c.all_entries(&p, "")) else {
             return;
         };
-        let mut tree = self.w.tree.clone();
-        tree.clear_children(item);
+        self.w.tree_clear_children(key);
         match r {
             Ok(list) => {
-                let k = self.key(item);
                 for e in list.iter().filter(|e| e.kind == EntryKind::Directory) {
-                    if let Some(child) = tree.add(&format!("{k}/{}", part(&e.name))) {
-                        self.folders
-                            .borrow_mut()
-                            .insert(self.key(&child), join(path, &e.name));
-                        self.placeholder(&child);
-                    }
+                    let child = format!("{key}/{}", part(&e.name));
+                    self.w.tree_add(Some(key), &child, &e.name);
+                    self.folders
+                        .borrow_mut()
+                        .insert(child.clone(), join(path, &e.name));
+                    self.placeholder(&child);
                 }
             }
             Err(e) => self.report(&qap::explain(&self.sys, &e).line()),
         }
-        tree.redraw();
     }
 
     // The list.
@@ -576,7 +838,7 @@ impl Ifs {
     /// folder left in Back.
     fn go_to(&self, path: &str, record: bool) {
         let path = normal(path);
-        let pattern = match self.w.pattern.value().trim() {
+        let pattern = match self.w.pattern().trim() {
             "" => "*".to_owned(),
             p => p.to_owned(),
         };
@@ -594,7 +856,7 @@ impl Ifs {
             self.back.borrow_mut().push(prev);
             self.forward.borrow_mut().clear();
         }
-        self.w.path.clone().set_value(&path);
+        self.w.set_path(&path);
         match r {
             Ok((l, rows)) => {
                 let total = l.total.unwrap_or(0);
@@ -629,26 +891,23 @@ impl Ifs {
         let (col, asc) = self.sort.get();
         model::sort(&mut self.rows.borrow_mut(), col, asc);
         let rows = self.rows.borrow();
-        let mut list = self.w.list.clone();
-        list.set_rows(rows.iter().map(Row::cells).collect());
-        list.set_icons(rows.iter().map(|r| Some(r.glyph())).collect());
-        list.set_sort(Some((col, asc)));
-        self.w.note.clone().hide();
+        self.w.set_rows(
+            rows.iter().map(Row::cells).collect(),
+            rows.iter().map(Row::glyph).collect(),
+            (col, asc),
+        );
+        self.w.hide_note();
     }
 
     fn show_note(&self, text: &str) {
-        self.w.list.clone().set_rows(Vec::new());
-        let mut n = self.w.note.clone();
-        n.set_label(text);
-        n.show();
-        n.redraw();
+        self.w.show_note(text);
     }
 
     /// The next page, when the list has scrolled near the end of those
     /// loaded.
     fn more(&self) {
-        let wanted = self.listing.borrow().as_ref().is_some_and(|l| !l.done())
-            && self.w.list.near_end(MORE_AT);
+        let wanted =
+            self.listing.borrow().as_ref().is_some_and(|l| !l.done()) && self.w.near_end(MORE_AT);
         if !wanted {
             return;
         }
@@ -666,14 +925,12 @@ impl Ifs {
         match r {
             Ok((l, rows)) => {
                 *self.listing.borrow_mut() = Some(l);
-                let top = self.w.list.table().top_row();
-                let selected = self.w.list.selected_rows();
+                let top = self.w.top_row();
+                let selected = self.w.selected_rows();
                 self.rows.borrow_mut().extend(rows);
                 self.show_rows();
-                let mut list = self.w.list.clone();
-                list.select_rows(&selected);
-                let mut t = list.table().clone();
-                t.set_top_row(top);
+                self.w.select_rows(&selected);
+                self.w.set_top_row(top);
                 let loaded = self.rows.borrow().len();
                 let total = self
                     .listing
@@ -698,24 +955,16 @@ impl Ifs {
     }
 
     fn nav_buttons(&self) {
-        for (b, on) in [
-            (&self.w.back, !self.back.borrow().is_empty()),
-            (&self.w.forward, !self.forward.borrow().is_empty()),
-        ] {
-            let mut b = b.clone();
-            if on {
-                b.activate();
-            } else {
-                b.deactivate();
-            }
-        }
+        self.w.set_nav(
+            !self.back.borrow().is_empty(),
+            !self.forward.borrow().is_empty(),
+        );
     }
 
     /// The rows selected.
     fn selected(&self) -> Vec<Row> {
         let rows = self.rows.borrow();
         self.w
-            .list
             .selected_rows()
             .into_iter()
             .filter_map(|i| rows.get(i).cloned())
@@ -724,19 +973,19 @@ impl Ifs {
 
     fn pump(&self) -> bool {
         if self.busy.get() {
-            return self.w.window.shown();
+            return self.w.shown();
         }
         while let Some(a) = self.rx.recv() {
             self.act(a);
-            if !self.w.window.shown() {
+            if !self.w.shown() {
                 return false;
             }
         }
         let parent = self.parent_window();
-        let notes = self.w.queue.pump(&|c| queue::existing_prompt(parent, c));
+        let notes = self.queue.pump(&|c| queue::existing_prompt(parent, c));
         self.notes(notes);
         if self.h.is_some() {
-            if !self.w.queue.busy()
+            if !self.queue.busy()
                 && let Some(d) = self.stale.borrow_mut().take()
                 && d == *self.cur.borrow()
             {
@@ -744,7 +993,7 @@ impl Ifs {
             }
             self.more();
         }
-        self.w.window.shown()
+        self.w.shown()
     }
 
     /// What the queue said: on the status line and in the log; a folder
@@ -760,7 +1009,7 @@ impl Ifs {
 
     /// Closes the window, asking first when transfers are running.
     fn close(&self) {
-        if self.w.queue.busy() {
+        if self.queue.busy() {
             let choice = MessageBox::new(
                 FUNCTION,
                 "Transfers are still running or queued. Cancel them and close the window?",
@@ -770,9 +1019,9 @@ impl Ifs {
             if choice != 0 {
                 return;
             }
-            self.w.queue.cancel_all();
+            self.queue.cancel_all();
         }
-        self.w.window.clone().hide();
+        self.w.hide();
     }
 
     /// The transfer options dialog for `batch` (what it moves, its options
@@ -911,14 +1160,14 @@ impl Ifs {
     /// Starts the queue's connection when it has none; false when it
     /// could not.
     fn queue_ready(&self) -> bool {
-        if self.w.queue.started() {
+        if self.queue.started() {
             return true;
         }
         let Some(h) = &self.h else { return false };
         let Some((conn, shared)) = queue::connect(self.parent_window(), h, &self.sys) else {
             return false;
         };
-        self.w.queue.start(conn);
+        self.queue.start(conn);
         if shared && !self.shared_said.replace(true) {
             let m = qsa_msg::message(id::SHARED_FOR_TRANSFERS, &[]);
             self.said(&m);
@@ -932,10 +1181,10 @@ impl Ifs {
         if works.is_empty() || !self.queue_ready() {
             return;
         }
-        let batch = self.w.queue.batch();
+        let batch = self.queue.batch();
         let n = works.len();
         for w in works {
-            self.w.queue.add(batch, w);
+            self.queue.add(batch, w);
         }
         self.w.show_queue(true);
         self.report(&format!(
@@ -1018,19 +1267,19 @@ impl Ifs {
                 self.upload(paths);
             }
             Act::Dropped => {
-                let paths = std::mem::take(&mut *self.w.dropped.borrow_mut());
+                let paths = self.w.take_dropped();
                 self.upload(paths);
             }
             Act::Transfers => {
-                let on = !self.w.queue.group.visible();
+                let on = !self.w.queue_shown();
                 self.w.show_queue(on);
             }
             Act::Queue(q) => {
-                let notes = self.w.queue.act(q);
+                let notes = self.queue.act(q);
                 self.notes(notes);
             }
             Act::Go => {
-                let p = self.w.path.value();
+                let p = self.w.path();
                 if p.starts_with('/') {
                     self.go_to(&p, true);
                 } else {
@@ -1065,8 +1314,8 @@ impl Ifs {
                 self.show_rows();
             }
             Act::SelectAll => {
-                let n = self.w.list.len();
-                self.w.list.clone().select_rows(&(0..n).collect::<Vec<_>>());
+                let n = self.w.len();
+                self.w.select_rows(&(0..n).collect::<Vec<_>>());
             }
             Act::Open => self.open(),
             Act::NewFolder => self.new_folder(&cur),
@@ -1507,18 +1756,13 @@ fn open_window(parent: Option<&dyn Owner>, state: &Shared, system: &str) -> Opti
         msgdetails::show_message(parent, &m);
         return None;
     }
-    let (w, rx) = build_widgets(&sys.name);
-    let mut s = Ifs::new(w, rx, &sys, &home);
+    let mut s = Ifs::new(&sys, &home);
     s.h = Some(h);
     s.state = Some(state.clone());
     let s = Rc::new(s);
-    let mut win = s.w.window.clone();
-    qsa_ui::propdialog::center_on(&mut win, parent);
-    qsa_ui::propdialog::show_placed(&mut win);
+    s.w.show(parent);
     let profile = qap::signed_on(state, &sys.name).unwrap_or_default();
-    s.w.status
-        .clone()
-        .set_status(&format!("{}: {profile}", sys.name), Status::Active);
+    s.w.set_status(&format!("{}: {profile}", sys.name), Status::Active);
     let home = s.home.clone();
     s.go_to(&home, false);
     s.nav_buttons();
@@ -1562,7 +1806,7 @@ fn tick() {
 
 /// Whether any of these windows is open.
 pub fn any_open() -> bool {
-    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.window.shown())) || editor::any_open()
+    WINDOWS.with(|v| v.borrow().iter().any(|w| w.w.shown())) || editor::any_open()
 }
 
 /// An entry for screenshots and tests.

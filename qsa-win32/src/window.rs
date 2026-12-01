@@ -331,6 +331,12 @@ pub enum Event<'a> {
         /// What to fill in.
         window: &'a mut bool,
     },
+    /// Files were dropped on the window from the desktop's file manager
+    /// (after [`Hwnd::accept_files`]).
+    FilesDropped {
+        /// Their paths.
+        paths: &'a [std::path::PathBuf],
+    },
     /// A list view asks whether a row is drawn in bold. Left as it is, it
     /// is not.
     ListRowBold {
@@ -472,6 +478,13 @@ impl Hwnd {
     /// harmlessly.
     pub fn from_raw(raw: isize) -> Hwnd {
         Hwnd(HWND(raw as *mut _))
+    }
+
+    /// Lets files be dropped on the window from the desktop's file manager:
+    /// they come as [`Event::FilesDropped`].
+    pub fn accept_files(self) {
+        // SAFETY: the call takes any handle.
+        unsafe { windows::Win32::UI::Shell::DragAcceptFiles(self.0, true) };
     }
 
     /// Whether the window is minimised.
@@ -1735,6 +1748,30 @@ fn dispatch(
                     Some(GetSysColorBrush(COLOR_BTNFACE).0 as isize)
                 }
             }
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_DROPFILES => {
+            use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+            let drop = HDROP(wparam.0 as *mut _);
+            // SAFETY: for this message `wparam` is the drop's handle, valid
+            // until DragFinish, which is called once, here; the buffers are
+            // valid for the calls to fill.
+            let paths: Vec<std::path::PathBuf> = unsafe {
+                let n = DragQueryFileW(drop, u32::MAX, None);
+                let paths = (0..n)
+                    .map(|i| {
+                        let len = DragQueryFileW(drop, i, None) as usize;
+                        let mut buffer = vec![0u16; len + 1];
+                        DragQueryFileW(drop, i, Some(&mut buffer));
+                        std::path::PathBuf::from(String::from_utf16_lossy(&buffer[..len]))
+                    })
+                    .collect();
+                DragFinish(drop);
+                paths
+            };
+            result(
+                handler.event(hwnd, Event::FilesDropped { paths: &paths }),
+                0,
+            )
         }
         WM_CONTEXTMENU => {
             let (x, y) = (

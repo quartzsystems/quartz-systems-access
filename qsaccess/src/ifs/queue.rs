@@ -20,6 +20,10 @@
 //! - Retry goes on from the last part the system confirmed: a binary
 //!   transfer either way and a text download (`QAD8023`); a text upload
 //!   starts again.
+//!
+//! The queue's logic is [`Queue`]'s on every platform, its list a
+//! [`QueueList`] of the window's; the options dialog is a dialog of the
+//! common controls on Windows (`queue_win`), FLTK's elsewhere.
 
 use qsa_ui::Owner;
 use std::cell::RefCell;
@@ -31,7 +35,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use fltk::app;
-use fltk::button::{Button, CheckButton, RadioRoundButton};
+use fltk::button::{CheckButton, RadioRoundButton};
 use fltk::enums::{Align, FrameType};
 use fltk::group::Group;
 use fltk::menu::Choice as Combo;
@@ -324,10 +328,77 @@ pub enum Note {
     Changed(String),
 }
 
-/// The queue: its panel, its items and its thread.
+/// The queue's list, as the window shows it.
+pub(crate) trait QueueList {
+    fn len(&self) -> usize;
+    fn set_rows(&self, rows: Vec<Vec<Cell>>);
+    fn selected_rows(&self) -> Vec<usize>;
+    fn select_rows(&self, rows: &[usize]);
+}
+
+/// The FLTK panel's list.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) struct FltkList(pub ListTable);
+
+impl QueueList for FltkList {
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn set_rows(&self, rows: Vec<Vec<Cell>>) {
+        self.0.clone().set_rows(rows);
+    }
+
+    fn selected_rows(&self) -> Vec<usize> {
+        self.0.selected_rows()
+    }
+
+    fn select_rows(&self, rows: &[usize]) {
+        self.0.clone().select_rows(rows);
+    }
+}
+
+/// The FLTK panel at `x, y`, `w` wide, its buttons sending `act`: the
+/// group, and its list.
+#[cfg_attr(windows, allow(dead_code))]
+pub(crate) fn fltk_panel(
+    x: i32,
+    y: i32,
+    w: i32,
+    act: impl Fn(Act) + Clone + 'static,
+) -> (Group, ListTable) {
+    let mut group = Group::new(x, y, w, PANEL_H, None);
+    group.set_frame(FrameType::FlatBox);
+    group.set_color(theme::colors::FACE);
+    let bh = theme::BUTTON_H;
+    let mut title = fltk::frame::Frame::new(x, y + 2, 120, bh, "Transfers");
+    title.set_align(Align::Left | Align::Inside);
+    title.set_label_font(theme::UI_FONT_BOLD);
+    title.set_label_size(theme::UI_SIZE);
+    let mut bx = x + w;
+    for (label, a, bw) in [
+        ("Clear", Act::Clear, 70),
+        ("Remove Finished", Act::RemoveFinished, 118),
+        ("Retry", Act::Retry, 70),
+        ("Cancel", Act::Cancel, 70),
+    ] {
+        bx -= bw;
+        let mut b = controls::button(bx, y + 2, bw, bh, label);
+        let act = act.clone();
+        b.set_callback(move |_| act(a));
+        bx -= 6;
+    }
+    let ly = y + bh + 6;
+    let mut list = ListTable::new(x, ly, w, PANEL_H - (ly - y), &COLUMNS);
+    list.set_multi(true);
+    group.resizable(list.table());
+    group.end();
+    (group, list)
+}
+
+/// The queue: its items and its thread, shown in a list of the window's.
 pub struct Queue {
-    pub group: Group,
-    pub list: ListTable,
+    list: Box<dyn QueueList>,
     items: RefCell<Vec<Item>>,
     order: RefCell<VecDeque<u64>>,
     worker: RefCell<Option<Worker>>,
@@ -335,7 +406,6 @@ pub struct Queue {
     next_id: RefCell<u64>,
     /// Per batch, an answer for every file still to be asked about.
     all: RefCell<Vec<(u64, Choice)>>,
-    pub buttons: [Button; 4],
 }
 
 /// What the panel's buttons ask for.
@@ -348,40 +418,9 @@ pub enum Act {
 }
 
 impl Queue {
-    /// The panel at `x, y`, `w` wide, its buttons sending `act`.
-    pub fn new(x: i32, y: i32, w: i32, act: impl Fn(Act) + Clone + 'static) -> Queue {
-        let mut group = Group::new(x, y, w, PANEL_H, None);
-        group.set_frame(FrameType::FlatBox);
-        group.set_color(theme::colors::FACE);
-        let bh = theme::BUTTON_H;
-        let mut title = fltk::frame::Frame::new(x, y + 2, 120, bh, "Transfers");
-        title.set_align(Align::Left | Align::Inside);
-        title.set_label_font(theme::UI_FONT_BOLD);
-        title.set_label_size(theme::UI_SIZE);
-        let mut bx = x + w;
-        let mut buttons = Vec::new();
-        for (label, a, bw) in [
-            ("Clear", Act::Clear, 70),
-            ("Remove Finished", Act::RemoveFinished, 118),
-            ("Retry", Act::Retry, 70),
-            ("Cancel", Act::Cancel, 70),
-        ] {
-            bx -= bw;
-            let mut b = controls::button(bx, y + 2, bw, bh, label);
-            let act = act.clone();
-            b.set_callback(move |_| act(a));
-            buttons.push(b);
-            bx -= 6;
-        }
-        buttons.reverse();
-        let ly = y + bh + 6;
-        let mut list = ListTable::new(x, ly, w, PANEL_H - (ly - y), &COLUMNS);
-        list.set_multi(true);
-        group.resizable(list.table());
-        group.end();
-        let buttons: [Button; 4] = buttons.try_into().expect("four buttons");
+    /// The queue, shown in `list`.
+    pub(crate) fn new(list: Box<dyn QueueList>) -> Queue {
         Queue {
-            group,
             list,
             items: RefCell::new(Vec::new()),
             order: RefCell::new(VecDeque::new()),
@@ -389,7 +428,6 @@ impl Queue {
             running: RefCell::new(None),
             next_id: RefCell::new(1),
             all: RefCell::new(Vec::new()),
-            buttons,
         }
     }
 
@@ -722,14 +760,13 @@ impl Queue {
     fn redraw(&self) {
         let items = self.items.borrow();
         let selected = self.list.selected_rows();
-        let mut list = self.list.clone();
         let cells: Vec<Vec<Cell>> = items.iter().map(Item::cells).collect();
-        if cells.len() == list.len() {
+        if cells.len() == self.list.len() {
             // In place, keeping the selection.
-            list.set_rows(cells);
-            list.select_rows(&selected);
+            self.list.set_rows(cells);
+            self.list.select_rows(&selected);
         } else {
-            list.set_rows(cells);
+            self.list.set_rows(cells);
         }
     }
 
@@ -790,9 +827,46 @@ pub enum Asked {
     OpenRequest,
 }
 
-/// The transfer options dialog's widgets.
+/// The transfer options dialog: the platform's own.
 pub struct OptionsDialog {
-    pub window: Window,
+    #[cfg(not(windows))]
+    inner: FltkOptions,
+    #[cfg(windows)]
+    inner: super::queue_win::OptionsDialog,
+}
+
+impl OptionsDialog {
+    /// The dialog for `what` (the batch, for its title), showing `o`.
+    pub fn build(what: &str, o: Options) -> OptionsDialog {
+        #[cfg(not(windows))]
+        let inner = FltkOptions::build(what, o);
+        #[cfg(windows)]
+        let inner = super::queue_win::OptionsDialog::new(what, o);
+        OptionsDialog { inner }
+    }
+
+    /// The options as shown now; the CCSID as entered, `None` when it is
+    /// not a number.
+    pub fn options(&self) -> Option<Options> {
+        self.inner.options()
+    }
+
+    /// Shows the dialog over `parent` until a button is chosen; what it
+    /// shows stays for the next time.
+    pub fn run(&mut self, parent: Option<&dyn Owner>) -> Asked {
+        self.inner.run(parent)
+    }
+
+    /// The dialog as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.inner.view()
+    }
+}
+
+/// The transfer options dialog drawn with FLTK.
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkOptions {
+    window: Window,
     binary: RadioRoundButton,
     text: RadioRoundButton,
     ccsid: InputChoice,
@@ -810,9 +884,9 @@ pub fn ccsid_of(text: &str) -> Option<u16> {
         .filter(|c| *c != 0)
 }
 
-impl OptionsDialog {
-    /// The dialog for `what` (the batch, for its title), showing `o`.
-    pub fn build(what: &str, o: Options) -> OptionsDialog {
+#[cfg_attr(windows, allow(dead_code))]
+impl FltkOptions {
+    fn build(what: &str, o: Options) -> FltkOptions {
         let (w, h) = (440, 268);
         let mut window = Window::new(0, 0, w, h, None);
         crate::help::attach(&mut window, crate::help::topic::INTEGRATED_FILE_SYSTEM);
@@ -926,7 +1000,7 @@ impl OptionsDialog {
         } else {
             binary.set_value(true);
         }
-        OptionsDialog {
+        FltkOptions {
             window,
             binary,
             text,
@@ -937,9 +1011,11 @@ impl OptionsDialog {
         }
     }
 
-    /// The options as shown now; the CCSID as entered, `None` when it is
-    /// not a number.
-    pub fn options(&self) -> Option<Options> {
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+
+    fn options(&self) -> Option<Options> {
         Some(Options {
             text: self.text.value() && !self.binary.value(),
             ccsid: ccsid_of(&self.ccsid.value().unwrap_or_default())?,
@@ -950,8 +1026,7 @@ impl OptionsDialog {
         })
     }
 
-    /// Shows the dialog over `parent` until a button is chosen.
-    pub fn run(&mut self, parent: Option<&dyn Owner>) -> Asked {
+    fn run(&mut self, parent: Option<&dyn Owner>) -> Asked {
         self.answer.set(None);
         qsa_ui::propdialog::center_on(&mut self.window, parent);
         self.window.show();

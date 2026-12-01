@@ -85,6 +85,10 @@ each crate's name. Breaking changes are marked **Breaking**.
   menus and keys, options row, script editor, result tabs and History.
 - Windows: the IFS editor is a window of the common controls, with the
   same menus, Find and Replace.
+- Windows: the Integrated File System window is a window of the common
+  controls, with the same menus, toolbar, folder tree, list and transfer
+  queue; files dropped on it from the desktop are uploaded as before, and
+  Transfer Options is a dialog of them.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.
