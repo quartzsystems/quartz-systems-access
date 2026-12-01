@@ -336,10 +336,8 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `help-contents`, `help-search`, `help-topic-table`,
-  `session`, `session-keypad`, `printer-session`, and the installer's
-  `wizard-*`, `uninstall` and `repair`: windows of the common controls. Every other Windows golden of a window of the common controls
-  too: the pointer is now kept off a window while it is captured.
+- Windows only: `session-keypad` and the installer's `uninstall`: windows of
+  the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

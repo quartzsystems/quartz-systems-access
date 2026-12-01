@@ -467,6 +467,10 @@ struct Uninstall {
 impl Handler for Uninstall {
     fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
         match event {
+            Event::InitDialog => {
+                d.item(ICON).show_program_icon();
+                Reply::Default
+            }
             Event::Command {
                 id: id::OK,
                 code: code::CLICKED,

@@ -332,11 +332,27 @@ pub fn centre(w: qsa_win32::Hwnd, parent: Option<&dyn Owner>) {
     w.set_rect(qsa_win32::Rect::new(x.max(0), y.max(0), r.width, r.height));
 }
 
+/// Moves `w` left and up as far as it takes to be wholly on the main
+/// monitor (as far as it fits): what is off the screen captures blank.
+fn on_main_monitor(w: qsa_win32::Hwnd) {
+    let (sx, sy, sw, sh) = app::screen_xywh(0);
+    let f = f64::from(app::screen_scale(0));
+    let p = |v: i32| (f64::from(v) * f).round() as i32;
+    let (sx, sy, sw, sh) = (p(sx), p(sy), p(sw), p(sh));
+    let r = w.screen_rect();
+    let x = r.x.min(sx + sw - r.width).max(sx);
+    let y = r.y.min(sy + sh - r.height).max(sy);
+    if (x, y) != (r.x, r.y) {
+        w.set_rect(qsa_win32::Rect::new(x, y, r.width, r.height));
+    }
+}
+
 /// A top-level window of the common controls as a screenshot view: shown,
 /// let draw, captured with its frame and hidden again.
 pub fn window_view(w: qsa_win32::Hwnd) -> crate::goldens::View {
     crate::goldens::View::image(move || {
         pointer_away(|| {
+            on_main_monitor(w);
             w.set_visible(true);
             for _ in 0..10 {
                 let _ = app::wait_for(0.03);
