@@ -4,7 +4,7 @@ members = ["qsaccess", "qsa-ui", "qsa-win32", "qsa-config", "qsa-msg", "qsa-glyp
 
 [workspace.package]
 # Always VERSION's: change both with ci/version.sh prepare, which CI checks.
-version = "1.2.0"
+version = "1.3.0"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT"

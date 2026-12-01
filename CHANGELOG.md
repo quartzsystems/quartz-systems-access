@@ -12,8 +12,15 @@ each crate's name. Breaking changes are marked **Breaking**.
 
 ## Unreleased
 
+## 1.3.0 (2026-12-01)
+
 ### QS/400 Access for Desktop
 
+- Windows: every window and dialog is now one of the Windows common
+  controls (version 6, per-monitor DPI aware), with the same menus, keys,
+  fields and behaviour as before, and FLTK is no longer part of the
+  Windows build. The entries below say what each window became. Linux is
+  unchanged.
 - Run SQL: Run (the button and Ctrl+Enter) runs the selected statements
   when there is a selection, and only otherwise the statement at the
   cursor; Run All has a button beside it. Clear Results is in the Results
@@ -34,8 +41,7 @@ each crate's name. Breaking changes are marked **Breaking**.
   differently.
 - Windows: message boxes are the system's task dialogs, with the box's
   buttons and the error icon for an error, Enter on the default button and
-  Escape on Cancel as before. This is the first window of the move to the
-  Windows common controls; the others follow one at a time.
+  Escape on Cancel as before.
 - Windows: the input box (New Folder, Rename, Rename Session, Other Queue,
   a macro's prompts) and Message Details are dialogs of the common
   controls. Message Details shows the sections in a read-only text box,
@@ -108,16 +114,11 @@ each crate's name. Breaking changes are marked **Breaking**.
   a header), Show filter, buttons and status line.
 - Windows: Run Command is a window of the common controls, with the same
   command line (Cascadia Mono; Up and Down recall, F4 prompts, Enter runs),
-  buttons, job line, results and status line. The Prompt dialog it opens
-  stays as it was for now.
+  buttons, job line, results and status line.
 - Windows: System Configurations is a dialog of the common controls, with
   the same list, buttons and status line, and so are Start 5250 Display,
   Start 5250 Printer, Printer Settings, Messages Options, Verify
-  Connection, Load Keyboard
-  Map and Keyboard Map
-  (whose Change Key
-  dialog stays as it was until the 5250 window moves, since it names keys
-  as that window does).
+  Connection, Load Keyboard Map and Keyboard Map.
 - Windows: System Properties (and New System Configuration) is a property
   sheet of the common controls with the same four pages. A value OK cannot
   save opens the page it is on and says why in a message box; the Security
@@ -168,18 +169,34 @@ each crate's name. Breaking changes are marked **Breaking**.
   (a popup menu that returns the command); a page's Apply may
   refuse without the sheet changing page (`Reply::Value(2)`); a dialog with
   no owner opens centred on the main monitor (`DS_CENTER`).
+- Also: `TreeView`; scrolling panels (`Window::panel`); `Surface`, a child
+  window that shows a picture its owner paints and has every key first (the
+  5250 display); `clipboard`; `runtime`, a message loop turned a turn at a
+  time, with `awake` from any thread and one-shot timers; file dialogs that
+  start in a folder and `open_files_in`; rich edit documents of formatted
+  runs with links (`RichEdit::set_runs`, `Event::Link`); `Canvas::image`;
+  `Hwnd::set_client_size` and `set_fixed_size`; `Event::Focus`; `beep`.
 
 ### qsa-ui
 
 - `goldens::View`: a view is an FLTK window or a native window's capture;
   `Goldens::check` takes either. `MessageBox::view` gives a box's view.
-- On Windows, `theme::init` joins native windows to FLTK's message loop
-  (`native`), and `MessageBox::run` shows a task dialog.
+- **Breaking:** on Windows the crate has no FLTK. The FLTK widgets
+  (`controls`, `ListTable`, `StatusBar`, `Tabs`, `TaskPane`, `Toolbar`,
+  `PropertyDialog`, `TerminalView` and the rest) are built elsewhere only;
+  `theme::init` sets up the common controls, `MessageBox::run` shows a task
+  dialog, and `goldens::View` has no FLTK window.
+- New: `rt`, the event loop on either toolkit (`wait`, `awake`,
+  `add_timeout`, `every`, the main monitor's work area, the clipboard);
+  `keys`, keys and modifiers apart from a toolkit, with FLTK's codes;
+  `terminal::native`, the 5250 display on a surface on Windows.
+- **Breaking:** `terminal::KeyPress` holds a `keys::Key` and
+  `keys::Shortcut` instead of FLTK's.
 - **Breaking:** every function that opens a dialog takes its owner as
   `Option<&dyn Owner>` instead of `Option<&dyn WindowExt>`. `Owner` is
-  implemented for every FLTK window, for `owner::Dyn` (a `&dyn WindowExt`)
-  and, on Windows, for `native::Native` (a window of the common controls),
-  so a dialog of either kind can be opened from a window of either kind.
+  implemented for every FLTK window and for `owner::Dyn` (a `&dyn
+  WindowExt`) off Windows, and on Windows for `native::Native` (a window of
+  the common controls).
 - `InputBox::view`, `msgdetails::details_view` and `system_details_view`;
   on Windows the input box and the details dialog are dialogs of the
   common controls.
