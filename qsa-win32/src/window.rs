@@ -227,6 +227,9 @@ pub enum Event<'a> {
     Close,
     /// The window is being destroyed.
     Destroy,
+    /// The window itself took the keyboard focus (as a window that is not
+    /// a dialog does when it is activated): it may pass it to a control.
+    Focus,
     /// The client area has a new size.
     Size {
         /// The width of the client area in pixels.
@@ -663,6 +666,28 @@ impl Hwnd {
                 rect.height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
+        }
+    }
+
+    /// Sizes the window so that its client area is `width` by `height`
+    /// pixels, with its menu bar, where it is.
+    pub fn set_client_size(self, width: i32, height: i32) {
+        let outer = self.screen_rect();
+        let inner = self.client_rect();
+        let w = width + (outer.width - inner.width);
+        let h = height + (outer.height - inner.height);
+        self.set_rect(Rect::new(outer.x, outer.y, w, h));
+        // A menu bar that wraps to another line at the new width takes
+        // from the client area: once more makes up for it.
+        let inner = self.client_rect();
+        if inner.height != height {
+            let outer = self.screen_rect();
+            self.set_rect(Rect::new(
+                outer.x,
+                outer.y,
+                outer.width,
+                outer.height + height - inner.height,
+            ));
         }
     }
 
@@ -1683,6 +1708,9 @@ fn dispatch(
             result(handler.event(hwnd, event), 0)
         }
         WM_TIMER => result(handler.event(hwnd, Event::Timer { id: wparam.0 }), 0),
+        windows::Win32::UI::WindowsAndMessaging::WM_SETFOCUS if !dialog => {
+            result(handler.event(hwnd, Event::Focus), 0)
+        }
         WM_DRAWITEM => {
             // SAFETY: for this message `lparam` points at the
             // DRAWITEMSTRUCT of the control to be painted, valid until

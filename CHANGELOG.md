@@ -92,6 +92,10 @@ each crate's name. Breaking changes are marked **Breaking**.
 - Windows: Help is a window of the common controls, with the same
   Contents, Search, Back, Forward, Home and Print; a topic is shown in a
   rich edit control, its tables as columns.
+- Windows: the 5250 Display is a window of the common controls, with the
+  same menus, toolbar, keypad and status bar; the screen is drawn as before,
+  pixel for pixel, and has every key first, the menus' shortcuts after it.
+  Change Key in the Keyboard Map is a window of them too.
 - Windows: Session Manager is a window of the common controls, with the
   same list (several rows at once, each kind's icon, sorting by a click on
   a header), Show filter, buttons and status line.

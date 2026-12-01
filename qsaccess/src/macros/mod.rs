@@ -171,7 +171,7 @@ pub fn open_file(_state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     match ask_run(&m.display_name(Some(path)), &rows, parent) {
         Choice::Run(i) => {
             if let Some(s) = open.get(i) {
-                s.window.clone().show();
+                s.show();
                 s.play(&m, path);
             }
         }

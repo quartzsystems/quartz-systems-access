@@ -19,6 +19,8 @@
 
 pub mod cert;
 pub mod hotspots;
+#[cfg(windows)]
+mod keycapture_win;
 pub mod keymapdlg;
 pub mod keys;
 pub mod loadmap;
@@ -30,6 +32,8 @@ pub mod start;
 #[cfg(windows)]
 mod start_win;
 pub mod window;
+#[cfg(windows)]
+mod window_win;
 pub mod worker;
 
 use qsa_ui::Owner;
@@ -37,7 +41,6 @@ use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
 
-use fltk::prelude::*;
 use qsa_config::FileError;
 use qsa_config::qsd::SessionFile;
 use qsa_msg::id;
@@ -58,7 +61,7 @@ pub fn start(parent: &dyn qsa_ui::Owner, state: &Shared, system: Option<&str>) {
     let s = SessionWindow::build(state, opts, None);
     s.place(Some(parent));
     cascade(&s);
-    qsa_ui::propdialog::show_placed(&mut s.window.clone());
+    s.show();
     s.connect(None);
     SESSIONS.with(|v| v.borrow_mut().push(s));
 }
@@ -90,7 +93,7 @@ pub fn open_file(state: &Shared, path: &Path, parent: Option<&dyn Owner>) -> boo
     let s = SessionWindow::build_file(state, doc, Some(path.clone()), None);
     s.place(parent);
     cascade(&s);
-    qsa_ui::propdialog::show_placed(&mut s.window.clone());
+    s.show();
     if s.auto_connect() {
         s.connect(None);
     }
@@ -157,16 +160,12 @@ pub(crate) fn create_system(
 /// same corner, so windows opened from one file do not hide each other.
 fn cascade(s: &SessionWindow) {
     let others = windows();
-    let mut w = s.window.clone();
     for _ in 0..others.len() {
-        let (x, y) = (w.x(), w.y());
-        if !others
-            .iter()
-            .any(|o| o.window.x() == x && o.window.y() == y)
-        {
+        let at = s.position();
+        if !others.iter().any(|o| o.position() == at) {
             break;
         }
-        w.resize(x + 24, y + 24, w.w(), w.h());
+        s.move_by(24, 24);
     }
 }
 
@@ -174,19 +173,13 @@ fn cascade(s: &SessionWindow) {
 pub fn close_all() {
     for s in windows() {
         s.disconnect();
-        s.window.clone().hide();
+        s.hide();
     }
 }
 
 /// The open session windows, in the order they were opened.
 pub fn windows() -> Vec<Rc<SessionWindow>> {
-    SESSIONS.with(|v| {
-        v.borrow()
-            .iter()
-            .filter(|s| s.window.shown())
-            .cloned()
-            .collect()
-    })
+    SESSIONS.with(|v| v.borrow().iter().filter(|s| s.shown()).cloned().collect())
 }
 
 thread_local! {
@@ -229,10 +222,10 @@ pub fn pick_position(parent: Option<&dyn Owner>) -> Option<(usize, usize, String
     }
     for s in &open {
         s.begin_pick();
-        s.window.clone().show();
+        s.show();
     }
     let mut result = None;
-    'wait: while open.iter().any(|s| s.window.shown()) {
+    'wait: while open.iter().any(|s| s.shown()) {
         fltk::app::wait();
         pump();
         for s in &open {
@@ -274,5 +267,5 @@ pub fn pump() {
 
 /// Whether any session window is open.
 pub fn any_open() -> bool {
-    SESSIONS.with(|v| v.borrow().iter().any(|s| s.window.shown()))
+    SESSIONS.with(|v| v.borrow().iter().any(|s| s.shown()))
 }

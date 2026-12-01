@@ -132,7 +132,7 @@ impl SurfaceHandler for Surface {
 
 /// A key from Windows as FLTK gives it: FLTK's key code, its text and its
 /// modifiers. `None` for nothing FLTK would report.
-fn key_press(k: &KeyInput) -> Option<KeyPress> {
+pub fn key_press(k: &KeyInput) -> Option<KeyPress> {
     let mut state = Shortcut::None;
     // AltGr comes as Ctrl and Alt; with a character typed it is neither.
     let typed = {

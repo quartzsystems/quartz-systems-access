@@ -41,6 +41,7 @@ use tn5250::input::Key as K5250;
 use tn5250::negotiate::{AutoSignOn, Mode, Outcome, Request, ScreenSize, Ticket};
 use tn5250::record::Record;
 use tn5250::replay::Recorder;
+use tn5250::screen::Screen;
 use tn5250::session::Target;
 
 use crate::trust;
@@ -117,7 +118,7 @@ pub enum Pick {
 
 /// What menus, toolbar and keypad ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Cmd {
+pub(crate) enum Cmd {
     Open,
     Save,
     SaveAs,
@@ -184,16 +185,478 @@ struct State {
     auto_pending: bool,
 }
 
-/// One session window.
-pub struct SessionWindow {
-    pub window: Window,
+/// What the terminal tells the session: a key (`true` when it was used), a
+/// click on a cell, the pointer over a cell (`true` for the hand), and
+/// text pasted.
+pub(crate) struct TermCallbacks {
+    pub key: Box<dyn FnMut(&qsa_ui::terminal::KeyPress) -> bool>,
+    pub click: Box<dyn FnMut(usize, usize)>,
+    pub hover: HoverCb,
+    pub paste: Box<dyn FnMut(&str)>,
+}
+
+/// The pointer over a cell, or off the screen: `true` for the hand.
+pub(crate) type HoverCb = Box<dyn FnMut(Option<(usize, usize)>) -> bool>;
+
+/// What the logic asks of the window: its menus, toolbar, terminal,
+/// keypad and status bar.
+pub(crate) trait View {
+    fn owner(&self) -> &dyn Owner;
+    fn shown(&self) -> bool;
+    fn show(&self);
+    fn hide(&self);
+    fn set_title(&self, title: &str);
+    /// Where the window is and its size, in FLTK's units (the session
+    /// file's).
+    fn rect(&self) -> (i32, i32, i32, i32);
+    fn set_rect(&self, x: i32, y: i32, w: i32, h: i32);
+    fn centre_on(&self, parent: Option<&dyn Owner>);
+    /// Shows or hides the keypad; `widen` widens (or narrows) the window
+    /// for it, so that the terminal keeps its width.
+    fn set_keypad(&self, on: bool, widen: bool);
+    /// File > Recent Sessions.
+    fn set_recent(&self, list: &[PathBuf]);
+    /// Macro > Run: each macro's name.
+    fn set_macros(&self, names: &[String]);
+    /// Macro > Record reads Stop Recording while recording.
+    fn set_recording(&self, on: bool);
+    fn set_color_map(&self, c: ColorMap);
+    fn show_screen(&self, s: &Screen, oia: &Oia, cursor: bool, look: Look);
+    fn selected_text(&self, s: &Screen) -> Option<String>;
+    fn clear_selection(&self);
+    fn set_message(&self, text: &str);
+    fn set_status(&self, text: &str, kind: Status);
+    fn focus_terminal(&self);
+    /// The clipboard's text, for Paste; `None` when it comes later, through
+    /// [`TermCallbacks::paste`].
+    fn paste(&self) -> Option<String>;
+    fn copy(&self, text: &str);
+    fn beep(&self, error: bool);
+    fn view(&self) -> qsa_ui::goldens::View;
+}
+
+/// The window drawn with FLTK (every platform but Windows).
+#[cfg_attr(windows, allow(dead_code))]
+struct FltkView {
+    window: Window,
     term: TerminalView,
     keypad: Group,
     toolbar: Group,
     status: StatusBar,
     menu: MenuBar,
-    rx: chan::Receiver<Cmd>,
     tx: chan::Sender<Cmd>,
+    keypad_on: Cell<bool>,
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn build_fltk(
+    title: &str,
+    rows: usize,
+    cols: usize,
+    scale: usize,
+    tx: chan::Sender<Cmd>,
+    cbs: TermCallbacks,
+) -> Rc<FltkView> {
+    let chrome_h = MENU_H + Toolbar::HEIGHT + StatusBar::HEIGHT;
+    // The screen's own size (scale 1) unless asked otherwise; a resize
+    // picks the largest scale that fits.
+    let (tw, th) = TerminalView::size_for(rows, cols, scale);
+    let (w, h) = (tw, chrome_h + th);
+    let mut window = Window::new(0, 0, w, h, None);
+    window.set_label(title);
+    window.set_icon(Some(qsa_ui::glyph::app_icon()));
+    window.set_color(colors::FACE);
+    window.size_range(320, 240, 0, 0);
+
+    let mut menu = menu_bar(0, 0, w);
+    let mut add = |path: &str, sc: Shortcut, c: Cmd, flag: MenuFlag| {
+        menu.add_emit_to(path, sc, flag, tx, c);
+    };
+    let n = MenuFlag::Normal;
+    add("&File/&Open Session...", Shortcut::Ctrl | 'o', Cmd::Open, n);
+    add("&File/&Save Session", Shortcut::Ctrl | 's', Cmd::Save, n);
+    add("&File/Save Session &As...", Shortcut::None, Cmd::SaveAs, n);
+    add(
+        &format!("{RECENT_MENU}/(none)"),
+        Shortcut::None,
+        Cmd::Recent(0),
+        MenuFlag::Inactive,
+    );
+    add(
+        "&File/P&roperties...",
+        Shortcut::None,
+        Cmd::Properties,
+        MenuFlag::MenuDivider,
+    );
+    add(
+        "&File/&Print Screen",
+        Shortcut::Ctrl | 'p',
+        Cmd::Print,
+        MenuFlag::MenuDivider,
+    );
+    add("&File/&Close", Shortcut::Alt | Key::F4, Cmd::Close, n);
+    add("&Edit/&Copy", Shortcut::Ctrl | 'c', Cmd::Copy, n);
+    add("&Edit/&Paste", Shortcut::Ctrl | 'v', Cmd::Paste, n);
+    add(
+        "&View/&Keypad",
+        Shortcut::None,
+        Cmd::Keypad,
+        MenuFlag::Toggle,
+    );
+    add(
+        "&View/Colour &Map/QS\\/400 &console",
+        Shortcut::None,
+        Cmd::Look(ColorMap::Console),
+        MenuFlag::Radio,
+    );
+    add(
+        "&View/Colour &Map/&Black on white",
+        Shortcut::None,
+        Cmd::Look(ColorMap::BlackOnWhite),
+        MenuFlag::Radio,
+    );
+    add("&Communication/&Connect", Shortcut::None, Cmd::Connect, n);
+    add(
+        "&Communication/&Disconnect",
+        Shortcut::None,
+        Cmd::Disconnect,
+        n,
+    );
+    add("&Communication/&Reconnect", Shortcut::None, Cmd::Connect, n);
+    for (label, k) in ACTIONS {
+        add(&format!("&Actions/{label}"), Shortcut::None, Cmd::Key(k), n);
+    }
+    add(
+        "&Actions/&Keyboard Map...",
+        Shortcut::None,
+        Cmd::KeyMap,
+        MenuFlag::MenuDivider,
+    );
+    add(
+        "&Actions/&Load Keyboard Map...",
+        Shortcut::None,
+        Cmd::LoadKeymap,
+        n,
+    );
+    add(
+        "&Actions/E&xport Keyboard Map...",
+        Shortcut::None,
+        Cmd::ExportKeymap,
+        n,
+    );
+    add(RECORD_ITEM, Shortcut::None, Cmd::MacroRecord, n);
+    add("&Macro/&Play...", Shortcut::None, Cmd::MacroPlay, n);
+    add(
+        "&Macro/&Stop",
+        Shortcut::None,
+        Cmd::MacroStop,
+        MenuFlag::MenuDivider,
+    );
+    add(
+        "&Macro/&Edit...",
+        Shortcut::None,
+        Cmd::MacroEdit,
+        MenuFlag::MenuDivider,
+    );
+    add(
+        &format!("{RUN_MENU}/(none)"),
+        Shortcut::None,
+        Cmd::MacroRun(0),
+        MenuFlag::Inactive,
+    );
+    add("&Help/&Help Topics", Shortcut::None, Cmd::HelpTopics, n);
+    add(
+        "&Help/&About QS\\/400 Access for Desktop...",
+        Shortcut::None,
+        Cmd::About,
+        n,
+    );
+
+    let mut tb = Toolbar::new(0, MENU_H, w);
+    for tool in TOOLS {
+        match tool {
+            Some((g, tip, c)) => {
+                tb.add(g, tip, move || tx.send(c));
+            }
+            None => tb.separator(),
+        }
+    }
+    tb.end();
+    let toolbar = tb.group().clone();
+
+    let top = MENU_H + Toolbar::HEIGHT;
+    let term = TerminalView::new(0, top, tw, th);
+    let mut keypad = Group::new(tw, top, KEYPAD_W, th, None);
+    keypad.set_frame(fltk::enums::FrameType::FlatBox);
+    keypad.set_color(colors::FACE);
+    for (i, (label, k)) in KEYPAD.iter().enumerate() {
+        let (col, row) = ((i % 3) as i32, (i / 3) as i32);
+        let gap = if i >= 24 { 8 } else { 0 };
+        let mut b: Button =
+            controls::button(tw + 4 + col * 58, top + 4 + row * 26 + gap, 54, 22, label);
+        b.clear_visible_focus();
+        let k = *k;
+        b.set_callback(move |_| tx.send(Cmd::Key(k)));
+    }
+    keypad.end();
+    keypad.make_resizable(false);
+    keypad.hide();
+    let status = StatusBar::new(0, h - StatusBar::HEIGHT, w);
+    window.end();
+    window.resizable(term.widget());
+    window.set_callback(move |_| {
+        if app::event() == Event::Close {
+            tx.send(Cmd::Close);
+        }
+    });
+    let TermCallbacks {
+        key,
+        click,
+        hover,
+        paste,
+    } = cbs;
+    term.on_key(key);
+    term.on_click(click);
+    term.on_hover(hover);
+    term.on_paste(paste);
+    let v = Rc::new(FltkView {
+        window,
+        term,
+        keypad,
+        toolbar,
+        status,
+        menu,
+        tx,
+        keypad_on: Cell::new(false),
+    });
+    let me = Rc::downgrade(&v);
+    v.window.clone().resize_callback(move |_, _, _, _, _| {
+        if let Some(v) = me.upgrade() {
+            v.layout();
+        }
+    });
+    v
+}
+
+impl FltkView {
+    /// Places every part for the window's size: bars across the top and
+    /// bottom, the keypad (when shown) at the right, the terminal in the
+    /// rest.
+    fn layout(&self) {
+        let (w, h) = (self.window.w(), self.window.h());
+        let top = MENU_H + Toolbar::HEIGHT;
+        let body = (h - top - StatusBar::HEIGHT).max(1);
+        let kw = if self.keypad_on.get() { KEYPAD_W } else { 0 };
+        self.menu.clone().resize(0, 0, w, MENU_H);
+        self.toolbar.clone().resize(0, MENU_H, w, Toolbar::HEIGHT);
+        self.term
+            .widget()
+            .clone()
+            .resize(0, top, (w - kw).max(1), body);
+        self.keypad.clone().resize(w - kw, top, KEYPAD_W, body);
+        self.status
+            .group()
+            .clone()
+            .resize(0, h - StatusBar::HEIGHT, w, StatusBar::HEIGHT);
+    }
+}
+
+impl View for Rc<FltkView> {
+    fn owner(&self) -> &dyn Owner {
+        &self.window
+    }
+
+    fn shown(&self) -> bool {
+        self.window.shown()
+    }
+
+    fn show(&self) {
+        qsa_ui::propdialog::show_placed(&mut self.window.clone());
+    }
+
+    fn hide(&self) {
+        self.window.clone().hide();
+    }
+
+    fn set_title(&self, title: &str) {
+        self.window.clone().set_label(title);
+    }
+
+    fn rect(&self) -> (i32, i32, i32, i32) {
+        let w = &self.window;
+        (w.x(), w.y(), w.w(), w.h())
+    }
+
+    fn set_rect(&self, x: i32, y: i32, w: i32, h: i32) {
+        self.window.clone().resize(x, y, w, h);
+        self.layout();
+    }
+
+    fn centre_on(&self, parent: Option<&dyn Owner>) {
+        qsa_ui::propdialog::center_on(&mut self.window.clone(), parent);
+    }
+
+    fn set_keypad(&self, on: bool, widen: bool) {
+        let mut win = self.window.clone();
+        let mut kp = self.keypad.clone();
+        self.keypad_on.set(on);
+        if widen {
+            // The terminal keeps its width; the window widens for the keypad.
+            let dw = if on { KEYPAD_W } else { -KEYPAD_W };
+            let (x, y, w, h) = (win.x(), win.y(), win.w(), win.h());
+            win.resize(x, y, w + dw, h);
+        }
+        self.layout();
+        if on {
+            kp.show();
+        } else {
+            kp.hide();
+        }
+        if let Some(mut item) = self.menu.find_item("&View/&Keypad") {
+            if on {
+                item.set();
+            } else {
+                item.clear();
+            }
+        }
+        win.redraw();
+    }
+
+    fn set_recent(&self, list: &[PathBuf]) {
+        let tx = self.tx;
+        recent::fill(&mut self.menu.clone(), RECENT_MENU, list, |m, path, i| {
+            m.add_emit_to(path, Shortcut::None, MenuFlag::Normal, tx, Cmd::Recent(i));
+        });
+    }
+
+    fn set_macros(&self, names: &[String]) {
+        let tx = self.tx;
+        let mut menu = self.menu.clone();
+        let idx = menu.find_index(RUN_MENU);
+        if idx >= 0 {
+            let _ = menu.clear_submenu(idx);
+        }
+        if names.is_empty() {
+            menu.add_emit_to(
+                &format!("{RUN_MENU}/(none)"),
+                Shortcut::None,
+                MenuFlag::Inactive,
+                tx,
+                Cmd::MacroRun(0),
+            );
+            return;
+        }
+        for (i, name) in names.iter().enumerate() {
+            let label = format!("&{} {}", i + 1, recent::escape(name));
+            menu.add_emit_to(
+                &format!("{RUN_MENU}/{label}"),
+                Shortcut::None,
+                MenuFlag::Normal,
+                tx,
+                Cmd::MacroRun(i),
+            );
+        }
+    }
+
+    fn set_recording(&self, on: bool) {
+        let menu = self.menu.clone();
+        let (from, to) = if on {
+            (RECORD_ITEM, "Stop &Recording")
+        } else {
+            ("&Macro/Stop &Recording", "&Record...")
+        };
+        let idx = menu.find_index(from);
+        if idx >= 0
+            && let Some(mut item) = menu.at(idx)
+        {
+            item.set_label(to);
+        }
+    }
+
+    fn set_color_map(&self, c: ColorMap) {
+        let path = match c {
+            ColorMap::Console => "&View/Colour &Map/QS\\/400 &console",
+            ColorMap::BlackOnWhite => "&View/Colour &Map/&Black on white",
+        };
+        if let Some(mut item) = self.menu.find_item(path) {
+            item.set();
+        }
+    }
+
+    fn show_screen(&self, s: &Screen, oia: &Oia, cursor: bool, look: Look) {
+        self.term.set_look(look);
+        self.term.show_screen(s, oia, cursor);
+    }
+
+    fn selected_text(&self, s: &Screen) -> Option<String> {
+        self.term.selected_text(s)
+    }
+
+    fn clear_selection(&self) {
+        self.term.set_selection(None);
+    }
+
+    fn set_message(&self, text: &str) {
+        self.status.clone().set_message(text);
+    }
+
+    fn set_status(&self, text: &str, kind: Status) {
+        self.status.clone().set_status(text, kind);
+    }
+
+    fn focus_terminal(&self) {
+        let _ = self.term.widget().clone().take_focus();
+    }
+
+    fn paste(&self) -> Option<String> {
+        app::paste_text(self.term.widget());
+        None
+    }
+
+    fn copy(&self, text: &str) {
+        app::copy(text);
+    }
+
+    fn beep(&self, error: bool) {
+        fltk::dialog::beep(if error {
+            fltk::dialog::BeepType::Error
+        } else {
+            fltk::dialog::BeepType::Default
+        });
+    }
+
+    fn view(&self) -> qsa_ui::goldens::View {
+        self.window.clone().into()
+    }
+}
+
+/// The Actions menu's 5250 keys.
+pub(crate) const ACTIONS: [(&str, K5250); 6] = [
+    ("&Enter", K5250::Enter),
+    ("&Reset", K5250::Reset),
+    ("&Attention", K5250::Attention),
+    ("&System Request", K5250::SysReq),
+    ("&Help", K5250::Help),
+    ("C&lear", K5250::Clear),
+];
+
+/// The toolbar: a glyph, a tip and a command; `None` a gap.
+pub(crate) const TOOLS: [Option<(Glyph, &str, Cmd)>; 9] = [
+    Some((Glyph::Connect, "Connect", Cmd::Connect)),
+    Some((Glyph::Disconnect, "Disconnect", Cmd::Disconnect)),
+    None,
+    Some((Glyph::Copy, "Copy", Cmd::Copy)),
+    Some((Glyph::Paste, "Paste", Cmd::Paste)),
+    Some((Glyph::Printer, "Print Screen", Cmd::Print)),
+    None,
+    Some((Glyph::Keypad, "Keypad", Cmd::Keypad)),
+    Some((Glyph::Keyboard, "Keyboard Map", Cmd::KeyMap)),
+];
+
+/// One session window.
+pub struct SessionWindow {
+    view: Box<dyn View>,
+    rx: chan::Receiver<Cmd>,
     state: Shared,
     st: RefCell<State>,
     /// The recent sessions generation the menu shows.
@@ -272,218 +735,41 @@ impl SessionWindow {
         let keymap = doc.keymap();
         let (tx, rx) = chan::channel::<Cmd>();
         let size = tn_size(opts.size);
-        let chrome_h = MENU_H + Toolbar::HEIGHT + StatusBar::HEIGHT;
-        // The screen's own size (scale 1) unless asked otherwise; a resize
-        // picks the largest scale that fits.
-        let s = scale.unwrap_or(1);
-        let (tw, th) = TerminalView::size_for(size.rows(), size.cols(), s);
-        let (w, h) = (tw, chrome_h + th);
-        let mut window = Window::new(0, 0, w, h, None);
-        window.set_label(&window_title(&doc, file.as_deref()));
-        window.set_icon(Some(qsa_ui::glyph::app_icon()));
-        window.set_color(colors::FACE);
-        window.size_range(320, 240, 0, 0);
-
-        let mut menu = menu_bar(0, 0, w);
-        let mut add = |path: &str, sc: Shortcut, c: Cmd, flag: MenuFlag| {
-            menu.add_emit_to(path, sc, flag, tx, c);
-        };
-        let n = MenuFlag::Normal;
-        add("&File/&Open Session...", Shortcut::Ctrl | 'o', Cmd::Open, n);
-        add("&File/&Save Session", Shortcut::Ctrl | 's', Cmd::Save, n);
-        add("&File/Save Session &As...", Shortcut::None, Cmd::SaveAs, n);
-        add(
-            &format!("{RECENT_MENU}/(none)"),
-            Shortcut::None,
-            Cmd::Recent(0),
-            MenuFlag::Inactive,
-        );
-        add(
-            "&File/P&roperties...",
-            Shortcut::None,
-            Cmd::Properties,
-            MenuFlag::MenuDivider,
-        );
-        add(
-            "&File/&Print Screen",
-            Shortcut::Ctrl | 'p',
-            Cmd::Print,
-            MenuFlag::MenuDivider,
-        );
-        add("&File/&Close", Shortcut::Alt | Key::F4, Cmd::Close, n);
-        add("&Edit/&Copy", Shortcut::Ctrl | 'c', Cmd::Copy, n);
-        add("&Edit/&Paste", Shortcut::Ctrl | 'v', Cmd::Paste, n);
-        add(
-            "&View/&Keypad",
-            Shortcut::None,
-            Cmd::Keypad,
-            MenuFlag::Toggle,
-        );
-        add(
-            "&View/Colour &Map/QS\\/400 &console",
-            Shortcut::None,
-            Cmd::Look(ColorMap::Console),
-            MenuFlag::Radio,
-        );
-        add(
-            "&View/Colour &Map/&Black on white",
-            Shortcut::None,
-            Cmd::Look(ColorMap::BlackOnWhite),
-            MenuFlag::Radio,
-        );
-        add("&Communication/&Connect", Shortcut::None, Cmd::Connect, n);
-        add(
-            "&Communication/&Disconnect",
-            Shortcut::None,
-            Cmd::Disconnect,
-            n,
-        );
-        add("&Communication/&Reconnect", Shortcut::None, Cmd::Connect, n);
-        add("&Actions/&Enter", Shortcut::None, Cmd::Key(K5250::Enter), n);
-        add("&Actions/&Reset", Shortcut::None, Cmd::Key(K5250::Reset), n);
-        add(
-            "&Actions/&Attention",
-            Shortcut::None,
-            Cmd::Key(K5250::Attention),
-            n,
-        );
-        add(
-            "&Actions/&System Request",
-            Shortcut::None,
-            Cmd::Key(K5250::SysReq),
-            n,
-        );
-        add("&Actions/&Help", Shortcut::None, Cmd::Key(K5250::Help), n);
-        add("&Actions/C&lear", Shortcut::None, Cmd::Key(K5250::Clear), n);
-        add(
-            "&Actions/&Keyboard Map...",
-            Shortcut::None,
-            Cmd::KeyMap,
-            MenuFlag::MenuDivider,
-        );
-        add(
-            "&Actions/&Load Keyboard Map...",
-            Shortcut::None,
-            Cmd::LoadKeymap,
-            n,
-        );
-        add(
-            "&Actions/E&xport Keyboard Map...",
-            Shortcut::None,
-            Cmd::ExportKeymap,
-            n,
-        );
-        add(RECORD_ITEM, Shortcut::None, Cmd::MacroRecord, n);
-        add("&Macro/&Play...", Shortcut::None, Cmd::MacroPlay, n);
-        add(
-            "&Macro/&Stop",
-            Shortcut::None,
-            Cmd::MacroStop,
-            MenuFlag::MenuDivider,
-        );
-        add(
-            "&Macro/&Edit...",
-            Shortcut::None,
-            Cmd::MacroEdit,
-            MenuFlag::MenuDivider,
-        );
-        add(
-            &format!("{RUN_MENU}/(none)"),
-            Shortcut::None,
-            Cmd::MacroRun(0),
-            MenuFlag::Inactive,
-        );
-        add("&Help/&Help Topics", Shortcut::None, Cmd::HelpTopics, n);
-        add(
-            "&Help/&About QS\\/400 Access for Desktop...",
-            Shortcut::None,
-            Cmd::About,
-            n,
-        );
-
-        let mut tb = Toolbar::new(0, MENU_H, w);
-        for (g, tip, c) in [
-            (Glyph::Connect, "Connect", Cmd::Connect),
-            (Glyph::Disconnect, "Disconnect", Cmd::Disconnect),
-        ] {
-            tb.add(g, tip, move || tx.send(c));
-        }
-        tb.separator();
-        for (g, tip, c) in [
-            (Glyph::Copy, "Copy", Cmd::Copy),
-            (Glyph::Paste, "Paste", Cmd::Paste),
-            (Glyph::Printer, "Print Screen", Cmd::Print),
-        ] {
-            tb.add(g, tip, move || tx.send(c));
-        }
-        tb.separator();
-        for (g, tip, c) in [
-            (Glyph::Keypad, "Keypad", Cmd::Keypad),
-            (Glyph::Keyboard, "Keyboard Map", Cmd::KeyMap),
-        ] {
-            tb.add(g, tip, move || tx.send(c));
-        }
-        tb.end();
-        let toolbar = tb.group().clone();
-
-        let top = MENU_H + Toolbar::HEIGHT;
-        let term = TerminalView::new(0, top, tw, th);
-        let mut keypad = Group::new(tw, top, KEYPAD_W, th, None);
-        keypad.set_frame(fltk::enums::FrameType::FlatBox);
-        keypad.set_color(colors::FACE);
-        for (i, (label, k)) in KEYPAD.iter().enumerate() {
-            let (col, row) = ((i % 3) as i32, (i / 3) as i32);
-            let gap = if i >= 24 { 8 } else { 0 };
-            let mut b: Button =
-                controls::button(tw + 4 + col * 58, top + 4 + row * 26 + gap, 54, 22, label);
-            b.clear_visible_focus();
-            let k = *k;
-            b.set_callback(move |_| tx.send(Cmd::Key(k)));
-        }
-        keypad.end();
-        keypad.make_resizable(false);
-        keypad.hide();
-        let status = StatusBar::new(0, h - StatusBar::HEIGHT, w);
-        window.end();
-        window.resizable(term.widget());
-        window.set_callback(move |_| {
-            if app::event() == Event::Close {
-                tx.send(Cmd::Close);
-            }
-        });
-
+        let title = window_title(&doc, file.as_deref());
         let record_to = state.borrow_mut().record_next.take();
         let terminal = Terminal::new(size, opts.ccsid);
         let sw = Rc::new_cyclic(|me: &Weak<SessionWindow>| {
             let me1 = me.clone();
-            term.on_key(move |p| me1.upgrade().is_some_and(|s| s.key_event(p)));
             let me2 = me.clone();
-            term.on_click(move |r, c| {
-                if let Some(s) = me2.upgrade() {
-                    s.click(r, c);
-                }
-            });
-            let me4 = me.clone();
-            term.on_hover(move |cell| {
-                me4.upgrade()
-                    .zip(cell)
-                    .is_some_and(|(s, (r, c))| s.hotspot_at(r, c).is_some())
-            });
             let me3 = me.clone();
-            term.on_paste(move |text| {
-                if let Some(s) = me3.upgrade() {
-                    s.paste(text);
-                }
-            });
+            let me4 = me.clone();
+            let cbs = TermCallbacks {
+                key: Box::new(move |p| me1.upgrade().is_some_and(|s| s.key_event(p))),
+                click: Box::new(move |r, c| {
+                    if let Some(s) = me2.upgrade() {
+                        s.click(r, c);
+                    }
+                }),
+                hover: Box::new(move |cell| {
+                    me4.upgrade()
+                        .zip(cell)
+                        .is_some_and(|(s, (r, c))| s.hotspot_at(r, c).is_some())
+                }),
+                paste: Box::new(move |text| {
+                    if let Some(s) = me3.upgrade() {
+                        s.paste(text);
+                    }
+                }),
+            };
+            let s = scale.unwrap_or(1);
+            #[cfg(windows)]
+            let view = super::window_win::build(&title, size.rows(), size.cols(), s, tx, cbs);
+            #[cfg(not(windows))]
+            let view: Box<dyn View> =
+                Box::new(build_fltk(&title, size.rows(), size.cols(), s, tx, cbs));
             SessionWindow {
-                window,
-                term,
-                keypad,
-                toolbar,
-                status,
-                menu,
+                view,
                 rx,
-                tx,
                 state: state.clone(),
                 recent_gen: Cell::new(None),
                 st: RefCell::new(State {
@@ -508,12 +794,6 @@ impl SessionWindow {
                 }),
             }
         });
-        let me = Rc::downgrade(&sw);
-        sw.window.clone().resize_callback(move |_, _, _, _, _| {
-            if let Some(s) = me.upgrade() {
-                s.layout();
-            }
-        });
         let color = sw.st.borrow().opts.color;
         sw.set_color_map(color);
         sw.refresh_recent();
@@ -522,42 +802,60 @@ impl SessionWindow {
         sw
     }
 
+    /// Shows the window and raises it.
+    pub fn show(&self) {
+        self.view.show();
+        self.view.focus_terminal();
+    }
+
+    /// Hides the window.
+    pub fn hide(&self) {
+        self.view.hide();
+    }
+
+    /// Whether the window is open.
+    pub fn shown(&self) -> bool {
+        self.view.shown()
+    }
+
+    /// Where the window is, in FLTK's units.
+    pub fn position(&self) -> (i32, i32) {
+        let (x, y, _, _) = self.view.rect();
+        (x, y)
+    }
+
+    /// Moves the window by `dx`, `dy`.
+    pub fn move_by(&self, dx: i32, dy: i32) {
+        let (x, y, w, h) = self.view.rect();
+        self.view.set_rect(x + dx, y + dy, w, h);
+    }
+
+    /// The window as a screenshot view.
+    pub fn view(&self) -> qsa_ui::goldens::View {
+        self.view.view()
+    }
+
+    /// The window, as the owner of a dialog.
+    pub fn owner(&self) -> &dyn Owner {
+        self.view.owner()
+    }
+
     /// Rebuilds Macro > Run from the session file's macro list.
     fn refresh_macros(&self) {
         let files = self.st.borrow().doc.macros.files.clone();
-        let tx = self.tx;
-        let mut menu = self.menu.clone();
-        let idx = menu.find_index(RUN_MENU);
-        if idx >= 0 {
-            let _ = menu.clear_submenu(idx);
-        }
-        if files.is_empty() {
-            menu.add_emit_to(
-                &format!("{RUN_MENU}/(none)"),
-                Shortcut::None,
-                MenuFlag::Inactive,
-                tx,
-                Cmd::MacroRun(0),
-            );
-            return;
-        }
-        for (i, p) in files.iter().enumerate() {
-            let name = MacroFile::load(p)
-                .map(|m| m.display_name(Some(p)))
-                .unwrap_or_else(|_| {
-                    p.file_stem()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default()
-                });
-            let label = format!("&{} {}", i + 1, recent::escape(&name));
-            menu.add_emit_to(
-                &format!("{RUN_MENU}/{label}"),
-                Shortcut::None,
-                MenuFlag::Normal,
-                tx,
-                Cmd::MacroRun(i),
-            );
-        }
+        let names: Vec<String> = files
+            .iter()
+            .map(|p| {
+                MacroFile::load(p)
+                    .map(|m| m.display_name(Some(p)))
+                    .unwrap_or_else(|_| {
+                        p.file_stem()
+                            .map(|s| s.to_string_lossy().into_owned())
+                            .unwrap_or_default()
+                    })
+            })
+            .collect();
+        self.view.set_macros(&names);
     }
 
     /// Whether a macro is running in this session.
@@ -568,17 +866,14 @@ impl SessionWindow {
     /// Starts running a macro read from `path`.
     pub fn play(&self, m: &MacroFile, path: &Path) {
         if self.st.borrow().macro_rec.is_some() {
-            self.status
-                .clone()
+            self.view
                 .set_message("Stop recording before running a macro.");
             return;
         }
         let name = m.display_name(Some(path));
         crate::log!("running macro {name} from {}", path.display());
         self.st.borrow_mut().player = Some(Player::new(m, &name));
-        self.status
-            .clone()
-            .set_message(&format!("Running macro {name}."));
+        self.view.set_message(&format!("Running macro {name}."));
         self.run_macro();
     }
 
@@ -612,7 +907,7 @@ impl SessionWindow {
                 Act::Prompt { label, hidden } => {
                     let v = qsa_ui::InputBox::new(&format!("Macro {name}"), &format!("{label}:"))
                         .hidden(hidden)
-                        .run(Some(&self.window));
+                        .run(Some(self.view.owner()));
                     if let Some(p) = self.st.borrow_mut().player.as_mut() {
                         p.answer(v);
                     }
@@ -624,9 +919,7 @@ impl SessionWindow {
                 Act::Done => {
                     self.st.borrow_mut().player = None;
                     crate::log!("macro {name} ended");
-                    self.status
-                        .clone()
-                        .set_message(&format!("Macro {name} ended."));
+                    self.view.set_message(&format!("Macro {name} ended."));
                     return;
                 }
                 Act::Failed { step, reason } => {
@@ -659,41 +952,31 @@ impl SessionWindow {
 
     fn toggle_recording(&self) {
         let rec = self.st.borrow_mut().macro_rec.take();
-        let menu = self.menu.clone();
         let Some(rec) = rec else {
             if self.playing() {
-                self.status
-                    .clone()
+                self.view
                     .set_message("Wait for the macro to end, or stop it, before recording.");
                 return;
             }
             self.st.borrow_mut().macro_rec = Some(MacroRecorder::new());
-            if let Some(mut item) = menu.find_item(RECORD_ITEM) {
-                item.set_label("Stop &Recording");
-            }
-            self.status
-                .clone()
+            self.view.set_recording(true);
+            self.view
                 .set_message("Recording a macro. Select Macro > Stop Recording when done.");
             return;
         };
-        let idx = menu.find_index("&Macro/Stop &Recording");
-        if idx >= 0
-            && let Some(mut item) = menu.at(idx)
-        {
-            item.set_label("&Record...");
-        }
+        self.view.set_recording(false);
         let steps = rec.finish();
         if steps.is_empty() {
-            self.status.clone().set_message("Nothing was recorded.");
+            self.view.set_message("Nothing was recorded.");
             return;
         }
         let Some(name) = qsa_ui::InputBox::new("Record Macro", "Macro name:")
             .value("Macro")
-            .run(Some(&self.window))
+            .run(Some(self.view.owner()))
             .map(|n| n.trim().to_owned())
             .filter(|n| !n.is_empty())
         else {
-            self.status.clone().set_message("The macro was not kept.");
+            self.view.set_message("The macro was not kept.");
             return;
         };
         let file = files::file_name_for(&name, qsa_config::qsm::EXTENSION);
@@ -703,7 +986,7 @@ impl SessionWindow {
             files::MACRO_PATTERN,
             &file,
         ) else {
-            self.status.clone().set_message("The macro was not kept.");
+            self.view.set_message("The macro was not kept.");
             return;
         };
         let path = files::with_extension(path, qsa_config::qsm::EXTENSION);
@@ -721,7 +1004,7 @@ impl SessionWindow {
                 &format!("{} could not be written: {e}", path.display()),
             )
             .glyph(Glyph::Cross)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
             return;
         }
         let abs = std::path::absolute(&path).unwrap_or(path);
@@ -747,8 +1030,7 @@ impl SessionWindow {
     /// Starts waiting for a click on the screen (for the Macro editor).
     pub fn begin_pick(&self) {
         self.st.borrow_mut().pick = Pick::Waiting;
-        self.status
-            .clone()
+        self.view
             .set_message("Click the text to wait for. Press Esc to cancel.");
     }
 
@@ -765,7 +1047,7 @@ impl SessionWindow {
     /// Stops waiting for a click.
     pub fn end_pick(&self) {
         self.st.borrow_mut().pick = Pick::Off;
-        self.status.clone().set_message("");
+        self.view.set_message("");
     }
 
     /// The word at a screen position (from 0): its column (from 1) and text.
@@ -799,16 +1081,14 @@ impl SessionWindow {
             let st = self.st.borrow();
             (st.doc.session.window, st.doc.session.keypad_visible)
         };
-        let mut w = self.window.clone();
         match geometry {
             Some(g) if g.w > 100 && g.h > 100 => {
                 let (sx, sy, sw, sh) = app::screen_work_area(0);
                 let x = g.x.clamp(sx, (sx + sw - 100).max(sx));
                 let y = g.y.clamp(sy, (sy + sh - 100).max(sy));
-                w.resize(x, y, g.w, g.h);
-                self.layout();
+                self.view.set_rect(x, y, g.w, g.h);
             }
-            _ => qsa_ui::propdialog::center_on(&mut w, parent),
+            _ => self.view.centre_on(parent),
         }
         if keypad {
             self.set_keypad(true);
@@ -846,10 +1126,7 @@ impl SessionWindow {
             return;
         }
         self.recent_gen.set(Some(gen_now));
-        let tx = self.tx;
-        recent::fill(&mut self.menu.clone(), RECENT_MENU, &list, |m, path, i| {
-            m.add_emit_to(path, Shortcut::None, MenuFlag::Normal, tx, Cmd::Recent(i));
-        });
+        self.view.set_recent(&list);
     }
 
     fn set_title(&self) {
@@ -857,7 +1134,7 @@ impl SessionWindow {
             let st = self.st.borrow();
             window_title(&st.doc, st.file.as_deref())
         };
-        self.window.clone().set_label(&t);
+        self.view.set_title(&t);
     }
 
     /// The session file brought up to date with the window: its settings,
@@ -872,14 +1149,9 @@ impl SessionWindow {
         f.session.device_name = st.opts.device.clone();
         f.session.colour_map = st.opts.color;
         f.session.keypad_visible = st.keypad;
-        let w = &self.window;
+        let (x, y, w, h) = self.view.rect();
         let kw = if st.keypad { KEYPAD_W } else { 0 };
-        f.session.window = Some(Geometry {
-            x: w.x(),
-            y: w.y(),
-            w: w.w() - kw,
-            h: w.h(),
-        });
+        f.session.window = Some(Geometry { x, y, w: w - kw, h });
         if f.keymap.is_some() || st.keymap != KeyMap::defaults() {
             f.set_keymap(&st.keymap);
         }
@@ -939,7 +1211,7 @@ impl SessionWindow {
                     &format!("{} could not be written: {e}", path.display()),
                 )
                 .glyph(Glyph::Cross)
-                .run(Some(&self.window));
+                .run(Some(self.view.owner()));
             }
         }
     }
@@ -959,7 +1231,7 @@ impl SessionWindow {
         let version = crate::qap::version_of(&self.state, &p.system, p.tls);
         let edited = {
             let systems = self.state.borrow().systems.clone();
-            props::edit(Some(&self.window), &title, &p, &systems, version)
+            props::edit(Some(self.view.owner()), &title, &p, &systems, version)
         };
         let Some(p) = edited else { return };
         {
@@ -1029,7 +1301,7 @@ impl SessionWindow {
                 &format!("{} could not be written: {e}", path.display()),
             )
             .glyph(Glyph::Cross)
-            .run(Some(&self.window));
+            .run(Some(self.view.owner()));
         }
     }
 
@@ -1047,60 +1319,12 @@ impl SessionWindow {
     /// Shows or hides the keypad, widening the window for it.
     pub fn set_keypad(&self, on: bool) {
         let was = std::mem::replace(&mut self.st.borrow_mut().keypad, on);
-        let mut win = self.window.clone();
-        let mut kp = self.keypad.clone();
-        if on != was {
-            // The terminal keeps its width; the window widens for the keypad.
-            let dw = if on { KEYPAD_W } else { -KEYPAD_W };
-            let (x, y, w, h) = (win.x(), win.y(), win.w(), win.h());
-            win.resize(x, y, w + dw, h);
-        }
-        self.layout();
-        if on {
-            kp.show();
-        } else {
-            kp.hide();
-        }
-        if let Some(mut item) = self.menu.find_item("&View/&Keypad") {
-            if on {
-                item.set();
-            } else {
-                item.clear();
-            }
-        }
-        win.redraw();
-    }
-
-    /// Places every part for the window's size: bars across the top and
-    /// bottom, the keypad (when shown) at the right, the terminal in the
-    /// rest.
-    fn layout(&self) {
-        let (w, h) = (self.window.w(), self.window.h());
-        let top = MENU_H + Toolbar::HEIGHT;
-        let body = (h - top - StatusBar::HEIGHT).max(1);
-        let kw = if self.st.borrow().keypad { KEYPAD_W } else { 0 };
-        self.menu.clone().resize(0, 0, w, MENU_H);
-        self.toolbar.clone().resize(0, MENU_H, w, Toolbar::HEIGHT);
-        self.term
-            .widget()
-            .clone()
-            .resize(0, top, (w - kw).max(1), body);
-        self.keypad.clone().resize(w - kw, top, KEYPAD_W, body);
-        self.status
-            .group()
-            .clone()
-            .resize(0, h - StatusBar::HEIGHT, w, StatusBar::HEIGHT);
+        self.view.set_keypad(on, on != was);
     }
 
     fn set_color_map(&self, c: ColorMap) {
         self.st.borrow_mut().opts.color = c;
-        let path = match c {
-            ColorMap::Console => "&View/Colour &Map/QS\\/400 &console",
-            ColorMap::BlackOnWhite => "&View/Colour &Map/&Black on white",
-        };
-        if let Some(mut item) = self.menu.find_item(path) {
-            item.set();
-        }
+        self.view.set_color_map(c);
         self.refresh();
     }
 
@@ -1111,7 +1335,7 @@ impl SessionWindow {
         if st.terminal.screen.alarm {
             st.terminal.screen.alarm = false;
             if connected {
-                fltk::dialog::beep(fltk::dialog::BeepType::Default);
+                self.view.beep(false);
             }
         }
         let s = &st.terminal.screen;
@@ -1135,26 +1359,25 @@ impl SessionWindow {
             tls: matches!(st.security, Security::Tls { .. }) && st.conn != Conn::Idle,
             cursor: (r + 1, c + 1),
         };
-        self.term.set_look(Look {
+        let look = Look {
             scheme: scheme(st.opts.color),
             greyed: st.conn == Conn::Disconnected,
-        });
-        self.term.show_screen(s, &oia, connected);
-        let mut bar = self.status.clone();
+        };
+        self.view.show_screen(s, &oia, connected, look);
         let (text, kind) = match st.conn {
             Conn::Connected => ("Connected", Status::Active),
             Conn::Connecting => ("Connecting", Status::Neutral),
             Conn::Idle | Conn::Disconnected => ("Not connected", Status::Error),
         };
-        bar.set_status(&format!("{}: {text}", st.opts.system), kind);
+        self.view
+            .set_status(&format!("{}: {text}", st.opts.system), kind);
     }
 
     fn report(&self, m: &Message, modal: bool) {
         crate::log!("{m}");
-        let mut bar = self.status.clone();
-        bar.set_message(&m.to_string());
+        self.view.set_message(&m.to_string());
         if modal {
-            msgdetails::show_message(Some(&self.window), m);
+            msgdetails::show_message(Some(self.view.owner()), m);
         }
     }
 
@@ -1229,7 +1452,7 @@ impl SessionWindow {
             self.report(&qsa_msg::message(id::AUTO_SIGNON_NEEDS_TLS, &[]), false);
             return None;
         }
-        let h = crate::qap::session(Some(&self.window), &self.state, system)?;
+        let h = crate::qap::session(Some(self.view.owner()), &self.state, system)?;
         let got = crate::qap::busy(|| {
             let mut c = crate::qap::lock(&h);
             let r = c.telnet_ticket()?;
@@ -1257,10 +1480,9 @@ impl SessionWindow {
                 match (e.status(), &x.server) {
                     // TCP1A55 and the like, as the system sent them.
                     (Some(qap_client::Status::NotAuthorized), Some(m)) => {
-                        let mut bar = self.status.clone();
-                        bar.set_message(&x.line());
+                        self.view.set_message(&x.line());
                         msgdetails::show_system_message(
-                            Some(&self.window),
+                            Some(self.view.owner()),
                             None,
                             &crate::qap::shown(m),
                         );
@@ -1358,7 +1580,7 @@ impl SessionWindow {
         }
         let out = st.terminal.key(k);
         if out.error.is_some() {
-            fltk::dialog::beep(fltk::dialog::BeepType::Error);
+            self.view.beep(true);
         }
         for rec in &out.send {
             self.send(&mut st, rec);
@@ -1435,7 +1657,7 @@ impl SessionWindow {
         }
         let out = st.terminal.paste(text);
         if out.error.is_some() {
-            fltk::dialog::beep(fltk::dialog::BeepType::Error);
+            self.view.beep(true);
         }
         for rec in &out.send {
             self.send(&mut st, rec);
@@ -1448,11 +1670,11 @@ impl SessionWindow {
         let st = self.st.borrow();
         let s = &st.terminal.screen;
         let text = self
-            .term
+            .view
             .selected_text(s)
             .unwrap_or_else(|| qsa_ui::terminal::block_text(s, 0, 0, s.rows() - 1, s.cols() - 1));
-        app::copy(&text);
-        self.term.set_selection(None);
+        self.view.copy(&text);
+        self.view.clear_selection();
     }
 
     fn print(&self) {
@@ -1484,7 +1706,7 @@ impl SessionWindow {
                     &format!("{} could not be written: {e}", path.display()),
                 )
                 .glyph(Glyph::Cross)
-                .run(Some(&self.window));
+                .run(Some(self.view.owner()));
             }
         }
     }
@@ -1497,7 +1719,7 @@ impl SessionWindow {
                 st.keymap.clone(),
             )
         };
-        if let Some(map) = keymapdlg::run(Some(&self.window), &title, &map) {
+        if let Some(map) = keymapdlg::run(Some(self.view.owner()), &title, &map) {
             self.st.borrow_mut().keymap = map;
         }
     }
@@ -1514,7 +1736,7 @@ impl SessionWindow {
                         "Open Session",
                         files::SESSION_PATTERN,
                     ) {
-                        crate::open::open_path(&self.state, &p, Some(&self.window));
+                        crate::open::open_path(&self.state, &p, Some(self.view.owner()));
                     }
                 }
                 Cmd::Save => self.save(),
@@ -1522,7 +1744,7 @@ impl SessionWindow {
                 Cmd::Recent(i) => {
                     let p = self.state.borrow().settings.recent_sessions.get(i).cloned();
                     if let Some(p) = p {
-                        crate::open::open_path(&self.state, &p, Some(&self.window));
+                        crate::open::open_path(&self.state, &p, Some(self.view.owner()));
                     }
                 }
                 Cmd::Properties => self.properties(),
@@ -1545,7 +1767,7 @@ impl SessionWindow {
                         "Edit Macro",
                         files::MACRO_PATTERN,
                     ) {
-                        crate::macros::editor::open(&p, Some(&self.window));
+                        crate::macros::editor::open(&p, Some(self.view.owner()));
                     }
                 }
                 Cmd::MacroRun(i) => {
@@ -1557,7 +1779,11 @@ impl SessionWindow {
                 Cmd::Connect => self.connect(None),
                 Cmd::Disconnect => self.user_disconnect(),
                 Cmd::Copy => self.copy(),
-                Cmd::Paste => app::paste_text(self.term.widget()),
+                Cmd::Paste => {
+                    if let Some(text) = self.view.paste() {
+                        self.paste(&text);
+                    }
+                }
                 Cmd::Print => self.print(),
                 Cmd::Keypad => {
                     let on = !self.st.borrow().keypad;
@@ -1567,14 +1793,14 @@ impl SessionWindow {
                 Cmd::Look(c) => self.set_color_map(c),
                 Cmd::Key(k) => {
                     self.key(k);
-                    let _ = self.term.widget().clone().take_focus();
+                    self.view.focus_terminal();
                 }
-                Cmd::About => crate::about::show(Some(&self.window)),
+                Cmd::About => crate::about::show(Some(self.view.owner())),
                 Cmd::HelpTopics => crate::help::show(crate::help::topic::DISPLAY_5250),
                 Cmd::Close => {
                     self.st.borrow_mut().player = None;
                     self.disconnect_quietly();
-                    self.window.clone().hide();
+                    self.view.hide();
                 }
             }
         }
@@ -1592,7 +1818,7 @@ impl SessionWindow {
         if self.playing() {
             self.run_macro();
         }
-        self.window.shown()
+        self.view.shown()
     }
 
     fn net(&self, ev: FromNet) {
@@ -1603,7 +1829,7 @@ impl SessionWindow {
                 st.security = sec;
                 st.conn = Conn::Connected;
                 drop(st);
-                self.status.clone().set_message("");
+                self.view.set_message("");
             }
             FromNet::Ready(mode) => {
                 self.st.borrow_mut().mode = Some(mode);
@@ -1629,10 +1855,10 @@ impl SessionWindow {
                     )
                     .glyph(Glyph::Cross)
                     .buttons(&["Retry without device name", "Close", "Details..."], 0, 1)
-                    .run(Some(&self.window));
+                    .run(Some(self.view.owner()));
                     match choice {
                         0 => self.connect(Some(String::new())),
-                        2 => msgdetails::show_details(Some(&self.window), &m),
+                        2 => msgdetails::show_details(Some(self.view.owner()), &m),
                         _ => {}
                     }
                 }
@@ -1713,7 +1939,7 @@ impl SessionWindow {
                 info,
             })) => {
                 if trust::ask_and_trust(
-                    Some(&self.window),
+                    Some(self.view.owner()),
                     &self.state,
                     system,
                     &reason,

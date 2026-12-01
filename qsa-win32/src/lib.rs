@@ -104,7 +104,7 @@ pub use richedit::{RichEdit, Run};
 pub use sender::{UiReceiver, UiSender, channel};
 pub use sheet::{property_sheet, property_sheet_at};
 pub use statusbar::StatusBar;
-pub use surface::{KeyInput, Mouse, Painter, SurfaceHandler, key_char, surface};
+pub use surface::{KeyInput, Mouse, Painter, SurfaceHandler, beep, key_char, surface};
 pub use taskdialog::{
     TaskButtons, TaskDialog, TaskIcon, TaskWatcher, task_dialog, task_dialog_watched,
 };

@@ -6,17 +6,20 @@
 //! with Change... and Reset to defaults. Functions without a key are listed
 //! too, as `(none)`, so they can be given one. On Windows the dialog is one
 //! of the common controls ([`native`]); elsewhere it is drawn with FLTK
-//! ([`build`]). Change... asks for the key with [`capture`], which names
-//! keys as the 5250 window does, and is FLTK's on every platform until that
-//! window is.
+//! ([`build`]). Change... asks for the key with `capture`, which names
+//! keys as the 5250 window does: a window of the common controls on Windows
+//! (`super::keycapture_win`), FLTK's elsewhere.
 
 use qsa_ui::Owner;
 use qsa_ui::chan::{self, Emit};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(not(windows))]
 use fltk::app;
+#[cfg(not(windows))]
 use fltk::enums::{Align, Event, FrameType};
+#[cfg(not(windows))]
 use fltk::frame::Frame;
 use fltk::prelude::*;
 use fltk::window::Window;
@@ -24,9 +27,11 @@ use qsa_config::KeyMap;
 use qsa_config::keymap::{FUNCTIONS, function_label};
 use qsa_ui::controls::{self, Switch};
 use qsa_ui::listtable::{Cell, ListTable};
+#[cfg(not(windows))]
 use qsa_ui::propdialog::center_on;
 use qsa_ui::theme::{self, colors};
 
+#[cfg(not(windows))]
 use super::keys::key_name;
 
 pub const W: i32 = 470;
@@ -252,7 +257,7 @@ fn run_fltk(parent: Option<&dyn Owner>, title: &str, map: &KeyMap) -> Option<Key
     result
 }
 
-enum Captured {
+pub(super) enum Captured {
     Key(String),
     Clear,
     Cancel,
@@ -260,6 +265,7 @@ enum Captured {
 
 /// Asks for a key: the next key pressed (Right Ctrl on release) is shown;
 /// OK takes it.
+#[cfg(not(windows))]
 fn capture(parent: &dyn Owner, function: &str) -> Captured {
     let (w, h) = (340, 150);
     let m = 10;
@@ -380,13 +386,12 @@ mod native {
     use qsa_config::KeyMap;
     use qsa_config::keymap::function_label;
     use qsa_ui::Owner;
-    use qsa_ui::native::Native;
     use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN};
     use qsa_win32::{
         Align, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code, id,
     };
 
-    use super::{Row, capture, change, row_text, rows};
+    use super::{Row, change, row_text, rows};
 
     const LIST: u16 = 100;
     const CHANGE: u16 = 101;
@@ -440,7 +445,7 @@ mod native {
                 return;
             };
             let label = function_label(&row.function).to_owned();
-            let captured = capture(&Native(d), &label);
+            let captured = crate::session::keycapture_win::capture(d, &label);
             qsa_ui::native::after_modal();
             let changed = change(&self.map.borrow(), &row, captured);
             if let Some((map, at)) = changed {

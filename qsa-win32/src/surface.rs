@@ -428,7 +428,18 @@ pub fn key_char(vk: u16) -> Option<char> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MapVirtualKeyW};
     // SAFETY: the call takes plain values.
     let c = unsafe { MapVirtualKeyW(u32::from(vk), MAPVK_VK_TO_CHAR) } & 0x7FFF;
-    char::from_u32(c).filter(|c| *c != ' ')
+    char::from_u32(c).filter(|c| *c != '\0')
+}
+
+/// Sounds the system's beep: its error sound when `error`, else its
+/// default.
+pub fn beep(error: bool) {
+    use windows::Win32::System::Diagnostics::Debug::MessageBeep;
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONHAND, MB_OK};
+    // SAFETY: the call takes a plain value.
+    unsafe {
+        let _ = MessageBeep(if error { MB_ICONHAND } else { MB_OK });
+    }
 }
 
 fn set_cursor(hand: bool) {

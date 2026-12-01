@@ -76,7 +76,7 @@ fn replayed(name: &str) -> tn5250::terminal::Terminal {
     tn5250::replay::replay(&rec).terminal
 }
 
-fn session(state: &Shared, keypad: bool, keep: &mut Vec<Rc<SessionWindow>>) -> Window {
+fn session(state: &Shared, keypad: bool, keep: &mut Vec<Rc<SessionWindow>>) -> View {
     let opts = StartOptions {
         system: "sys1.example.net".into(),
         size: ScreenSize::S24x80,
@@ -89,9 +89,9 @@ fn session(state: &Shared, keypad: bool, keep: &mut Vec<Rc<SessionWindow>>) -> W
     let s = SessionWindow::build(state, opts, Some(1));
     s.show_terminal(replayed("qs400-signon-24x80"), Conn::Connected);
     s.set_keypad(keypad);
-    let w = s.window.clone();
+    let v = s.view();
     keep.push(s);
-    w
+    v
 }
 
 fn certificate() -> View {
@@ -1725,11 +1725,8 @@ fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View
         "start-5250".to_owned(),
         start::view(state, Some("sys1.example.net")),
     ));
-    out.push(("session".to_owned(), session(state, false, keep).into()));
-    out.push((
-        "session-keypad".to_owned(),
-        session(state, true, keep).into(),
-    ));
+    out.push(("session".to_owned(), session(state, false, keep)));
+    out.push(("session-keypad".to_owned(), session(state, true, keep)));
     out.push((
         "keyboard-map".to_owned(),
         keymapdlg::view("Keyboard Map - sys1.example.net", &KeyMap::defaults()),

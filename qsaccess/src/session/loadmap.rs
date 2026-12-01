@@ -167,7 +167,7 @@ pub fn run(state: &Shared, path: &Path, parent: Option<&dyn Owner>) {
     match target {
         Some(Target::Session(s)) => {
             s.load_keymap(file.map, path);
-            s.window.clone().show();
+            s.show();
         }
         Some(Target::NewSessions) => {
             let mut st = state.borrow_mut();
