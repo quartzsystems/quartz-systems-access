@@ -1657,9 +1657,11 @@ fn dispatch(
                     colour: &mut colour,
                 },
             );
-            // An edit control keeps its own colours.
+            // Only a static control or a button (a radio button or check
+            // box) takes the page's colour: an edit control or a combo box
+            // keeps its own.
             let mut on_window = false;
-            if Hwnd(control).class_name() != "Edit" {
+            if matches!(Hwnd(control).class_name().as_str(), "Static" | "Button") {
                 handler.event(
                     hwnd,
                     Event::StaticBackground {

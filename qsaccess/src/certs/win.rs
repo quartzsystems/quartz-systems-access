@@ -64,8 +64,15 @@ impl State {
         tabs.select(0);
         let list = ListView::create(w, LIST);
         let dpi = w.dpi();
+        // The last column takes what is left of the list's width as the
+        // window opens; set once, as the list is made, so that its heading
+        // is drawn whole.
+        let used: i32 = COLUMNS[..5].iter().map(|c| c.1).sum();
+        let list_w = W - 2 * 10 - 95 - 8 - 2 * 10;
+        let mut columns = COLUMNS;
+        columns[5].1 = (list_w - 24 - used).max(columns[5].1);
         list.set_columns(
-            &COLUMNS
+            &columns
                 .iter()
                 .map(|(t, px)| Column::new(t, scale(*px, dpi), Align::Left))
                 .collect::<Vec<_>>(),
@@ -106,9 +113,6 @@ impl State {
         let lw = page.width - bw - s(8);
         w.item(LIST)
             .set_rect(Rect::new(page.x, page.y, lw, page.height));
-        let list = ListView::of(w.item(LIST));
-        let used: i32 = (0..5).map(|c| list.column_width(c)).sum();
-        list.set_column_width(5, (lw - s(24) - used).max(s(110)));
         let bx = page.x + lw + s(8);
         let mut y = page.y;
         for (id, gap) in [
