@@ -111,6 +111,14 @@ impl CheckList {
     /// template is. Its boxes are added here.
     pub fn of(control: Hwnd) -> CheckList {
         let extended = LVS_EX_CHECKBOXES | LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER;
+        // Once: a list that has the styles already is left alone. Setting
+        // the look again has the list redraw and tell its owner, and an
+        // owner that looks at its list while it handles that is never done.
+        /// LVM_GETEXTENDEDLISTVIEWSTYLE.
+        const GET_EXTENDED: u32 = 0x1037;
+        if control.send(GET_EXTENDED, 0, 0) as u32 & extended == extended {
+            return CheckList(control);
+        }
         control.send(
             LVM_SETEXTENDEDLISTVIEWSTYLE,
             extended as usize,
