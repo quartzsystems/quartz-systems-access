@@ -37,7 +37,6 @@ const PREVIOUS: u16 = 106;
 const NEXT: u16 = 107;
 const PAGING: u16 = 108;
 const CANCEL_READ: u16 = 109;
-const AUTO_REFRESH_LABEL: u16 = 110;
 const AUTO_REFRESH: u16 = 111;
 const STATUS: u16 = 112;
 const TOOLBAR: u16 = 113;
@@ -164,6 +163,7 @@ struct State {
     toolbar: Cell<Option<Toolbar>>,
     rows: RefCell<Vec<Row>>,
     labels: RefCell<Vec<(Hwnd, i32)>>,
+    auto_refresh_label: Cell<Option<Hwnd>>,
     status: Cell<Option<StatusBar>>,
 }
 
@@ -227,7 +227,8 @@ impl State {
         controls::button(w, NEXT, "&Next", false);
         controls::status_text(w, PAGING, &format!("{} files a page", self.rows_per_page));
         controls::button(w, CANCEL_READ, "Cancel &Reading", false).set_visible(false);
-        controls::status_text(w, AUTO_REFRESH_LABEL, "Auto-refres&h:");
+        let ar = controls::label(w, "Auto-refres&h:");
+        self.auto_refresh_label.set(Some(ar));
         let ar = Combo::drop_list(w, AUTO_REFRESH);
         for s in qsa_config::settings::AUTO_REFRESH {
             ar.add(&super::auto_refresh_label(s));
@@ -266,11 +267,11 @@ impl State {
         let fy = th + s(6);
         let mut x = m;
         let fields = [
-            (USER, 110),
-            (OUTQ, 160),
+            (USER, 100),
+            (OUTQ, 150),
             (STATUS_FILTER, 90),
-            (FORM_TYPE, 74),
-            (USER_DATA, 90),
+            (FORM_TYPE, 70),
+            (USER_DATA, 86),
         ];
         for ((label, lw), (id, fw)) in self.labels.borrow().iter().zip(fields) {
             label.set_rect(Rect::new(x, fy + s(3), s(*lw), s(16)));
@@ -281,7 +282,7 @@ impl State {
                 s(200)
             };
             w.item(id).set_rect(Rect::new(x, fy, s(fw), h));
-            x += s(fw) + s(10);
+            x += s(fw) + s(8);
         }
         w.item(GO).set_rect(Rect::new(x, fy - s(1), bw, bh));
         let ly = fy + fh + s(8);
@@ -295,7 +296,10 @@ impl State {
             .set_rect(Rect::new(m + 2 * bw + s(18), py + s(4), s(300), s(16)));
         w.item(CANCEL_READ)
             .set_rect(Rect::new(width - m - 3 * bw - s(230), py, bw + s(20), bh));
-        w.item(AUTO_REFRESH_LABEL).set_rect(Rect::new(
+        let Some(ar) = self.auto_refresh_label.get() else {
+            return;
+        };
+        ar.set_rect(Rect::new(
             width - m - s(110) - s(86),
             py + s(4),
             s(82),
@@ -588,6 +592,7 @@ pub fn build(system: &str, rows: u32, refresh_secs: u32, tx: Sender<Cmd>) -> Box
         toolbar: Cell::new(None),
         rows: RefCell::new(Vec::new()),
         labels: RefCell::new(Vec::new()),
+        auto_refresh_label: Cell::new(None),
         status: Cell::new(None),
     });
     let dpi = qsa_win32::metrics::system_dpi();

@@ -343,6 +343,13 @@ impl State {
         let area = Rect::new(m, m, width - 2 * m, height - 3 * m - bh - s(24));
         tabs.hwnd().set_rect(area);
         let page = tabs.page_rect(area);
+        // A margin inside the page.
+        let page = Rect::new(
+            page.x + s(6),
+            page.y + s(6),
+            page.width - 2 * s(6),
+            page.height - 2 * s(6),
+        );
         // -1000 is a button one pixel above the field it sits beside.
         let at = |v: i32, from: i32, size: i32| match v {
             -1_000 => from - s(1),
@@ -394,6 +401,10 @@ impl Handler for Handle {
             }
             Event::Size { width, height, .. } => {
                 st.layout(w, width, height);
+                Reply::Handled
+            }
+            Event::StaticBackground { control, window } => {
+                *window = st.places.borrow().iter().any(|p| p.hwnd == control);
                 Reply::Handled
             }
             Event::TabChanged { id: TABS } => {

@@ -96,6 +96,13 @@ impl State {
         let area = Rect::new(m, m, width - 2 * m, height - 3 * m - bh);
         tabs.hwnd().set_rect(area);
         let page = tabs.page_rect(area);
+        // A margin inside the page.
+        let page = Rect::new(
+            page.x + s(6),
+            page.y + s(6),
+            page.width - 2 * s(6),
+            page.height - 2 * s(6),
+        );
         let lw = page.width - bw - s(8);
         w.item(LIST)
             .set_rect(Rect::new(page.x, page.y, lw, page.height));
@@ -157,6 +164,10 @@ impl Handler for Handle {
             }
             Event::MinSize(size) => {
                 *size = (scale(640, w.dpi()), scale(320, w.dpi()));
+                Reply::Handled
+            }
+            Event::StaticBackground { control, window } => {
+                *window = control == w.item(THIS_COMPUTER);
                 Reply::Handled
             }
             Event::TabChanged { id: TABS } => {

@@ -506,7 +506,7 @@ pub struct Tabs(Hwnd);
 impl Tabs {
     /// A tab control with no tabs.
     pub fn create(parent: Hwnd, id: u16) -> Tabs {
-        Tabs(Window::control(
+        let tabs = Window::control(
             parent,
             WC_TABCONTROLW,
             "",
@@ -514,7 +514,25 @@ impl Tabs {
             WS_TABSTOP.0 | WS_CLIPSIBLINGS.0,
             0,
             id,
-        ))
+        );
+        // Below every other control, so that the pages' controls are over
+        // it whenever they were made.
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        // SAFETY: the call takes the control's handle and flags.
+        unsafe {
+            let _ = SetWindowPos(
+                tabs.0,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
+        Tabs(tabs)
     }
 
     /// A tab control that is already there.

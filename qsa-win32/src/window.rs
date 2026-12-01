@@ -322,6 +322,15 @@ pub enum Event<'a> {
         /// The column.
         column: usize,
     },
+    /// A static control, radio button or check box asks whether it sits on
+    /// a surface of the window colour (a tab's page) rather than the face
+    /// colour. Left as it is, it does not.
+    StaticBackground {
+        /// The control.
+        control: Hwnd,
+        /// What to fill in.
+        window: &'a mut bool,
+    },
     /// A list view asks whether a row is drawn in bold. Left as it is, it
     /// is not.
     ListRowBold {
@@ -1648,15 +1657,35 @@ fn dispatch(
                     colour: &mut colour,
                 },
             );
-            let colour = crate::metrics::chosen(colour?);
+            // An edit control keeps its own colours.
+            let mut on_window = false;
+            if Hwnd(control).class_name() != "Edit" {
+                handler.event(
+                    hwnd,
+                    Event::StaticBackground {
+                        control: Hwnd(control),
+                        window: &mut on_window,
+                    },
+                );
+            }
+            if colour.is_none() && !on_window {
+                return None;
+            }
             let dc = HDC(wparam.0 as *mut _);
             // SAFETY: for this message `wparam` is the control's device
-            // context, valid while the message is answered. The brush is
-            // the system's own, which is never freed.
+            // context, valid while the message is answered. The brushes
+            // are the system's own, which are never freed.
             unsafe {
-                SetTextColor(dc, colour.colorref());
+                if let Some(c) = colour {
+                    SetTextColor(dc, crate::metrics::chosen(c).colorref());
+                }
                 SetBkMode(dc, TRANSPARENT);
-                Some(GetSysColorBrush(COLOR_BTNFACE).0 as isize)
+                let back = if on_window {
+                    windows::Win32::Graphics::Gdi::COLOR_WINDOW
+                } else {
+                    COLOR_BTNFACE
+                };
+                Some(GetSysColorBrush(back).0 as isize)
             }
         }
         WM_CONTEXTMENU => {

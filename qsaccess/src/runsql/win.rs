@@ -373,6 +373,10 @@ impl Handler for Handle {
                 *size = (scale(640, w.dpi()), scale(420, w.dpi()));
                 Reply::Handled
             }
+            Event::StaticBackground { control, window } => {
+                *window = matches!(result_of(control.id()), Some((_, 3)));
+                Reply::Handled
+            }
             Event::TabChanged { id: TABS } => {
                 st.show_page(w, Tabs::of(w.item(TABS)).selected().unwrap_or(0));
                 Reply::Handled
