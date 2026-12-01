@@ -278,15 +278,21 @@ impl RichEdit {
             for (slot, unit) in format.szFaceName.iter_mut().zip(face.encode_utf16()) {
                 *slot = unit;
             }
+            // The format is set on the text once it is in: the control
+            // drops a link's effects from the place text is typed at, so
+            // that typing after a link does not go on with it.
+            let start = self.selection_start();
+            self.set_tabs(&run.tabs);
+            let piece = wide(&run.text);
+            self.0.send(EM_REPLACESEL, 0, piece.as_ptr() as isize);
+            let end = self.selection_start();
+            self.select(start, end);
             // As in `append`.
             self.0.send(
                 EM_SETCHARFORMAT,
                 SCF_SELECTION as usize,
                 (&raw mut format) as isize,
             );
-            self.set_tabs(&run.tabs);
-            let piece = wide(&run.text);
-            self.0.send(EM_REPLACESEL, 0, piece.as_ptr() as isize);
         }
         self.select(0, 0);
         self.scroll_to_line(0);
@@ -311,6 +317,15 @@ impl RichEdit {
         format.cTabCount = n as i16;
         // The structure is valid for the call, which copies it.
         self.0.send(EM_SETPARAFORMAT, 0, (&raw mut format) as isize);
+    }
+
+    /// Where the selection starts.
+    fn selection_start(self) -> usize {
+        use windows::Win32::UI::Controls::RichEdit::EM_EXGETSEL;
+        let mut range = CHARRANGE::default();
+        // The structure is valid for the call to fill.
+        self.0.send(EM_EXGETSEL, 0, (&raw mut range) as isize);
+        range.cpMin.max(0) as usize
     }
 
     /// Selects from `start` to `end`, positions in the document.
