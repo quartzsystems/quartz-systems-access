@@ -335,13 +335,11 @@ Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `certificate-management`, `certificate-management-this-computer`,
-  `printer-output`, `printer-output-held`, `printer-output-empty`,
-  `printer-output-live`, `transfer-download-source`, `transfer-download-columns`,
+  `transfer-download-source`, `transfer-download-columns`,
   `transfer-download-output`, `transfer-download-fixed`,
   `transfer-download-query`, `transfer-upload-input`, `transfer-upload-target`,
-  `transfer-upload-mapping`, `transfer-upload-commit`, `run-sql`,
-  `run-sql-results`, `run-sql-error`, `run-sql-incomplete`, `run-sql-commit`:
-  windows of the common controls.
+  `transfer-upload-mapping`, `transfer-upload-commit`: windows of the common
+  controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
