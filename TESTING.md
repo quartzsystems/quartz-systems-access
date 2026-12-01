@@ -334,21 +334,13 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `macro-editor`, `macro-step`, `prompt-simple`,
-  `prompt-qualifiers`, `prompt-list`, `prompt-additional`, `prompt-elements`,
-  `prompt-checked`, `certificate-management`,
-  `certificate-management-this-computer`, `certificate-view`,
-  `certificate-view-expired`, `certificate-import-systems`, `messages`,
-  `messages-operator`, `messages-operator-inquiries`, `messages-empty`,
-  `messages-detail`, `printer-output`, `printer-output-held`,
-  `printer-output-empty`, `printer-output-live`, `viewer`,
-  `viewer-landscape`, `viewer-find`, `transfer-download-source`,
-  `transfer-download-columns`, `transfer-download-output`,
-  `transfer-download-fixed`, `transfer-download-query`,
-  `transfer-upload-input`, `transfer-upload-target`,
-  `transfer-upload-mapping`, `transfer-upload-commit`, `schemas`,
-  `schemas-columns`, `run-sql`, `run-sql-results`, `run-sql-error`,
-  `run-sql-incomplete`, `run-sql-commit`, `ifs-editor`, `ifs-editor-read-only`:
+- Windows only: `certificate-management`, `certificate-management-this-computer`,
+  `printer-output`, `printer-output-held`, `printer-output-empty`,
+  `printer-output-live`, `transfer-download-source`, `transfer-download-columns`,
+  `transfer-download-output`, `transfer-download-fixed`,
+  `transfer-download-query`, `transfer-upload-input`, `transfer-upload-target`,
+  `transfer-upload-mapping`, `transfer-upload-commit`, `run-sql`,
+  `run-sql-results`, `run-sql-error`, `run-sql-incomplete`, `run-sql-commit`:
   windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
