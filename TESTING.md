@@ -336,9 +336,6 @@ UTC, so a machine elsewhere shows those times differently.
 Views whose goldens are stale or missing until CI's bless run writes new ones,
 on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
-- Windows only: `session-keypad` and the installer's `uninstall`: windows of
-  the common controls.
-
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
 
