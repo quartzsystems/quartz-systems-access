@@ -70,17 +70,34 @@ pub fn pre_translate(message: &MSG) -> bool {
     // not borrowed while TranslateAccelerator sends WM_COMMAND, whose
     // handler may set or remove accelerators.
     unsafe {
-        let tables: Vec<(HWND, windows::Win32::UI::WindowsAndMessaging::HACCEL)> =
-            ACCELERATORS.with(|a| a.borrow().iter().map(|(w, t)| (*w, t.handle())).collect());
+        // A surface has every key first, and offers those it does not use
+        // to the accelerators itself.
+        if !crate::surface::is_surface(message.hwnd) && accelerate(message) {
+            return true;
+        }
+        for window in dialog_windows() {
+            if IsDialogMessageW(window, message).as_bool() {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Offers `message` (a key) to the accelerators of the window it is for:
+/// `true` when one of them took it.
+pub(crate) fn accelerate(message: &MSG) -> bool {
+    let tables: Vec<(HWND, windows::Win32::UI::WindowsAndMessaging::HACCEL)> =
+        ACCELERATORS.with(|a| a.borrow().iter().map(|(w, t)| (*w, t.handle())).collect());
+    // SAFETY: the handles are windows of this thread or stale, and these
+    // calls do nothing for a handle that is not a window. The table is not
+    // borrowed while TranslateAccelerator sends WM_COMMAND, whose handler
+    // may set or remove accelerators.
+    unsafe {
         for (window, table) in tables {
             if (message.hwnd == window || IsChild(window, message.hwnd).as_bool())
                 && TranslateAcceleratorW(window, table, message) != 0
             {
-                return true;
-            }
-        }
-        for window in dialog_windows() {
-            if IsDialogMessageW(window, message).as_bool() {
                 return true;
             }
         }

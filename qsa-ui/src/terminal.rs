@@ -445,6 +445,10 @@ pub fn block_text(s: &Screen, r0: usize, c0: usize, r1: usize, c1: usize) -> Str
 
 fltk::widget_extends!(TerminalView, Widget, widget);
 
+#[cfg(windows)]
+#[path = "terminal_win.rs"]
+pub mod native;
+
 #[cfg(test)]
 mod tests {
     use super::*;

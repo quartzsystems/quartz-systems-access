@@ -60,6 +60,7 @@
 mod app;
 mod canvas;
 mod capture;
+pub mod clipboard;
 pub mod controls;
 mod dialog;
 mod filedialog;
@@ -74,6 +75,7 @@ mod richedit;
 mod sender;
 mod sheet;
 mod statusbar;
+mod surface;
 mod taskdialog;
 pub mod time;
 mod toolbar;
@@ -102,6 +104,7 @@ pub use richedit::{RichEdit, Run};
 pub use sender::{UiReceiver, UiSender, channel};
 pub use sheet::{property_sheet, property_sheet_at};
 pub use statusbar::StatusBar;
+pub use surface::{KeyInput, Mouse, Painter, SurfaceHandler, key_char, surface};
 pub use taskdialog::{
     TaskButtons, TaskDialog, TaskIcon, TaskWatcher, task_dialog, task_dialog_watched,
 };
