@@ -193,10 +193,12 @@ database (`qapd::testing::sql`):
   resolves, Search finds a known phrase (plain substring, title matches
   first), the Messages reference has every catalogue message with its cause
   and recovery, the keyboard reference has the default map, and a topic
-  prints as pages with its headings in bold and makes a PDF.
+  prints as pages with its headings in bold and makes a PDF. `help::doc`'s
+  unit tests: a topic's HTML as the rich edit's runs, anchors, links, code
+  blocks and table rows at tab stops.
   `qsaccess/tests/help_window.rs` (a plain program too): Home, Back and
-  Forward, every link of every topic followed through FLTK's help view as a
-  click follows it, a link from a showing no longer on screen, Search's
+  Forward, every link of every topic followed as a click follows it (through
+  FLTK's help view, or on Windows the rich edit's link), a link from a showing no longer on screen, Search's
   list, and `QAD0050` for a topic that does not exist.
 - `qsa-config`'s `documents` unit tests: the earlier Documents folders
   moved whole into the one folder, a file whose name is taken left where it
@@ -336,8 +338,8 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 
 - Windows only: `ifs-home`, `ifs-large-folder`, `ifs-unauthorized`,
   `ifs-broken-link`, `ifs-transfers-running`, `ifs-transfers-failed`,
-  `ifs-transfers-finished`, `ifs-transfer-options`: windows of the common
-  controls.
+  `ifs-transfers-finished`, `ifs-transfer-options`, `help-contents`,
+  `help-search`, `help-topic-table`: windows of the common controls.
 
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).

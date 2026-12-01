@@ -33,6 +33,26 @@ const TEXT_LIMIT: usize = 16 * 1024 * 1024;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RichEdit(Hwnd);
 
+/// A run of a document's text and how it looks. A carriage return in the
+/// text ends a paragraph.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    /// In the program's fixed-pitch face.
+    pub mono: bool,
+    /// A link: in the link colour, underlined, and reported when clicked
+    /// ([`crate::Event::Link`]).
+    pub link: bool,
+    /// Its size in points; `None` for the control's own.
+    pub points: Option<u32>,
+    /// The tab stops of its paragraph, in twips from the left; with any,
+    /// a line the paragraph wraps onto starts at the last. Every run of a
+    /// paragraph has the same.
+    pub tabs: Vec<u32>,
+}
+
 impl RichEdit {
     /// The styles of a log pane.
     pub(crate) const STYLE: u32 = (ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_NOHIDESEL)
@@ -207,6 +227,118 @@ impl RichEdit {
         self.0.send(EM_LINESCROLL, 0, -now);
         self.0.send(WM_SETREDRAW, 1, 0);
         self.0.redraw();
+    }
+
+    /// Replaces the text with `runs` and shows the start. Positions in the
+    /// document are UTF-16 units of the runs' text as given, a paragraph's
+    /// end one unit.
+    pub fn set_runs(self, runs: &[Run], mono_face: &str) {
+        use windows::Win32::UI::Controls::RichEdit::{
+            CFE_ITALIC, CFE_LINK, CFE_UNDERLINE, CFM_FACE, CFM_ITALIC, CFM_LINK, CFM_SIZE,
+            CFM_UNDERLINE, EM_SETEVENTMASK, ENM_LINK,
+        };
+        self.0.send(EM_SETEVENTMASK, 0, ENM_LINK as isize);
+        self.0.send(WM_SETREDRAW, 0, 0);
+        self.clear();
+        let base = crate::font::message_face_and_points();
+        for run in runs {
+            self.select_end();
+            let mut effects = 0;
+            if run.bold {
+                effects |= CFE_BOLD.0;
+            }
+            if run.italic {
+                effects |= CFE_ITALIC.0;
+            }
+            if run.link {
+                effects |= CFE_LINK.0 | CFE_UNDERLINE.0;
+            } else {
+                effects |= CFE_AUTOCOLOR.0;
+            }
+            let mut format = CHARFORMATW {
+                cbSize: size_of::<CHARFORMATW>() as u32,
+                dwMask: CFM_COLOR
+                    | CFM_BOLD
+                    | CFM_ITALIC
+                    | CFM_LINK
+                    | CFM_UNDERLINE
+                    | CFM_SIZE
+                    | CFM_FACE,
+                dwEffects: CFE_EFFECTS(effects),
+                // Twips: twenty to the point.
+                yHeight: i32::from(run.points.map_or(base.1, |p| p as u16)) * 20,
+                crTextColor: if run.link {
+                    crate::Colour::rgb(0x00, 0x66, 0xCC).colorref()
+                } else {
+                    Default::default()
+                },
+                ..CHARFORMATW::default()
+            };
+            let face = if run.mono { mono_face } else { base.0.as_str() };
+            for (slot, unit) in format.szFaceName.iter_mut().zip(face.encode_utf16()) {
+                *slot = unit;
+            }
+            // As in `append`.
+            self.0.send(
+                EM_SETCHARFORMAT,
+                SCF_SELECTION as usize,
+                (&raw mut format) as isize,
+            );
+            self.set_tabs(&run.tabs);
+            let piece = wide(&run.text);
+            self.0.send(EM_REPLACESEL, 0, piece.as_ptr() as isize);
+        }
+        self.select(0, 0);
+        self.scroll_to_line(0);
+        self.0.send(WM_SETREDRAW, 1, 0);
+        self.0.redraw();
+    }
+
+    /// Gives the paragraph at the end tab stops `tabs` (twips), and lines
+    /// it wraps onto the last as their start.
+    fn set_tabs(self, tabs: &[u32]) {
+        use windows::Win32::UI::Controls::RichEdit::{
+            EM_SETPARAFORMAT, PARAFORMAT, PFM_OFFSET, PFM_STARTINDENT, PFM_TABSTOPS,
+        };
+        let mut format = PARAFORMAT {
+            cbSize: size_of::<PARAFORMAT>() as u32,
+            dwMask: PFM_TABSTOPS | PFM_OFFSET | PFM_STARTINDENT,
+            dxOffset: tabs.last().map_or(0, |t| *t as i32),
+            ..PARAFORMAT::default()
+        };
+        let n = tabs.len().min(format.rgxTabs.len());
+        format.rgxTabs[..n].copy_from_slice(&tabs[..n]);
+        format.cTabCount = n as i16;
+        // The structure is valid for the call, which copies it.
+        self.0.send(EM_SETPARAFORMAT, 0, (&raw mut format) as isize);
+    }
+
+    /// Selects from `start` to `end`, positions in the document.
+    pub fn select(self, start: usize, end: usize) {
+        let mut range = CHARRANGE {
+            cpMin: start as i32,
+            cpMax: end as i32,
+        };
+        self.0.send(EM_EXSETSEL, 0, (&raw mut range) as isize);
+    }
+
+    /// The first line shown.
+    pub fn first_visible_line(self) -> usize {
+        self.0.send(EM_GETFIRSTVISIBLELINE, 0, 0).max(0) as usize
+    }
+
+    /// Scrolls so that line `line` is the first shown, or as near as the
+    /// document goes.
+    pub fn scroll_to_line(self, line: usize) {
+        let now = self.first_visible_line() as isize;
+        self.0.send(EM_LINESCROLL, 0, line as isize - now);
+    }
+
+    /// Scrolls so that the line with position `at` is the first shown.
+    pub fn scroll_to(self, at: usize) {
+        use windows::Win32::UI::Controls::RichEdit::EM_EXLINEFROMCHAR;
+        let line = self.0.send(EM_EXLINEFROMCHAR, 0, at as isize).max(0) as usize;
+        self.scroll_to_line(line);
     }
 
     /// Removes everything.

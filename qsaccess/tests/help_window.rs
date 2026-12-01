@@ -17,8 +17,6 @@
 
 use std::process::ExitCode;
 
-use fltk::prelude::*;
-
 use qsaccess::help::{self, TOPICS, topic};
 
 fn run() {
@@ -28,7 +26,7 @@ fn run() {
     // It opens at Home with nowhere to go back to.
     assert_eq!(slug(&v), Some(help::HOME));
     assert_eq!(v.can_go(), (false, false));
-    assert_eq!(v.window.label(), "Help - Getting started");
+    assert_eq!(v.title(), "Help - Getting started");
 
     // A topic by name, then Back and Forward.
     assert!(v.go(topic::RUN_SQL, None));

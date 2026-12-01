@@ -337,6 +337,13 @@ pub enum Event<'a> {
         /// Their paths.
         paths: &'a [std::path::PathBuf],
     },
+    /// A link in a rich edit control's document was clicked.
+    Link {
+        /// The id of the control.
+        id: u16,
+        /// Where in the document the link starts.
+        at: usize,
+    },
     /// A list view asks whether a row is drawn in bold. Left as it is, it
     /// is not.
     ListRowBold {
@@ -2036,6 +2043,16 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
             Some(0)
         }
         TCN_SELCHANGE => reply(handler.event(hwnd, Event::TabChanged { id }), 0),
+        code if code == windows::Win32::UI::Controls::RichEdit::EN_LINK => {
+            // SAFETY: the code says the structure is an ENLINK.
+            let info =
+                unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::RichEdit::ENLINK) };
+            if info.msg != windows::Win32::UI::WindowsAndMessaging::WM_LBUTTONUP {
+                return None;
+            }
+            let at = info.chrg.cpMin.max(0) as usize;
+            reply(handler.event(hwnd, Event::Link { id, at }), 0)
+        }
         code if code == windows::Win32::UI::Controls::TVN_SELCHANGEDW => {
             // SAFETY: the code says the structure is an NMTREEVIEWW.
             let info = unsafe { &*(lparam.0 as *const windows::Win32::UI::Controls::NMTREEVIEWW) };

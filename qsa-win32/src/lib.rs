@@ -98,7 +98,7 @@ pub use imagelist::ImageList;
 pub use lists::{CheckList, ListBox};
 pub use listview::{Align, Cell, Column, ListView, Sort};
 pub use menu::{Accelerators, Key, Menu, MenuItem};
-pub use richedit::RichEdit;
+pub use richedit::{RichEdit, Run};
 pub use sender::{UiReceiver, UiSender, channel};
 pub use sheet::{property_sheet, property_sheet_at};
 pub use statusbar::StatusBar;

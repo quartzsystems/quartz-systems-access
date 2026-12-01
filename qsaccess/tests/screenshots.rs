@@ -1687,15 +1687,18 @@ fn help_views() -> Vec<(String, View)> {
     use qsaccess::help::{self, topic};
     let contents = help::build();
     let search = help::build();
-    search.tabs.clone().select(help::TAB_SEARCH);
+    search.select_tab(help::TAB_SEARCH);
     search.search_for("fingerprint");
     let table = help::build();
     table.go(topic::KEYBOARD_REFERENCE, None);
-    vec![
-        ("help-contents".to_owned(), contents.window.clone().into()),
-        ("help-search".to_owned(), search.window.clone().into()),
-        ("help-topic-table".to_owned(), table.window.clone().into()),
-    ]
+    let out = vec![
+        ("help-contents".to_owned(), contents.view()),
+        ("help-search".to_owned(), search.view()),
+        ("help-topic-table".to_owned(), table.view()),
+    ];
+    // The windows are captured later; they must be there then.
+    std::mem::forget((contents, search, table));
+    out
 }
 
 fn views(state: &Shared, keep: &mut Vec<Rc<SessionWindow>>) -> Vec<(String, View)> {
