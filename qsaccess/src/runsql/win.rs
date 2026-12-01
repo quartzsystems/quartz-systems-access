@@ -251,6 +251,7 @@ impl State {
         let status = StatusBar::create(w, STATUS);
         self.status.set(Some(status));
         status.set_text(1, "Ln 1, Col 1");
+        tabs.send_to_back();
         let font = Font::message(dpi);
         w.set_font_all(&font);
         let mono = Font::with_face(dpi, MONO_FACE);
@@ -711,6 +712,7 @@ impl View for NativeView {
         let tabs = Tabs::of(w.item(TABS));
         tabs.add(title);
         tabs.select(r + 1);
+        tabs.send_to_back();
         let c = w.client_rect();
         self.st.layout(w, c.width, c.height);
         self.st.show_page(w, r + 1);

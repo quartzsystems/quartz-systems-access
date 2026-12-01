@@ -1439,6 +1439,53 @@ fn scroll_panel(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> O
     }
 }
 
+/// A brush of the colour of a tab's page as the theme draws it: made once
+/// and kept. Without a theme, the window colour's.
+fn page_brush() -> HBRUSH {
+    use windows::Win32::Graphics::Gdi::{
+        COLOR_WINDOW, CreateCompatibleBitmap, CreateCompatibleDC, CreateSolidBrush, DeleteDC,
+        DeleteObject, GetDC, GetPixel, ReleaseDC,
+    };
+    use windows::Win32::UI::Controls::{CloseThemeData, DrawThemeBackground, OpenThemeData};
+    thread_local! {
+        static PAGE: std::cell::Cell<Option<isize>> = const { std::cell::Cell::new(None) };
+    }
+    if let Some(b) = PAGE.with(std::cell::Cell::get) {
+        return HBRUSH(b as *mut _);
+    }
+    /// TABP_PANE: the page part of a tab control.
+    const PANE: i32 = 9;
+    // SAFETY: the contexts, bitmap and theme are made, used and released
+    // here; the brush made is kept for the program's life.
+    let brush = unsafe {
+        let theme = OpenThemeData(None, w!("TAB"));
+        if theme.is_invalid() {
+            GetSysColorBrush(COLOR_WINDOW)
+        } else {
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let bitmap = CreateCompatibleBitmap(screen, 16, 16);
+            let before = SelectObject(memory, bitmap.into());
+            let area = RECT {
+                left: 0,
+                top: 0,
+                right: 16,
+                bottom: 16,
+            };
+            let _ = DrawThemeBackground(theme, memory, PANE, 0, &area, None);
+            let colour = GetPixel(memory, 8, 8);
+            SelectObject(memory, before);
+            let _ = DeleteObject(bitmap.into());
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            let _ = CloseThemeData(theme);
+            CreateSolidBrush(colour)
+        }
+    };
+    PAGE.with(|p| p.set(Some(brush.0 as isize)));
+    brush
+}
+
 /// The bold message font at `dpi`, for the bold rows of list views: made
 /// once for each DPI and kept.
 fn bold_font(dpi: u32) -> HFONT {
@@ -1682,12 +1729,11 @@ fn dispatch(
                     SetTextColor(dc, crate::metrics::chosen(c).colorref());
                 }
                 SetBkMode(dc, TRANSPARENT);
-                let back = if on_window {
-                    windows::Win32::Graphics::Gdi::COLOR_WINDOW
+                if on_window {
+                    Some(page_brush().0 as isize)
                 } else {
-                    COLOR_BTNFACE
-                };
-                Some(GetSysColorBrush(back).0 as isize)
+                    Some(GetSysColorBrush(COLOR_BTNFACE).0 as isize)
+                }
             }
         }
         WM_CONTEXTMENU => {

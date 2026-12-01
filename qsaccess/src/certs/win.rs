@@ -94,6 +94,8 @@ impl State {
         w.set_font_all(&font);
         *self.font.borrow_mut() = Some(font);
         show_page(w, 0);
+
+        Tabs::of(w.item(TABS)).send_to_back();
     }
 
     fn layout(&self, w: Hwnd, width: i32, height: i32) {

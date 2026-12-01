@@ -328,6 +328,8 @@ impl State {
         w.set_font_all(&font);
         *self.fonts.borrow_mut() = vec![font];
         self.show_page(0);
+
+        Tabs::of(w.item(TABS)).send_to_back();
     }
 
     fn show_page(&self, page: usize) {

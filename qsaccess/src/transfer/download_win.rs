@@ -345,6 +345,8 @@ impl State {
             (F::FixedGroup, false),
         ];
         self.show_page(0);
+
+        Tabs::of(w.item(TABS)).send_to_back();
     }
 
     /// Shows the controls of page `page` (and of the groups shown), hides

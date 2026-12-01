@@ -515,23 +515,6 @@ impl Tabs {
             0,
             id,
         );
-        // Below every other control, so that the pages' controls are over
-        // it whenever they were made.
-        use windows::Win32::UI::WindowsAndMessaging::{
-            HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
-        };
-        // SAFETY: the call takes the control's handle and flags.
-        unsafe {
-            let _ = SetWindowPos(
-                tabs.0,
-                Some(HWND_BOTTOM),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
         Tabs(tabs)
     }
 
@@ -568,6 +551,27 @@ impl Tabs {
     /// Brings a tab to the front.
     pub fn select(self, index: usize) {
         self.0.send(TCM_SETCURSEL, index, 0);
+    }
+
+    /// Puts the tab control below every other control of its window, so
+    /// that its pages' controls are drawn over it. A window calls this once
+    /// it has made them: a control made later goes below the ones before.
+    pub fn send_to_back(self) {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HWND_BOTTOM, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
+        };
+        // SAFETY: the call takes the control's handle and flags.
+        unsafe {
+            let _ = SetWindowPos(
+                self.0.0,
+                Some(HWND_BOTTOM),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
+        }
     }
 
     /// How many tabs there are.
