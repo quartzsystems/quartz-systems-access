@@ -347,22 +347,8 @@ impl View for NativeView {
     }
 
     fn view(&self) -> goldens::View {
-        let w = self.hwnd();
-        goldens::View::image(move || {
-            w.set_visible(true);
-            for _ in 0..10 {
-                let _ = qsa_ui::rt::wait_for(0.03);
-            }
-            let picture = qsa_win32::capture(w);
-            w.set_visible(false);
-            picture
-                .map(|p| qsa_ui::native::to_rgb(&p))
-                .unwrap_or(qsa_ui::snapshot::Rgb {
-                    w: 1,
-                    h: 1,
-                    px: vec![0, 0, 0],
-                })
-        })
+        // Wholly on the main monitor, as every window's view is.
+        qsa_ui::native::window_view(self.hwnd())
     }
 }
 

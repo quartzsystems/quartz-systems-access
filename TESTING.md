@@ -340,12 +340,10 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
 
-- Every Windows view of `qsaccess` and `qsa-install`: the native windows
-  were laid out again as the FLTK ones are (client-area sizes, lists' last
-  columns filling them, the controls' own look rather than Explorer's,
-  status colours, toolbars of pictures, Help in property sheets, message
-  boxes and Message Details as FLTK's, Help's tables, and each dialog's
-  spacing), and the main window's task pane is painted as FLTK's.
+- `main` and `main-messages-waiting` on Windows: the main window, now
+  laid out as the FLTK one with its client-area size, was taller than the
+  runner's screen left room for, and its view now moves it onto the screen
+  first.
 
 ## PDF goldens
 

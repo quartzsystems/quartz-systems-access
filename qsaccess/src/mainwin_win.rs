@@ -635,21 +635,9 @@ impl MainView for NativeView {
     }
 
     fn view(&self) -> qsa_ui::goldens::View {
-        let w = self.hwnd();
-        qsa_ui::goldens::View::image(move || {
-            w.set_visible(true);
-            for _ in 0..10 {
-                let _ = qsa_ui::rt::wait_for(0.03);
-            }
-            let picture = qsa_win32::capture(w);
-            w.set_visible(false);
-            picture
-                .map(|p| qsa_ui::native::to_rgb(&p))
-                .unwrap_or(qsa_ui::snapshot::Rgb {
-                    w: 1,
-                    h: 1,
-                    px: vec![0, 0, 0],
-                })
-        })
+        // Moved wholly onto the main monitor first: the window is taller
+        // than a runner's 1024 by 768 screen leaves room for below where
+        // it opens, and what is off the screen captures blank.
+        qsa_ui::native::window_view(self.hwnd())
     }
 }
