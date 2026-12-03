@@ -17,14 +17,18 @@ use qsa_ui::native::Native;
 use qsa_ui::statusbar::Status;
 use qsa_win32::controls::{self, Tabs};
 use qsa_win32::metrics::scale;
-use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, GAP, MARGIN, TEXT_HEIGHT};
+
+use crate::properties::native::{FIELD_PX, INSET, TEXT_PX, dx, dy};
 use qsa_win32::{
     Align, CheckList, Colour, Column, DialogTemplate, Event, Font, Handler, Hwnd, ListView, Rect,
     Reply, Window, WindowOptions, code, id,
 };
 
 use super::model::Certificate;
-use super::{COLUMNS, FUNCTION, H, Req, SystemsDialog, View, W, this_computer_text, view_lines};
+use super::{
+    COLUMNS, FINGERPRINT_COLUMN, FUNCTION, H, Req, SystemsDialog, View, W, this_computer_text,
+    view_lines,
+};
 
 const TABS: u16 = 100;
 const LIST: u16 = 101;
@@ -51,6 +55,8 @@ type Row = Vec<(String, Status)>;
 struct State {
     tx: Sender<Req>,
     font: RefCell<Option<Font>>,
+    /// The fingerprint column's font.
+    mono: RefCell<Option<Font>>,
     rows: RefCell<Vec<Row>>,
     status: Cell<Status>,
     store: usize,
@@ -93,6 +99,10 @@ impl State {
         let font = Font::message(dpi);
         w.set_font_all(&font);
         *self.font.borrow_mut() = Some(font);
+        // The fingerprint is system output, in its font, as in View.
+        let mono = Font::with_face(dpi, MONO_FACE);
+        list.set_column_font(FINGERPRINT_COLUMN, &mono);
+        *self.mono.borrow_mut() = Some(mono);
         show_page(w, 0);
 
         Tabs::of(w.item(TABS)).send_to_back();
@@ -341,6 +351,7 @@ pub fn build(store: usize, tx: Sender<Req>) -> Box<dyn View> {
     let st = Rc::new(State {
         tx,
         font: RefCell::new(None),
+        mono: RefCell::new(None),
         rows: RefCell::new(Vec::new()),
         status: Cell::new(Status::Neutral),
         store,
@@ -373,23 +384,33 @@ const COPY: u16 = 201;
 /// The first id of View's values.
 const FIRST_VALUE: u16 = 210;
 
+/// View, laid out as the FLTK dialog is (`view_dialog`), in its pixels
+/// turned into dialog units.
 fn view_template(c: &Certificate, systems: &[String], now: i64) -> (DialogTemplate, ViewHandler) {
-    let (w, h) = (330, 300);
-    let lw = 80;
-    let vw = w - 2 * MARGIN - lw;
-    let mut t = DialogTemplate::new(&format!("View Certificate - {}", c.name()), w, h);
-    let mut y = MARGIN;
+    let (w, h, m) = (580, 566, 12);
+    let lw = 130;
+    let vw = w - 2 * m - lw;
+    let mut t = DialogTemplate::new(&format!("View Certificate - {}", c.name()), dx(w), dy(h));
+    let mut y = m;
     let mut mono = Vec::new();
     let mut error = None;
     for (i, l) in view_lines(c, systems, now).into_iter().enumerate() {
         let id = FIRST_VALUE + i as u16;
-        let vh = TEXT_HEIGHT * l.lines as i16 + 2 * (l.lines as i16 - 1);
+        // 18 pixels a line and 2 over; 4 between rows.
+        let rh = 18 * l.lines + 2;
         let value = l.value.replace('\n', "\r\n");
-        t = t.label(MARGIN, y, lw, TEXT_HEIGHT, l.label);
+        t = t.label(
+            dx(m + INSET),
+            dy(y + 1),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            l.label,
+        );
+        let (vx, vy, vww) = (dx(m + lw + INSET), dy(y + 1), dx(vw - INSET));
         t = if l.lines == 1 {
-            t.value(id, MARGIN + lw, y, vw, vh, &value)
+            t.value(id, vx, vy, vww, dy(TEXT_PX), &value)
         } else {
-            t.note(id, MARGIN + lw, y, vw, vh, &value)
+            t.note(id, vx, vy, vww, dy(rh), &value)
         };
         if l.mono {
             mono.push(id);
@@ -397,28 +418,21 @@ fn view_template(c: &Certificate, systems: &[String], now: i64) -> (DialogTempla
         if l.error {
             error = Some(id);
         }
-        y += vh + 3;
+        y += rh + 4;
     }
-    let by = h - MARGIN - BUTTON_HEIGHT;
-    let close_x = w - MARGIN - BUTTON_WIDTH;
+    let (bw, bh) = (75, 23);
+    let by = h - m - bh;
     let t = t
-        .text_view(PEM, MARGIN, y + 3, w - 2 * MARGIN, by - 6 - (y + 3))
+        .text_view(PEM, dx(m), dy(y + 4), dx(w - 2 * m), dy(by - 8 - (y + 4)))
         .button(
             COPY,
-            close_x - GAP - BUTTON_WIDTH,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
+            dx(w - m - 2 * bw - 6),
+            dy(by),
+            dx(bw),
+            dy(bh),
             "&Copy",
         )
-        .default_button(
-            id::CANCEL,
-            close_x,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-            "Close",
-        );
+        .default_button(id::CANCEL, dx(w - m - bw), dy(by), dx(bw), dy(bh), "Close");
     let pem = c.pem().replace("\r\n", "\n").replace('\n', "\r\n");
     (
         t,
@@ -430,6 +444,47 @@ fn view_template(c: &Certificate, systems: &[String], now: i64) -> (DialogTempla
             fonts: RefCell::new(Vec::new()),
         },
     )
+}
+
+/// Takes the scroll bar off a text view whose text all shows, as FLTK's
+/// text display shows none then.
+fn scroll_bar_if_needed(edit: Hwnd) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WS_VSCROLL,
+    };
+    /// EM_GETLINECOUNT, EM_LINEINDEX and EM_POSFROMCHAR.
+    const LINE_COUNT: u32 = 0x00BA;
+    const LINE_INDEX: u32 = 0x00BB;
+    const POS_FROM_CHAR: u32 = 0x00D6;
+    let h = edit.raw() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the handle is the dialog's edit control, alive for the calls;
+    // the messages take and give plain numbers.
+    unsafe {
+        let lines = SendMessageW(h, LINE_COUNT, 0, 0) as i32;
+        let second = SendMessageW(h, LINE_INDEX, 1, 0);
+        if lines < 2 || second < 0 {
+            return;
+        }
+        // A multi-line edit control gives a character's place as x in the
+        // low word and y in the high.
+        let top = |at: usize| i32::from((SendMessageW(h, POS_FROM_CHAR, at, 0) >> 16) as i16);
+        let (y0, y1) = (top(0), top(second as usize));
+        if y0 + lines * (y1 - y0) > edit.client_rect().height {
+            return;
+        }
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, style & !(WS_VSCROLL as isize));
+        SetWindowPos(
+            h,
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+    }
 }
 
 /// View's handler.
@@ -453,6 +508,7 @@ impl Handler for ViewHandler {
                 }
                 d.item(PEM).set_font(&mono);
                 d.item(PEM).set_text(&self.pem);
+                scroll_bar_if_needed(d.item(PEM));
                 self.fonts.borrow_mut().push(mono);
                 d.item(id::CANCEL).focus();
                 Reply::Handled
@@ -497,35 +553,61 @@ const SYSTEMS_STATUS: u16 = 302;
 const ALL: u16 = 303;
 const NONE: u16 = 304;
 
+/// The choice of systems, laid out as the FLTK dialog is
+/// (`FltkSystems::build`), in its pixels turned into dialog units.
 fn systems_template(d: &SystemsDialog) -> DialogTemplate {
-    let w = 230;
-    let shown = (d.systems.len() as i16).clamp(4, 10);
-    let list_h = shown * 11 + 6;
-    let intro_h = 2 * TEXT_HEIGHT + 2;
-    let h = MARGIN + intro_h + 3 + list_h + 3 + TEXT_HEIGHT + 3 + BUTTON_HEIGHT + MARGIN;
-    let ly = MARGIN + intro_h + 3;
-    let by = h - MARGIN - BUTTON_HEIGHT;
-    DialogTemplate::new(&d.title, w, h)
-        .note(INTRO, MARGIN, MARGIN, w - 2 * MARGIN, intro_h, &d.intro)
-        .check_list(SYSTEMS, MARGIN, ly, w - 2 * MARGIN, list_h)
+    let (m, w) = (12, 400);
+    let row = FIELD_PX + 1;
+    let shown = (d.systems.len() as i32).clamp(4, 10);
+    let list_h = shown * row + 6;
+    let (intro_h, status_h) = (34, 18);
+    let (bw, bh) = (75, 23);
+    let h = m + intro_h + 4 + list_h + 4 + status_h + 4 + bh + m;
+    let ly = m + intro_h + 4;
+    let by = h - m - bh;
+    let inset = INSET;
+    let button = |t: DialogTemplate, id: u16, x: i32, text: &str| {
+        t.button(id, dx(x), dy(by), dx(bw), dy(bh), text)
+    };
+    let mut t = DialogTemplate::new(&d.title, dx(w), dy(h))
+        .note(
+            INTRO,
+            dx(m + inset),
+            dy(m),
+            dx(w - 2 * m - 2 * inset),
+            dy(intro_h),
+            &d.intro,
+        )
+        .check_list(SYSTEMS, dx(m), dy(ly), dx(w - 2 * m), dy(list_h))
         .note(
             SYSTEMS_STATUS,
-            MARGIN,
-            ly + list_h + 3,
-            w - 2 * MARGIN,
-            TEXT_HEIGHT,
+            dx(m + inset),
+            dy(ly + list_h + 4 + 1),
+            dx(w - 2 * m - 2 * inset),
+            dy(TEXT_PX),
             "",
-        )
-        .button(ALL, MARGIN, by, BUTTON_WIDTH, BUTTON_HEIGHT, "Select &All")
-        .button(
-            NONE,
-            MARGIN + BUTTON_WIDTH + GAP,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-            "C&lear All",
-        )
-        .ok_cancel()
+        );
+    t = button(t, ALL, m, "Select &All");
+    t = button(t, NONE, m + bw + 6, "C&lear All");
+    t.default_button(id::OK, dx(w - m - 2 * bw - 6), dy(by), dx(bw), dy(bh), "OK")
+        .button(id::CANCEL, dx(w - m - bw), dy(by), dx(bw), dy(bh), "Cancel")
+}
+
+/// Takes the column header off a list view: the FLTK list of systems is a
+/// column of check boxes with no heading.
+fn hide_header(list: Hwnd) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW,
+    };
+    /// LVS_NOCOLUMNHEADER.
+    const NO_COLUMN_HEADER: isize = 0x4000;
+    let h = list.raw() as windows_sys::Win32::Foundation::HWND;
+    // SAFETY: the handle is the dialog's list view, alive for the calls; a
+    // list view takes this style at any time and hides its header.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, style | NO_COLUMN_HEADER);
+    }
 }
 
 /// The choice of systems' handler.
@@ -541,6 +623,7 @@ impl Handler for Systems {
         let list = CheckList::of(d.item(SYSTEMS));
         match event {
             Event::InitDialog => {
+                hide_header(list.hwnd());
                 let width = list.hwnd().client_rect().width - scale(4, d.dpi());
                 list.set_columns(&[Column::new("System", width, Align::Left)]);
                 for (name, on) in &self.systems {

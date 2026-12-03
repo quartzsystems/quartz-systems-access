@@ -20,9 +20,8 @@ use qsa_config::{AddressLookup, CaCertificate, Invalid, System, Systems};
 use qsa_ui::Owner;
 use qsa_ui::native::{Native, Page};
 use qsa_win32::controls::{self, Combo};
-use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{
-    Align, Colour, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code,
+    Align, Colour, Column, DialogTemplate, Event, Font, Handler, Hwnd, ListView, Rect, Reply, code,
 };
 
 use super::{
@@ -31,8 +30,45 @@ use super::{
 };
 use crate::certs::model::{self, Entry, What};
 
+/// A horizontal length of the FLTK dialogs, in pixels at 96 DPI, as dialog
+/// units of the message font, rounded. Segoe UI 9 pt has base units of 7
+/// by 15 pixels, and a dialog unit is a quarter of the one and an eighth
+/// of the other, so the sheets keep the FLTK layout at any DPI.
+pub(crate) const fn dx(px: i32) -> i16 {
+    ((px * 8 + 7) / 14) as i16
+}
+
+/// A vertical length of the FLTK dialogs, in pixels, as dialog units; see
+/// [`dx`].
+pub(crate) const fn dy(px: i32) -> i16 {
+    ((px * 16 + 15) / 30) as i16
+}
+
+/// The size of a page, in dialog units, of a sheet whose FLTK dialog is
+/// `w` by `h` pixels: the sheet's tabs, margins and buttons take 20 pixels
+/// across and 69 down, as `PropertyDialog`'s do, so the sheet's client
+/// area is the FLTK dialog's size.
+pub(crate) const fn page_size(w: i32, h: i32) -> (i16, i16) {
+    (dx(w - 20), dy(h - 69))
+}
+
+/// Where the FLTK page's content starts, in pixels from the page's corner:
+/// its padding.
+pub(crate) const PAD: i32 = 10;
+
+/// The height of a field and of a line of text, in pixels, as FLTK has
+/// them.
+pub(crate) const FIELD_PX: i32 = 21;
+pub(crate) const TEXT_PX: i32 = 15;
+/// How far a label sits below the top of the field beside it, in pixels:
+/// FLTK centres it on the field.
+pub(crate) const LABEL_DROP: i32 = 3;
+/// How far in from its frame FLTK draws a label's text, in pixels: a
+/// label's static control starts this far to the right.
+pub(crate) const INSET: i32 = 3;
+
 /// The size of each page, in dialog units.
-const PAGE: (i16, i16) = (262, 196);
+const PAGE: (i16, i16) = page_size(super::W, super::H);
 
 /// What the sheet is editing: the values of every page, whether or not it
 /// has been shown.
@@ -180,90 +216,204 @@ const ADD: u16 = 151;
 const REMOVE: u16 = 152;
 const VIEW: u16 = 153;
 
+/// The width and height of a page's content, in pixels, as FLTK lays it
+/// out: the page inside its padding.
+const CONTENT: (i32, i32) = (super::W - 18 - 2 * PAD, super::H - 69 - 2 * PAD);
+
+/// FLTK's button size, in pixels.
+const BUTTON_PX: (i32, i32) = (75, 23);
+
+/// The inset of a group box's content from its top and its sides, in
+/// pixels, as FLTK's group boxes have it.
+pub(crate) const GROUP_TOP: i32 = 20;
+pub(crate) const GROUP_SIDE: i32 = 10;
+
+// The pages are laid out as the FLTK dialog's are, in its pixels from the
+// page's corner (`PAD` and on), and turned into dialog units.
+
 fn general() -> DialogTemplate {
     let (w, h) = PAGE;
-    let lw = 56;
-    let fx = MARGIN + lw;
-    let fw = w - fx - MARGIN;
+    let (rw, _) = CONTENT;
+    let lw = 90;
+    let fx = PAD + lw;
+    let fw = rw - lw;
     DialogTemplate::new("", w, h)
-        .label(MARGIN, MARGIN + 3, lw, TEXT_HEIGHT, "System &name:")
-        .edit(NAME, fx, MARGIN + 1, fw, FIELD_HEIGHT)
-        .label(MARGIN, MARGIN + 23, lw, TEXT_HEIGHT, "&Description:")
-        .edit(DESCRIPTION, fx, MARGIN + 21, fw, FIELD_HEIGHT)
+        .label(
+            dx(PAD + INSET),
+            dy(PAD + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            "System &name:",
+        )
+        .edit(NAME, dx(fx), dy(PAD), dx(fw), dy(FIELD_PX))
+        .label(
+            dx(PAD + INSET),
+            dy(PAD + 28 + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            "&Description:",
+        )
+        .edit(DESCRIPTION, dx(fx), dy(PAD + 28), dx(fw), dy(FIELD_PX))
         .check_box(
             USE_TLS,
-            fx,
-            MARGIN + 42,
-            fw,
-            10,
+            dx(fx),
+            dy(PAD + 58),
+            dx(220),
+            dy(FIELD_PX),
             "&Use TLS for all connections",
         )
 }
 
 fn connection() -> DialogTemplate {
     let (w, h) = PAGE;
-    let gw = w - 2 * MARGIN;
-    let x = MARGIN + 7;
-    let lw = 66;
-    let fx = x + lw;
+    let (rw, _) = CONTENT;
+    let fh = FIELD_PX;
+    let x = PAD + GROUP_SIDE;
+    // Sign-on: the user ID, and the note of three lines under it.
+    let gh = GROUP_TOP + 28 + 3 * 16 + 10;
+    let y = PAD + GROUP_TOP;
+    // Address, below it.
+    let ay = PAD + gh + 10;
+    let lw = 120;
     DialogTemplate::new("", w, h)
-        .group(MARGIN, MARGIN, gw, 76, "Sign-on")
-        .label(x, MARGIN + 16, lw, TEXT_HEIGHT, "Default &user ID:")
-        .edit(DEFAULT_USER, fx, MARGIN + 14, 100, FIELD_HEIGHT)
-        .label(x, MARGIN + 36, gw - 14, 34, SIGN_ON_NOTE)
-        .group(MARGIN, MARGIN + 84, gw, 56, "Address")
-        .label(x, MARGIN + 100, lw, TEXT_HEIGHT, "&Look up address:")
-        .combo(LOOKUP, fx, MARGIN + 98, 70, 60)
-        .label(x, MARGIN + 120, lw, TEXT_HEIGHT, "&Fixed IP address:")
-        .edit(FIXED_IP, fx, MARGIN + 118, 100, FIELD_HEIGHT)
+        .group(dx(PAD), dy(PAD), dx(rw), dy(gh), "Sign-on")
+        .label(
+            dx(x + INSET),
+            dy(y + LABEL_DROP),
+            dx(100 - INSET),
+            dy(TEXT_PX),
+            "Default &user ID:",
+        )
+        .edit(DEFAULT_USER, dx(x + 100), dy(y), dx(150), dy(fh))
+        .label(
+            dx(x + INSET),
+            dy(y + 28),
+            dx(rw - 2 * GROUP_SIDE - INSET),
+            dy(3 * 16),
+            SIGN_ON_NOTE,
+        )
+        .group(
+            dx(PAD),
+            dy(ay),
+            dx(rw),
+            dy(GROUP_TOP + 2 * 28 + 6),
+            "Address",
+        )
+        .label(
+            dx(x + INSET),
+            dy(ay + GROUP_TOP + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            "&Look up address:",
+        )
+        .combo(LOOKUP, dx(x + lw), dy(ay + GROUP_TOP), dx(110), 60)
+        .label(
+            dx(x + INSET),
+            dy(ay + GROUP_TOP + 28 + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            "&Fixed IP address:",
+        )
+        .edit(
+            FIXED_IP,
+            dx(x + lw),
+            dy(ay + GROUP_TOP + 28),
+            dx(160),
+            dy(fh),
+        )
 }
+
+// The Ports page's column heads, which are bold.
+const HEAD_SERVICE: u16 = 160;
+const HEAD_PORT: u16 = 161;
+const HEAD_TLS: u16 = 162;
 
 fn ports() -> DialogTemplate {
     let (w, h) = PAGE;
-    let (c1, c2, c3) = (MARGIN, MARGIN + 90, MARGIN + 140);
+    let (rw, rh) = CONTENT;
+    let fh = FIELD_PX;
+    let (c1, c2, c3) = (PAD, PAD + 150, PAD + 230);
+    // A head is 18 pixels high in FLTK, its text centred.
+    let head_y = dy(PAD + 2);
     let mut t = DialogTemplate::new("", w, h)
-        .label(c1, MARGIN, 80, TEXT_HEIGHT, "Service")
-        .label(c2, MARGIN, 44, TEXT_HEIGHT, "Port")
-        .label(c3, MARGIN, 44, TEXT_HEIGHT, "TLS port");
-    let mut y = MARGIN + 12;
+        .value(
+            HEAD_SERVICE,
+            dx(c1 + INSET),
+            head_y,
+            dx(80 - INSET),
+            dy(TEXT_PX),
+            "Service",
+        )
+        .value(
+            HEAD_PORT,
+            dx(c2 + INSET),
+            head_y,
+            dx(80 - INSET),
+            dy(TEXT_PX),
+            "Port",
+        )
+        .value(
+            HEAD_TLS,
+            dx(c3 + INSET),
+            head_y,
+            dx(80 - INSET),
+            dy(TEXT_PX),
+            "TLS port",
+        );
+    let mut y = PAD + 22;
     for (service, plain, tls) in port_rows() {
-        t = t.label(c1, y + 3, 80, TEXT_HEIGHT, service);
+        t = t.label(
+            dx(c1 + INSET),
+            dy(y + LABEL_DROP),
+            dx(140 - INSET),
+            dy(TEXT_PX),
+            service,
+        );
         for (x, idx) in [(c2, plain), (c3, tls)] {
             if let Some(i) = idx {
-                t = t.number(PORT + i as u16, x, y, 40, FIELD_HEIGHT);
+                t = t.number(PORT + i as u16, dx(x), dy(y), dx(64), dy(fh));
             }
         }
-        y += FIELD_HEIGHT + 4;
+        y += fh + 3;
     }
+    let (bw, bh) = (120, BUTTON_PX.1);
     t.label(
-        c1,
-        y + 6,
-        w - 2 * MARGIN,
-        2 * TEXT_HEIGHT + 2,
-        "QAP always uses TLS. 5250 sessions use the Telnet TLS port when Use TLS for all \
+        dx(c1 + INSET),
+        dy(y + 6),
+        dx(rw - INSET),
+        dy(2 * 18),
+        "QAP always uses TLS. 5250 sessions use the Telnet TLS port\r\nwhen Use TLS for all \
          connections is selected.",
     )
     .button(
         RESET,
-        w - MARGIN - 76,
-        h - MARGIN - BUTTON_HEIGHT,
-        76,
-        BUTTON_HEIGHT,
+        dx(PAD + rw - bw),
+        dy(PAD + rh - bh),
+        dx(bw),
+        dy(bh),
         "&Reset to defaults",
     )
 }
 
 fn security() -> DialogTemplate {
     let (w, h) = PAGE;
-    let bx = w - MARGIN - BUTTON_WIDTH;
-    let lw = bx - 6 - MARGIN;
-    let ly = MARGIN + TEXT_HEIGHT + 4;
+    let (rw, rh) = CONTENT;
+    let (bw, bh) = BUTTON_PX;
+    let lw = rw - bw - 8;
+    let ly = PAD + 22;
+    let bx = PAD + lw + 8;
     DialogTemplate::new("", w, h)
-        .label(MARGIN, MARGIN, lw, TEXT_HEIGHT, "&Trusted CA certificates:")
-        .list_view(LIST, MARGIN, ly, lw, h - ly - MARGIN)
-        .button(ADD, bx, ly, BUTTON_WIDTH, BUTTON_HEIGHT, "&Add...")
-        .button(REMOVE, bx, ly + 18, BUTTON_WIDTH, BUTTON_HEIGHT, "&Remove")
-        .button(VIEW, bx, ly + 36, BUTTON_WIDTH, BUTTON_HEIGHT, "&View...")
+        .label(
+            dx(PAD + INSET),
+            dy(PAD + 2),
+            dx(rw - INSET),
+            dy(TEXT_PX),
+            "&Trusted CA certificates:",
+        )
+        .list_view(LIST, dx(PAD), dy(ly), dx(lw), dy(rh - 22))
+        .button(ADD, dx(bx), dy(ly), dx(bw), dy(bh), "&Add...")
+        .button(REMOVE, dx(bx), dy(ly + 29), dx(bw), dy(bh), "&Remove")
+        .button(VIEW, dx(bx), dy(ly + 58), dx(bw), dy(bh), "&View...")
 }
 
 /// Remove and View as the selection allows.
@@ -281,6 +431,8 @@ struct PageHandler {
     /// While the page fills its fields, their change notifications are
     /// not edits.
     filling: Cell<bool>,
+    /// The Ports page's column heads' font, while the page is open.
+    bold: RefCell<Option<Font>>,
 }
 
 impl PageHandler {
@@ -306,11 +458,22 @@ impl PageHandler {
                 for (i, text) in d.ports.borrow().iter() {
                     page.item(PORT + *i as u16).set_text(text);
                 }
+                let bold = Font::bold(page.dpi());
+                for id in [HEAD_SERVICE, HEAD_PORT, HEAD_TLS] {
+                    page.item(id).set_font(&bold);
+                }
+                *self.bold.borrow_mut() = Some(bold);
             }
             _ => {
                 let list = ListView::of(page.item(LIST));
-                let width = page.dialog_units(Rect::new(0, 0, 186, 8)).width;
-                let date = page.dialog_units(Rect::new(0, 0, 70, 8)).width;
+                let (rw, _) = CONTENT;
+                let lw = rw - BUTTON_PX.0 - 8;
+                let width = page
+                    .dialog_units(Rect::new(0, 0, i32::from(dx(lw)), 8))
+                    .width;
+                let date = page
+                    .dialog_units(Rect::new(0, 0, i32::from(dx(150)), 8))
+                    .width;
                 list.set_columns(&[
                     Column::new("Certificate", width - date - 4, Align::Left),
                     Column::new("Valid to", date, Align::Left),
@@ -498,6 +661,7 @@ fn pages(draft: &Rc<Draft>) -> Vec<Page> {
             tab,
             draft: draft.clone(),
             filling: Cell::new(false),
+            bold: RefCell::new(None),
         });
         (title.to_owned(), template, h)
     })

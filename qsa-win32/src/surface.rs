@@ -3,8 +3,9 @@
 // root directory of this project.
 
 //! A surface: a child window that shows a picture its owner paints
-//! ([`Painter::rgb`]) and hands it the keyboard and the mouse as they come,
-//! for a view no control draws, such as a terminal's screen.
+//! ([`Painter::rgb`]) or draws ([`Painter::draw`]) and hands it the
+//! keyboard and the mouse as they come, for a view no control draws, such
+//! as a terminal's screen or a task pane.
 //!
 //! Every key goes to the surface first, Tab, Enter, Esc and the arrows
 //! among them. A key it declines goes on to the accelerators of its window
@@ -14,7 +15,7 @@
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, DIB_RGB_COLORS, EndPaint, HDC, PAINTSTRUCT,
     SetDIBitsToDevice,
@@ -24,15 +25,17 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CREATESTRUCTW, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetWindowLongPtrW,
-    HMENU, IDC_ARROW, IDC_HAND, LoadCursorW, MSG, PM_REMOVE, PeekMessageW, RegisterClassExW,
-    SetCursor, SetWindowLongPtrW, WINDOW_EX_STYLE, WM_CHAR, WM_ERASEBKGND, WM_GETDLGCODE,
-    WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SETFOCUS, WM_SYSCHAR,
-    WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CHILD, WS_TABSTOP, WS_VISIBLE,
+    CREATESTRUCTW, CS_DBLCLKS, CreateWindowExW, DefWindowProcW, GWLP_USERDATA, GetClientRect,
+    GetWindowLongPtrW, HMENU, IDC_ARROW, IDC_HAND, LoadCursorW, MSG, PM_REMOVE, PeekMessageW,
+    RegisterClassExW, SetCursor, SetWindowLongPtrW, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR,
+    WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR,
+    WM_SETFOCUS, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSEXW, WS_CHILD, WS_CLIPSIBLINGS,
+    WS_EX_CLIENTEDGE, WS_TABSTOP, WS_VISIBLE,
 };
 use windows::core::{PCWSTR, w};
 
+use crate::canvas::Canvas;
 use crate::util::instance;
 use crate::window::Hwnd;
 
@@ -84,9 +87,27 @@ pub enum Mouse {
 /// Paints a surface.
 pub struct Painter {
     dc: HDC,
+    window: HWND,
 }
 
 impl Painter {
+    /// Draws on a [`Canvas`] the size of the surface: lines, rectangles
+    /// and text in the system's fonts. What `draw` paints shows, in one
+    /// piece, when it returns.
+    pub fn draw(&mut self, draw: impl FnOnce(&mut Canvas)) {
+        let mut area = RECT::default();
+        // SAFETY: `area` is valid for the call to fill. The context is the
+        // one BeginPaint gave, valid until EndPaint, and the canvas is
+        // dropped before this returns.
+        let canvas = unsafe {
+            let _ = GetClientRect(self.window, &mut area);
+            Canvas::over(self.dc, area)
+        };
+        if let Some(mut canvas) = canvas {
+            draw(&mut canvas);
+        }
+    }
+
     /// Copies a picture of `width` by `height` pixels, three bytes to a
     /// pixel (red, green, blue), row by row from the top, to `(x, y)`.
     pub fn rgb(&mut self, px: &[u8], width: usize, height: usize, x: i32, y: i32) {
@@ -177,6 +198,23 @@ struct Kept {
 
 /// Makes a surface in `parent`. Its events go to `handler`.
 pub fn surface(parent: Hwnd, id: u16, handler: Rc<dyn SurfaceHandler>) -> Option<Hwnd> {
+    make(parent, id, handler, WINDOW_EX_STYLE(0), WINDOW_STYLE(0))
+}
+
+/// Makes a surface with a sunken edge that controls of its window may lie
+/// over: it does not paint where they are. Make those controls first, so
+/// that they are above it.
+pub fn sunken_surface(parent: Hwnd, id: u16, handler: Rc<dyn SurfaceHandler>) -> Option<Hwnd> {
+    make(parent, id, handler, WS_EX_CLIENTEDGE, WS_CLIPSIBLINGS)
+}
+
+fn make(
+    parent: Hwnd,
+    id: u16,
+    handler: Rc<dyn SurfaceHandler>,
+    ex_style: WINDOW_EX_STYLE,
+    style: WINDOW_STYLE,
+) -> Option<Hwnd> {
     register_class();
     let kept = Box::into_raw(Box::new(Kept {
         handler,
@@ -188,10 +226,10 @@ pub fn surface(parent: Hwnd, id: u16, handler: Rc<dyn SurfaceHandler>) -> Option
     // menu parameter is its id.
     let created = unsafe {
         CreateWindowExW(
-            WINDOW_EX_STYLE(0),
+            ex_style,
             CLASS_NAME,
             PCWSTR::null(),
-            WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            style | WS_CHILD | WS_VISIBLE | WS_TABSTOP,
             0,
             0,
             0,
@@ -308,7 +346,7 @@ unsafe extern "system" fn surface_proc(
             // SAFETY: painting this window in answer to WM_PAINT; EndPaint
             // follows.
             let dc = unsafe { BeginPaint(window, &mut ps) };
-            handler.paint(hwnd, &mut Painter { dc });
+            handler.paint(hwnd, &mut Painter { dc, window });
             // SAFETY: as above.
             unsafe {
                 let _ = EndPaint(window, &ps);
@@ -421,6 +459,14 @@ unsafe extern "system" fn surface_proc(
         }
         _ => default(),
     }
+}
+
+/// Whether key `vk` (a virtual key code) was down when the message now
+/// being handled was sent: for a surface that takes the focus to tell
+/// whether Tab, or Shift and Tab, brought it.
+pub fn key_is_down(vk: u16) -> bool {
+    // SAFETY: reading the keyboard's state takes no pointers.
+    unsafe { GetKeyState(i32::from(vk)) < 0 }
 }
 
 /// The character on key `vk` of the keyboard layout in use, unshifted.

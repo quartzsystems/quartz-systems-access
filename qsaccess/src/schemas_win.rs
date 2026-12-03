@@ -24,7 +24,7 @@ use qsa_win32::{
     Reply, StatusBar, TreeItem, TreeView, Window, WindowOptions, code, id,
 };
 
-use crate::schemas::{Act, H, TreeEvent, View, W};
+use crate::schemas::{Act, COLUMNS, H, TreeEvent, View, W};
 
 const PATTERN: u16 = 100;
 const TREE: u16 = 101;
@@ -89,6 +89,8 @@ struct State {
     /// What happened in the tree, for the logic to take.
     events: RefCell<VecDeque<(TreeEvent, String)>>,
     grid: RefCell<Vec<Vec<String>>>,
+    /// The grid's columns' widths as given, in pixels at 96 DPI.
+    widths: RefCell<Vec<i32>>,
 }
 
 impl State {
@@ -103,7 +105,15 @@ impl State {
             self.keys.borrow_mut().insert(root, String::new());
         }
         controls::status_text(w, TITLE, "");
-        ListView::create(w, GRID);
+        // The columns grid's columns until something is chosen, as FLTK's
+        // grid starts with them.
+        ListView::create(w, GRID).set_columns(
+            &COLUMNS
+                .iter()
+                .map(|(t, px)| Column::new(t, scale(*px, dpi), Align::Left))
+                .collect::<Vec<_>>(),
+        );
+        *self.widths.borrow_mut() = COLUMNS.iter().map(|(_, px)| *px).collect();
         for (id, text, _) in ACTIONS {
             controls::button(w, id, text, false);
         }
@@ -138,6 +148,7 @@ impl State {
         w.item(TITLE).set_rect(Rect::new(gx, ty + s(3), gw, s(16)));
         w.item(GRID)
             .set_rect(Rect::new(gx, ty + fh + s(4), gw, th - fh - s(4)));
+        self.fit_grid(w);
         let by = ty + th + s(6);
         let mut x = gx;
         for ((id, _, _), bw) in ACTIONS
@@ -146,6 +157,53 @@ impl State {
         {
             w.item(*id).set_rect(Rect::new(x, by, bw, bh));
             x += bw + s(6);
+        }
+    }
+
+    /// Sizes the grid's columns to fit across it, as FLTK's grid shows
+    /// them all: when they are wider than the list, the wide ones (the
+    /// names, labels and types) give up the difference in proportion, so
+    /// that the narrow ones, the last among them, keep their headers.
+    fn fit_grid(&self, w: Hwnd) {
+        let grid = ListView::of(w.item(GRID));
+        let dpi = w.dpi();
+        let mut widths: Vec<i32> = self
+            .widths
+            .borrow()
+            .iter()
+            .map(|px| scale(*px, dpi))
+            .collect();
+        if widths.len() != grid.column_count() {
+            return;
+        }
+        let room = grid.hwnd().client_rect().width;
+        let over = widths.iter().sum::<i32>() - room;
+        let wide = scale(100, dpi);
+        let least = scale(60, dpi);
+        let shrinkable: i32 = widths
+            .iter()
+            .filter(|w| **w >= wide)
+            .map(|w| *w - least)
+            .sum();
+        if room > 0 && over > 0 && shrinkable > 0 {
+            let over = over.min(shrinkable);
+            let mut taken = 0;
+            let last_wide = widths.iter().rposition(|w| *w >= wide);
+            for (i, w) in widths.iter_mut().enumerate() {
+                if *w < wide {
+                    continue;
+                }
+                let share = if Some(i) == last_wide {
+                    over - taken
+                } else {
+                    over * (*w - least) / shrinkable
+                };
+                taken += share;
+                *w -= share;
+            }
+        }
+        for (column, width) in widths.into_iter().enumerate() {
+            grid.set_column_width(column, width);
         }
     }
 
@@ -390,6 +448,10 @@ impl View for NativeView {
         let n = r.len();
         *self.st.grid.borrow_mut() = r;
         grid.set_row_count(n);
+        *self.st.widths.borrow_mut() = columns.iter().map(|(_, px)| *px).collect();
+        // Once the rows are in, the list knows whether it has a vertical
+        // scroll bar, which the columns fit beside.
+        self.st.fit_grid(self.hwnd());
         grid.redraw_visible();
     }
 
@@ -406,9 +468,9 @@ impl View for NativeView {
         }
     }
 
-    fn set_status(&self, text: &str, _status: Status) {
+    fn set_status(&self, text: &str, status: Status) {
         if let Some(s) = self.st.status.get() {
-            s.set_text(1, text);
+            s.set_text_coloured(1, text, qsa_ui::native::status_colour(status));
         }
     }
 
@@ -436,6 +498,7 @@ pub fn build(system: &str, tx: Sender<Act>) -> Box<dyn View> {
         keys: RefCell::new(HashMap::new()),
         events: RefCell::new(VecDeque::new()),
         grid: RefCell::new(Vec::new()),
+        widths: RefCell::new(Vec::new()),
     });
     let dpi = qsa_win32::metrics::system_dpi();
     let hwnd = Window::create(

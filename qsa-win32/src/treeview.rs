@@ -3,21 +3,20 @@
 // root directory of this project.
 
 //! The tree view: items in levels, each opened to show the one under it,
-//! in the look of Explorer's. Its window hears [`crate::Event::TreeSelection`]
+//! in the control's own look (boxes with + and -, and dotted lines). Its window hears [`crate::Event::TreeSelection`]
 //! when the selection changes, [`crate::Event::TreeExpanding`] before an
 //! item opens, and [`crate::Event::TreeActivate`] on a double-click or
 //! Enter.
 
 use windows::Win32::UI::Controls::{
-    HTREEITEM, SetWindowTheme, TVE_COLLAPSE, TVE_EXPAND, TVGN_CARET, TVGN_CHILD, TVGN_NEXT,
-    TVGN_PARENT, TVGN_ROOT, TVI_LAST, TVI_ROOT, TVIF_STATE, TVIF_TEXT, TVINSERTSTRUCTW,
-    TVINSERTSTRUCTW_0, TVIS_EXPANDED, TVITEMW, TVM_DELETEITEM, TVM_ENSUREVISIBLE, TVM_EXPAND,
-    TVM_GETITEMW, TVM_GETNEXTITEM, TVM_INSERTITEMW, TVM_SELECTITEM, TVM_SETEXTENDEDSTYLE,
-    TVS_EX_DOUBLEBUFFER, TVS_HASBUTTONS, TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS,
-    WC_TREEVIEWW,
+    HTREEITEM, TVE_COLLAPSE, TVE_EXPAND, TVGN_CARET, TVGN_CHILD, TVGN_NEXT, TVGN_PARENT, TVGN_ROOT,
+    TVI_LAST, TVI_ROOT, TVIF_STATE, TVIF_TEXT, TVINSERTSTRUCTW, TVINSERTSTRUCTW_0, TVIS_EXPANDED,
+    TVITEMW, TVM_DELETEITEM, TVM_ENSUREVISIBLE, TVM_EXPAND, TVM_GETITEMW, TVM_GETNEXTITEM,
+    TVM_INSERTITEMW, TVM_SELECTITEM, TVM_SETEXTENDEDSTYLE, TVS_EX_DOUBLEBUFFER, TVS_HASBUTTONS,
+    TVS_HASLINES, TVS_LINESATROOT, TVS_SHOWSELALWAYS, WC_TREEVIEWW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{WS_EX_CLIENTEDGE, WS_TABSTOP};
-use windows::core::{PWSTR, w};
+use windows::core::PWSTR;
 
 use crate::util::{from_wide, wide};
 use crate::window::{Hwnd, Window};
@@ -53,10 +52,6 @@ impl TreeView {
             TVS_EX_DOUBLEBUFFER as usize,
             TVS_EX_DOUBLEBUFFER as isize,
         );
-        // SAFETY: the call takes the control's handle and a literal.
-        unsafe {
-            let _ = SetWindowTheme(control.0, w!("Explorer"), None);
-        }
         TreeView(control)
     }
 

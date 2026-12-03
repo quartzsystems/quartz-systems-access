@@ -361,11 +361,12 @@ const MS: u16 = 206;
 const HIDDEN: u16 = 207;
 
 fn step_template(title: &str) -> DialogTemplate {
-    let (w, h) = (250, 150);
-    let lw = 62;
+    // FLTK's 430 by 270 pixels, its rows 29 pixels apart.
+    let (w, h) = (246, 144);
+    let lw = 59;
     let x = MARGIN + lw;
     let fw = w - 2 * MARGIN - lw;
-    let row = |i: i16| MARGIN + i * 18;
+    let row = |i: i16| MARGIN + i * 16;
     let label = |i: i16| row(i) + 2;
     DialogTemplate::new(title, w, h)
         .label(MARGIN, label(0), lw, TEXT_HEIGHT, "&Step:")

@@ -166,8 +166,10 @@ mod native {
 
     use qsa_net::x509::CertInfo;
     use qsa_ui::Owner;
-    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, GAP, MARGIN, TEXT_HEIGHT};
-    use qsa_win32::{DialogTemplate, Event, Font, Handler, Hwnd, Reply, id};
+    use qsa_win32::{DialogTemplate, Event, Font, Handler, Hwnd, ImageList, Reply, id, metrics};
+
+    use super::{H, W};
+    use crate::properties::native::{INSET, TEXT_PX, dx, dy};
 
     const ICON: u16 = 100;
     const HEAD: u16 = 101;
@@ -178,98 +180,112 @@ mod native {
     /// The face of the fingerprint, as Run Command's.
     const MONO_FACE: &str = "Cascadia Mono";
 
+    /// The size of the glyph, in pixels at 96 DPI, as FLTK's large glyphs.
+    const GLYPH_PX: i32 = 32;
+
+    /// The dialog, laid out as the FLTK one is (`build`), in its pixels
+    /// turned into dialog units.
     fn template(system: &str, reason: &str, info: &CertInfo) -> DialogTemplate {
-        let (w, h) = (300, 186);
-        let tx = MARGIN + 28;
-        let tw = w - tx - MARGIN;
+        let (w, h, m) = (W, H, 12);
+        // The text beside the glyph, which FLTK draws 3 pixels in.
+        let tx = m + GLYPH_PX + 12;
+        let tw = w - tx - m;
         let msg = qsa_msg::message(qsa_msg::id::CERT_UNTRUSTED, &[system, reason]);
-        let mut t = DialogTemplate::new("Certificate Not Trusted", w, h)
-            .icon(ICON, MARGIN, MARGIN)
+        let mut t = DialogTemplate::new("Certificate Not Trusted", dx(w), dy(h))
+            .rule(ICON, dx(m), dy(m), dx(GLYPH_PX), dy(GLYPH_PX))
             .value(
                 HEAD,
-                tx,
-                MARGIN,
-                tw,
-                TEXT_HEIGHT + 2,
+                dx(tx + INSET),
+                dy(m + 2),
+                dx(tw - 2 * INSET),
+                dy(TEXT_PX + 1),
                 &format!("{} ({})", msg.text, msg.id),
             )
             .note(
                 STATIC,
-                tx,
-                MARGIN + 13,
-                tw,
-                2 * TEXT_HEIGHT + 2,
+                dx(tx + INSET),
+                dy(m + 22),
+                dx(tw - 2 * INSET),
+                dy(34),
                 &format!("Reason: {reason}"),
             );
-        let lw = 50;
-        let vw = w - 2 * MARGIN - lw;
-        let mut y = MARGIN + 38;
+        let lw = 120;
+        let vw = w - 2 * m - lw;
+        let mut y = m + 64;
         for (label, value) in [
             ("Subject:", info.subject.as_str()),
             ("Issuer:", info.issuer.as_str()),
             ("Valid from:", info.not_before.as_str()),
             ("Valid to:", info.not_after.as_str()),
         ] {
-            t = t.label(MARGIN, y, lw, TEXT_HEIGHT, label).value(
-                STATIC,
-                MARGIN + lw,
-                y,
-                vw,
-                TEXT_HEIGHT,
-                value,
-            );
-            y += TEXT_HEIGHT + 4;
+            // A line of 18 pixels and 4 over, and 6 between rows.
+            t = t
+                .label(dx(m + INSET), dy(y + 2), dx(lw - INSET), dy(TEXT_PX), label)
+                .value(
+                    STATIC,
+                    dx(m + lw + INSET),
+                    dy(y + 2),
+                    dx(vw - INSET),
+                    dy(TEXT_PX),
+                    value,
+                );
+            y += 18 + 4 + 6;
         }
-        let fh = 2 * TEXT_HEIGHT + 4;
-        t = t.label(MARGIN, y, lw, TEXT_HEIGHT, "SHA-256:").note(
-            FINGERPRINT,
-            MARGIN + lw,
-            y,
-            vw,
-            fh,
-            &super::fingerprint(info, "\r\n"),
-        );
+        let fh = 2 * 18 + 4;
+        t = t
+            .label(
+                dx(m + INSET),
+                dy(y + 2),
+                dx(lw - INSET),
+                dy(TEXT_PX),
+                "SHA-256:",
+            )
+            .note(
+                FINGERPRINT,
+                dx(m + lw + INSET),
+                dy(y + 2),
+                dx(vw - INSET),
+                dy(fh),
+                &super::fingerprint(info, "\r\n"),
+            );
         y += fh + 6;
-        let by = h - MARGIN - BUTTON_HEIGHT;
-        let cancel_x = w - MARGIN - BUTTON_WIDTH;
-        let trust_w = 84;
+        let (bw, bh, trust_w) = (75, 23, 150);
+        let by = h - m - bh;
         t.note(
             STATIC,
-            MARGIN,
-            y,
-            w - 2 * MARGIN,
-            2 * TEXT_HEIGHT + 2,
+            dx(m + INSET),
+            dy(y + 2),
+            dx(w - 2 * m - 2 * INSET),
+            dy(34),
             super::NOTE,
         )
         .button(
             id::OK,
-            cancel_x - GAP - trust_w,
-            by,
-            trust_w,
-            BUTTON_HEIGHT,
+            dx(w - 2 * m - trust_w - bw + m / 2),
+            dy(by),
+            dx(trust_w),
+            dy(bh),
             "&Trust for this system",
         )
-        .default_button(
-            id::CANCEL,
-            cancel_x,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-            "Cancel",
-        )
+        .default_button(id::CANCEL, dx(w - m - bw), dy(by), dx(bw), dy(bh), "Cancel")
     }
 
     /// Keeps the fonts it gives the controls for as long as they are shown.
     struct Dialog {
         fonts: RefCell<Vec<Font>>,
+        /// The red cross FLTK shows, drawn as the message boxes draw it.
+        glyph: RefCell<Option<ImageList>>,
     }
 
     impl Handler for Dialog {
         fn event(&self, d: Hwnd, event: Event<'_>) -> Reply {
             match event {
                 Event::InitDialog => {
-                    d.item(ICON).show_error_icon();
                     let dpi = d.dpi();
+                    let size = metrics::scale(GLYPH_PX, dpi);
+                    let mut list = ImageList::new(size);
+                    let _ = list.add(&qsa_glyph::rgba_px(qsa_glyph::Glyph::Cross, size as usize));
+                    *self.glyph.borrow_mut() = Some(list);
                     let bold = Font::bold(dpi);
                     let mono = Font::with_face(dpi, MONO_FACE);
                     d.item(HEAD).set_font(&bold);
@@ -277,6 +293,13 @@ mod native {
                     *self.fonts.borrow_mut() = vec![bold, mono];
                     // Cancel, the default, has the focus.
                     d.item(id::CANCEL).focus();
+                    Reply::Handled
+                }
+                Event::Draw { id: ICON, canvas } => {
+                    canvas.fill(metrics::face());
+                    if let Some(list) = &*self.glyph.borrow() {
+                        canvas.image(list, 0, 0, 0);
+                    }
                     Reply::Handled
                 }
                 Event::Help => {
@@ -291,6 +314,7 @@ mod native {
     fn dialog() -> Rc<Dialog> {
         Rc::new(Dialog {
             fonts: RefCell::new(Vec::new()),
+            glyph: RefCell::new(None),
         })
     }
 

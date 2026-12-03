@@ -286,7 +286,7 @@ fn attempt(d: &dyn Form, state: &Shared, mut sys: System) -> bool {
 /// buttons off until the attempt is over.
 #[cfg(windows)]
 mod native {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use qsa_config::System;
@@ -294,7 +294,7 @@ mod native {
     use qsa_ui::native::Native;
     use qsa_ui::statusbar::Status as Shown;
     use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, FIELD_HEIGHT, GAP, MARGIN, TEXT_HEIGHT};
-    use qsa_win32::{Colour, DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
+    use qsa_win32::{Colour, DialogTemplate, Event, Font, Handler, Hwnd, Reply, code, id};
 
     use super::{Form, attempt};
     use crate::app::Shared;
@@ -302,21 +302,25 @@ mod native {
     const USER: u16 = 100;
     const PASSWORD: u16 = 101;
     const STATUS: u16 = 102;
+    const SYSTEM: u16 = 103;
 
     fn template(system: &str) -> DialogTemplate {
-        let (w, h) = (218, 92);
+        // The FLTK dialog's rows, 28 pixels apart, in dialog units (a
+        // vertical one is about 1.9 pixels): each field centred on its
+        // FLTK row, its label on the field.
+        let (w, h) = (218, 90);
         let lw = 46;
         let fx = MARGIN + lw + 3;
         let by = h - MARGIN - BUTTON_HEIGHT;
         let cancel_x = w - MARGIN - BUTTON_WIDTH;
         DialogTemplate::new(&format!("Sign On - {system}"), w, h)
-            .label(MARGIN, MARGIN + 2, lw, TEXT_HEIGHT, "System:")
-            .value(0xFFFF, fx, MARGIN + 2, w - fx - MARGIN, TEXT_HEIGHT, system)
-            .label(MARGIN, 26, lw, TEXT_HEIGHT, "&User ID:")
-            .edit(USER, fx, 24, 110, FIELD_HEIGHT)
-            .label(MARGIN, 44, lw, TEXT_HEIGHT, "&Password:")
-            .password(PASSWORD, fx, 42, 110, FIELD_HEIGHT)
-            .value(STATUS, MARGIN, 61, w - 2 * MARGIN, TEXT_HEIGHT, "")
+            .label(MARGIN, 8, lw, TEXT_HEIGHT, "System:")
+            .value(SYSTEM, fx, 8, w - fx - MARGIN, TEXT_HEIGHT, system)
+            .label(MARGIN, 23, lw, TEXT_HEIGHT, "&User ID:")
+            .edit(USER, fx, 20, 110, FIELD_HEIGHT)
+            .label(MARGIN, 38, lw, TEXT_HEIGHT, "&Password:")
+            .password(PASSWORD, fx, 35, 110, FIELD_HEIGHT)
+            .value(STATUS, MARGIN, 56, w - 2 * MARGIN, TEXT_HEIGHT, "")
             .default_button(
                 id::OK,
                 cancel_x - GAP - BUTTON_WIDTH,
@@ -336,9 +340,11 @@ mod native {
     }
 
     /// The dialog's handler: the user ID to start with, and, for a real
-    /// sign-on, what [`attempt`] needs.
+    /// sign-on, what [`attempt`] needs. It keeps the bold font of the
+    /// system's name while the dialog is open.
     struct Dialog {
         user: String,
+        bold: RefCell<Option<Font>>,
         signing_on: Option<(Shared, System)>,
         busy: Cell<bool>,
         signed_on: Cell<bool>,
@@ -377,6 +383,10 @@ mod native {
         fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
             match event {
                 Event::InitDialog => {
+                    // The system's name is in bold, as in the FLTK dialog.
+                    let bold = Font::bold(dialog.dpi());
+                    dialog.item(SYSTEM).set_font(&bold);
+                    *self.bold.borrow_mut() = Some(bold);
                     dialog.item(USER).set_text(&self.user);
                     if self.user.is_empty() {
                         dialog.item(USER).focus();
@@ -437,6 +447,7 @@ mod native {
     pub fn run(parent: Option<&dyn Owner>, state: &Shared, sys: &System) -> bool {
         let h = Rc::new(Dialog {
             user: sys.default_user.clone(),
+            bold: RefCell::new(None),
             signing_on: Some((state.clone(), sys.clone())),
             busy: Cell::new(false),
             signed_on: Cell::new(false),
@@ -452,6 +463,7 @@ mod native {
         qsa_ui::goldens::View::image(move || {
             let h = Rc::new(Dialog {
                 user,
+                bold: RefCell::new(None),
                 signing_on: None,
                 busy: Cell::new(false),
                 signed_on: Cell::new(false),

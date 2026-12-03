@@ -35,7 +35,6 @@ use crate::propdialog::center_on;
 #[cfg(not(windows))]
 use crate::theme::{self, colors};
 
-#[cfg(not(windows))]
 /// Width of the details dialog.
 pub const DETAILS_W: i32 = 460;
 
@@ -221,23 +220,46 @@ fn system_help<'a>(m: &SystemMessage<'a>) -> &'a str {
     }
 }
 
-/// The details dialog on Windows: the message ID and severity on a line,
-/// then the sections in a read-only rich edit control, each heading in
-/// bold, and Help (for this program's own messages, when Help is there)
-/// and Close at the bottom.
+/// The details dialog on Windows, laid out as the FLTK one is when it
+/// starts, at the window's DPI: the message ID (in bold, or a link to Help
+/// for this program's own messages once Help is there) and the severity on
+/// a line, then each section in a group box of its own, as tall as its
+/// text, wrapped as FLTK wraps it; the window sized to them, and Close.
 #[cfg(windows)]
 mod native {
+    use std::cell::RefCell;
     use std::rc::Rc;
 
     use qsa_msg::Message;
-    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
-    use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, Reply, RichEdit, code};
+    use qsa_win32::{DialogTemplate, Event, Font, Handler, Hwnd, Rect, Reply, code, id, metrics};
 
     use super::{MESSAGE_HELP, SystemMessage, is_own, system_help};
+    use crate::msgbox::{LABEL_INSET, break_long_words, native::fit, wrap_lines};
     use crate::owner::Owner;
 
-    const TEXT: u16 = 100;
-    const HELP: u16 = 101;
+    const ID_LABEL: u16 = 100;
+    const ID: u16 = 101;
+    const SEVERITY_LABEL: u16 = 102;
+    const SEVERITY: u16 = 103;
+    const LINK: u16 = 104;
+    /// The first section's group box; its text is the next id, and the
+    /// next section's group the one after.
+    const FIRST_SECTION: u16 = 110;
+
+    /// The FLTK dialog's sizes, in pixels at 96 DPI: its width, margin,
+    /// the height of the ID's line and the gap after it and after each
+    /// group, the room above and beside a group's content and below it,
+    /// a section's least height, and Close.
+    const W: i32 = super::DETAILS_W;
+    const MARGIN: i32 = 10;
+    const ROW_H: i32 = 20;
+    const GAP: i32 = 6;
+    const CONTENT_TOP: i32 = 20;
+    const CONTENT_SIDE: i32 = 10;
+    const CONTENT_BOTTOM: i32 = 10;
+    const MIN_SECTION_H: i32 = 14;
+    const BUTTON_W: i32 = 75;
+    const BUTTON_H: i32 = 23;
 
     /// What the dialog shows.
     pub struct Details {
@@ -270,75 +292,129 @@ mod native {
     }
 
     impl Details {
-        /// Whether Help is offered: for this program's own messages, once
-        /// the application has said how Help opens one.
+        /// What opens Help on the message: for this program's own
+        /// messages, once the application has said how Help opens one.
         fn help(&self) -> Option<fn(&str)> {
             MESSAGE_HELP.get().copied().filter(|_| is_own(&self.id))
         }
 
+        /// The dialog's controls; they are placed when it starts. With
+        /// Help the ID is a link, made then.
         fn template(&self) -> DialogTemplate {
-            let (w, h) = (262, 196);
-            let by = h - MARGIN - BUTTON_HEIGHT;
-            let ty = MARGIN + TEXT_HEIGHT + 5;
-            let t = DialogTemplate::new(&format!("Message Details - {}", self.id), w, h)
-                .label(MARGIN, MARGIN, 44, TEXT_HEIGHT, "Message ID:")
-                .value(0xFFFF, MARGIN + 46, MARGIN, 70, TEXT_HEIGHT, &self.id)
-                .label(MARGIN + 124, MARGIN, 34, TEXT_HEIGHT, "Severity:")
-                .value(
-                    0xFFFF,
-                    MARGIN + 160,
-                    MARGIN,
-                    30,
-                    TEXT_HEIGHT,
-                    &format!("{:02}", self.severity),
-                )
-                .rich_edit(TEXT, MARGIN, ty, w - 2 * MARGIN, by - 6 - ty);
-            let t = if self.help().is_some() {
-                t.button(HELP, MARGIN, by, BUTTON_WIDTH, BUTTON_HEIGHT, "&Help")
-            } else {
-                t
-            };
-            t.close_button()
-        }
-
-        /// The rich edit control's text: each heading in bold on its own
-        /// line, its text under it, a blank line between sections.
-        fn document(&self) -> Vec<(String, bool)> {
-            let mut out = Vec::new();
-            let last = self.sections.len().saturating_sub(1);
-            for (i, (title, text)) in self.sections.iter().enumerate() {
-                out.push((format!("{title}\n"), true));
-                let gap = if i == last { "" } else { "\n\n" };
-                out.push((format!("{}{gap}", text.trim_end()), false));
+            let mut t = DialogTemplate::new(&format!("Message Details - {}", self.id), 200, 100)
+                .value(ID_LABEL, 0, 0, 1, 1, "Message ID:");
+            if self.help().is_none() {
+                t = t.value(ID, 0, 0, 1, 1, &self.id);
             }
-            out
+            t = t.value(SEVERITY_LABEL, 0, 0, 1, 1, "Severity:").value(
+                SEVERITY,
+                0,
+                0,
+                1,
+                1,
+                &format!("{:02}", self.severity),
+            );
+            for (i, (title, _)) in self.sections.iter().enumerate() {
+                let group = FIRST_SECTION + 2 * i as u16;
+                t = t
+                    .group_placed(group, 0, 0, 1, 1, &crate::native::literal(title))
+                    .note(group + 1, 0, 0, 1, 1, "");
+            }
+            t.close_button()
         }
     }
 
     struct Dialog {
-        document: Vec<(String, bool)>,
         id: String,
+        sections: Vec<String>,
         help: Option<fn(&str)>,
+        /// The fonts of the ID, bold, and of the link, while the dialog is
+        /// open.
+        fonts: RefCell<Vec<Font>>,
+    }
+
+    impl Dialog {
+        /// Places the controls and sizes the window, as the FLTK dialog's
+        /// `details` does.
+        fn lay_out(&self, dialog: Hwnd) {
+            let dpi = dialog.dpi();
+            let px = |v: i32| metrics::scale(v, dpi);
+            let (w, margin) = (px(W), px(MARGIN));
+            let inset = px(LABEL_INSET);
+            let row_h = px(ROW_H);
+            let line_h = dialog.item(ID_LABEL).text_extent("").1;
+            // The labels sit in the middle of their row, 3 pixels into
+            // their FLTK frames, as FLTK draws them.
+            let ty = margin + (row_h - line_h) / 2;
+            let place = |id: u16, x: i32, width: i32| {
+                dialog
+                    .item(id)
+                    .set_rect(Rect::new(x + inset, ty, width - inset, line_h));
+            };
+            place(ID_LABEL, margin, px(70));
+            place(
+                if self.help.is_some() { LINK } else { ID },
+                margin + px(70),
+                px(90),
+            );
+            place(SEVERITY_LABEL, margin + px(180), px(60));
+            place(SEVERITY, margin + px(240), px(40));
+
+            let inner = w - 2 * margin - 2 * px(CONTENT_SIDE);
+            let wrap = inner - 2 * inset;
+            let mut y = margin + row_h + px(GAP);
+            for (i, text) in self.sections.iter().enumerate() {
+                let group = FIRST_SECTION + 2 * i as u16;
+                let body = dialog.item(group + 1);
+                let width = |s: &str| f64::from(body.text_extent(s).0);
+                let lines = wrap_lines(&break_long_words(text, wrap, width), wrap, width);
+                let sh = (line_h * lines.len() as i32).max(px(MIN_SECTION_H));
+                let gh = px(CONTENT_TOP) + sh + px(CONTENT_BOTTOM);
+                dialog
+                    .item(group)
+                    .set_rect(Rect::new(margin, y, w - 2 * margin, gh));
+                body.set_text(&lines.join("\r\n"));
+                body.set_rect(Rect::new(
+                    margin + px(CONTENT_SIDE) + inset,
+                    y + px(CONTENT_TOP),
+                    wrap,
+                    sh,
+                ));
+                y += gh + px(GAP);
+            }
+            let (bw, bh) = (px(BUTTON_W), px(BUTTON_H));
+            let h = y + bh + margin;
+            dialog
+                .item(id::CANCEL)
+                .set_rect(Rect::new(w - margin - bw, h - margin - bh, bw, bh));
+            fit(dialog, w, h);
+        }
     }
 
     impl Handler for Dialog {
         fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
             match event {
                 Event::InitDialog => {
-                    let pieces: Vec<(&str, bool)> = self
-                        .document
-                        .iter()
-                        .map(|(t, b)| (t.as_str(), *b))
-                        .collect();
-                    RichEdit::of(dialog.item(TEXT)).set_document(&pieces);
-                    // Close has the focus, as it had in the FLTK dialog: the
-                    // dialog manager would give it to the text and select
-                    // all of it.
-                    dialog.item(qsa_win32::id::CANCEL).focus();
+                    let dpi = dialog.dpi();
+                    let mut fonts = self.fonts.borrow_mut();
+                    if self.help.is_some() {
+                        let link = qsa_win32::controls::link(dialog, LINK, &self.id);
+                        let font = Font::message(dpi);
+                        link.set_font(&font);
+                        fonts.push(font);
+                    } else {
+                        let bold = Font::bold(dpi);
+                        dialog.item(ID).set_font(&bold);
+                        fonts.push(bold);
+                    }
+                    drop(fonts);
+                    self.lay_out(dialog);
+                    // Close has the focus, as it had in the FLTK dialog.
+                    dialog.item(id::CANCEL).focus();
                     Reply::Handled
                 }
                 Event::Command {
-                    id: HELP,
+                    id: LINK,
                     code: code::CLICKED,
                 } => {
                     if let Some(open) = self.help {
@@ -353,9 +429,10 @@ mod native {
 
     fn handler(d: &Details) -> Rc<Dialog> {
         Rc::new(Dialog {
-            document: d.document(),
             id: d.id.clone(),
+            sections: d.sections.iter().map(|(_, t)| t.clone()).collect(),
             help: d.help(),
+            fonts: RefCell::new(Vec::new()),
         })
     }
 

@@ -20,6 +20,19 @@ pub(crate) fn install() {
     qsa_win32::runtime::set_loop_thread();
 }
 
+/// The text colour of a status bar's part for `status`, as the FLTK
+/// status bar draws it: `None`, the bar's own, for a neutral status.
+pub fn status_colour(status: crate::statusbar::Status) -> Option<qsa_win32::Colour> {
+    use crate::statusbar::Status;
+    match status {
+        Status::Neutral => None,
+        other => {
+            let (r, g, b) = other.color().to_rgb();
+            Some(qsa_win32::Colour::rgb(r, g, b))
+        }
+    }
+}
+
 /// After a native modal loop returns: wakes the program's loop, whose
 /// wake-ups posted while the modal loop ran were dropped.
 pub fn after_modal() {

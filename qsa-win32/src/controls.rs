@@ -209,8 +209,8 @@ pub fn read_only_edit(parent: Hwnd, id: u16) -> Hwnd {
 }
 
 /// A link: text that does something when clicked, or when it has the focus
-/// and Enter or Space is pressed, as a task pane's entries do. Its handler
-/// is sent [`crate::Event::Command`] with the id and [`crate::code::CLICKED`].
+/// and Enter or Space is pressed. Its handler is sent
+/// [`crate::Event::Command`] with the id and [`crate::code::CLICKED`].
 pub fn link(parent: Hwnd, id: u16, text: &str) -> Hwnd {
     let marked = format!("<a>{}</a>", text.replace('<', "&lt;").replace('>', "&gt;"));
     Window::control(parent, w!("SysLink"), &marked, WS_TABSTOP.0, 0, id)
@@ -265,6 +265,7 @@ pub fn multiline_edit(parent: Hwnd, id: u16, limit: usize) -> Hwnd {
         id,
     );
     e.send(SET_LIMIT, limit, 0);
+    scroll_bar_when_needed(e);
     e
 }
 
@@ -273,14 +274,150 @@ pub fn multiline_edit(parent: Hwnd, id: u16, limit: usize) -> Hwnd {
 pub fn text_view(parent: Hwnd, id: u16) -> Hwnd {
     /// ES_READONLY.
     const READ_ONLY: u32 = 0x0800;
-    Window::control(
+    let e = Window::control(
         parent,
         w!("EDIT"),
         "",
         (ES_MULTILINE | ES_AUTOVSCROLL) as u32 | READ_ONLY | WS_VSCROLL.0 | WS_TABSTOP.0,
         WS_EX_CLIENTEDGE.0,
         id,
-    )
+    );
+    scroll_bar_when_needed(e);
+    e
+}
+
+/// Has a multi-line edit control show its vertical scroll bar only while
+/// its lines do not fit, as the program's text boxes did before they were
+/// the common controls, rather than always. It is checked again whenever
+/// the text or the size changes. A control made from a dialog template is
+/// given this with the same call.
+pub fn scroll_bar_when_needed(edit: Hwnd) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    // SAFETY: the procedure lives for the whole program and removes itself
+    // when the control is destroyed.
+    unsafe {
+        let _ = SetWindowSubclass(edit.0, Some(scroll_bar_proc), SCROLL_SUBCLASS, 0);
+    }
+    fit_scroll_bar(edit);
+}
+
+/// The id the multi-line edit controls' subclass is set with.
+const SCROLL_SUBCLASS: usize = 0x5153_5342;
+
+/// Shows the vertical scroll bar of a multi-line edit control if its lines
+/// do not fit, and hides it if they do.
+fn fit_scroll_bar(edit: Hwnd) {
+    use windows::Win32::Graphics::Gdi::{
+        GetDC, GetTextMetricsW, HFONT, ReleaseDC, SelectObject, TEXTMETRICW,
+    };
+    use windows::Win32::UI::Controls::ShowScrollBar;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SB_VERT, WM_GETFONT,
+    };
+    /// EM_GETLINECOUNT and EM_GETRECT.
+    const GET_LINE_COUNT: u32 = 0x00BA;
+    const GET_RECT: u32 = 0x00B2;
+    let mut area = RECT::default();
+    edit.send(GET_RECT, 0, (&raw mut area) as isize);
+    let lines = edit.send(GET_LINE_COUNT, 0, 0).max(1);
+    let mut metrics = TEXTMETRICW::default();
+    // SAFETY: the context is the control's, released here; its font is
+    // selected and taken out again; `metrics` is valid for the call.
+    let line_height = unsafe {
+        let dc = GetDC(Some(edit.0));
+        let font = HFONT(edit.send(WM_GETFONT, 0, 0) as *mut _);
+        let before = (!font.is_invalid()).then(|| SelectObject(dc, font.into()));
+        let _ = GetTextMetricsW(dc, &mut metrics);
+        if let Some(before) = before {
+            SelectObject(dc, before);
+        }
+        ReleaseDC(Some(edit.0), dc);
+        metrics.tmHeight.max(1)
+    };
+    let needed = lines * line_height as isize > (area.bottom - area.top) as isize;
+    // SAFETY: reading the control's style, and showing or hiding its own
+    // scroll bar, take any handle.
+    unsafe {
+        let shown = GetWindowLongPtrW(edit.0, GWL_STYLE) & WS_VSCROLL.0 as isize != 0;
+        if shown != needed {
+            let _ = ShowScrollBar(edit.0, SB_VERT, needed);
+        }
+    }
+}
+
+unsafe extern "system" fn scroll_bar_proc(
+    window: windows::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        WM_CHAR, WM_CLEAR, WM_CUT, WM_KEYDOWN, WM_NCDESTROY, WM_PASTE, WM_SETFONT, WM_SETTEXT,
+        WM_SIZE,
+    };
+    /// EM_REPLACESEL and EM_UNDO.
+    const REPLACE_SEL: u32 = 0x00C2;
+    const UNDO: u32 = 0x00C7;
+    // SAFETY: the parameters are the ones this procedure was given.
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    match message {
+        WM_SIZE | WM_SETTEXT | WM_SETFONT | WM_CHAR | WM_KEYDOWN | WM_PASTE | WM_CUT | WM_CLEAR
+        | REPLACE_SEL | UNDO => fit_scroll_bar(Hwnd(window)),
+        WM_NCDESTROY => {
+            // SAFETY: removing this procedure from the control it is on.
+            unsafe {
+                let _ = RemoveWindowSubclass(window, Some(scroll_bar_proc), SCROLL_SUBCLASS);
+            }
+        }
+        _ => {}
+    }
+    result
+}
+
+/// The id the editable combo boxes' subclass is set with.
+const UNSELECTED_SUBCLASS: usize = 0x5153_4355;
+
+/// An editable combo box selects all its text whenever it is resized or
+/// given a font: one without the focus has the selection taken off again,
+/// so a window's combo boxes do not all show their text highlighted.
+unsafe extern "system" fn unselected_proc(
+    window: windows::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        IsChild, WM_NCDESTROY, WM_SETFONT, WM_SIZE, WM_WINDOWPOSCHANGED,
+    };
+    // SAFETY: the parameters are the ones this procedure was given.
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    match message {
+        WM_SIZE | WM_SETFONT | WM_WINDOWPOSCHANGED => {
+            // SAFETY: both calls take any handles.
+            let focused = unsafe {
+                let focus = GetFocus();
+                focus == window || IsChild(window, focus).as_bool()
+            };
+            if !focused {
+                Combo(Hwnd(window)).unselect_text();
+            }
+        }
+        WM_NCDESTROY => {
+            // SAFETY: removing this procedure from the control it is on.
+            unsafe {
+                let _ = RemoveWindowSubclass(window, Some(unselected_proc), UNSELECTED_SUBCLASS);
+            }
+        }
+        _ => {}
+    }
+    result
 }
 
 /// A push button. With `default` it is the one Enter presses.
@@ -298,6 +435,24 @@ pub fn button(parent: Hwnd, id: u16, text: &str, default: bool) -> Hwnd {
         0,
         id,
     )
+}
+
+/// Puts the images of `images` on a push button, in its middle: a button
+/// that shows a picture in place of text. The list must outlive the
+/// button's use of it. The first image is the button's in every state.
+pub fn set_button_images(button: Hwnd, images: &crate::ImageList) {
+    use windows::Win32::UI::Controls::{
+        BCM_SETIMAGELIST, BUTTON_IMAGELIST, BUTTON_IMAGELIST_ALIGN_CENTER,
+    };
+    let mut list = BUTTON_IMAGELIST {
+        himl: images.handle(),
+        margin: RECT::default(),
+        uAlign: BUTTON_IMAGELIST_ALIGN_CENTER,
+    };
+    // The structure is valid for the call, which copies it; the list it
+    // names is the caller's to keep.
+    button.send(BCM_SETIMAGELIST, 0, (&raw mut list) as isize);
+    button.redraw();
 }
 
 /// A check box.
@@ -355,8 +510,15 @@ impl Combo {
     /// A drop-down with an edit field: one of its entries is chosen, or
     /// something else is typed.
     pub fn editable(parent: Hwnd, id: u16) -> Combo {
+        use windows::Win32::UI::Shell::SetWindowSubclass;
         let style = CBS_DROPDOWN as u32 | CBS_AUTOHSCROLL as u32 | WS_VSCROLL.0 | WS_TABSTOP.0;
-        Combo(Window::control(parent, w!("COMBOBOX"), "", style, 0, id))
+        let combo = Window::control(parent, w!("COMBOBOX"), "", style, 0, id);
+        // SAFETY: the procedure lives for the whole program and takes
+        // itself off when the control is destroyed.
+        unsafe {
+            let _ = SetWindowSubclass(combo.0, Some(unselected_proc), UNSELECTED_SUBCLASS, 0);
+        }
+        Combo(combo)
     }
 
     /// A combo box that is already there.
@@ -409,6 +571,17 @@ impl Combo {
     /// Chooses an entry, or with `None` none.
     pub fn select(self, index: Option<usize>) {
         self.0.send(CB_SETCURSEL, index.unwrap_or(usize::MAX), 0);
+        self.unselect_text();
+    }
+
+    /// Leaves an editable combo box's text unselected, with the caret at
+    /// its start: setting the text selects all of it, which shows even
+    /// while the box does not have the focus. A drop-down list has no
+    /// text of its own and ignores this.
+    fn unselect_text(self) {
+        /// CB_SETEDITSEL: from -1, nothing is selected.
+        const SET_EDIT_SEL: u32 = 0x0142;
+        self.0.send(SET_EDIT_SEL, 0, 0x0000_FFFF);
     }
 
     /// What the combo box shows: the entry chosen, or what was typed.
@@ -419,6 +592,7 @@ impl Combo {
     /// Sets what an editable combo box shows.
     pub fn set_text(self, text: &str) {
         self.0.set_text(text);
+        self.unselect_text();
     }
 }
 

@@ -12,6 +12,89 @@ each crate's name. Breaking changes are marked **Breaking**.
 
 ## Unreleased
 
+### QS/400 Access for Desktop
+
+- Windows: the main window's task pane looks as it did before 1.3.0: a
+  white pane with the System list at its top, a rule, and each group of
+  tasks as a box under a tinted title that opens and closes it, its tasks
+  as links with a bullet, highlighted under the pointer and with the focus.
+  Tab and the arrow keys move through the titles and links, and Enter or
+  Space runs a link. A dimmed task can be clicked again, and says why it is
+  not available.
+- Windows: the main window's toolbar is the tasks' pictures only, with no
+  separator; a button's name is its tip.
+- Windows: a menu has the column for check marks at its left only when one
+  of its commands can be checked or marked. The other menus start their
+  text at the menu's edge.
+- Windows: windows open at the size they had before 1.3.0. Run Command,
+  Run SQL, Schemas, Data Transfer, Messages, Printer Output, the IFS and
+  others were about 16 pixels narrower and 38 shorter, because the frame
+  and menu bar were taken out of their size. The main window's size is
+  saved as before, without the frame.
+- Windows: a list's last column takes the room the others leave, as
+  before, so lists show no empty header after their columns and no
+  horizontal scroll bar (the IFS's files, Transfers, Keyboard Map,
+  Messages).
+- Windows: a list's or tree's selected row is a blue bar whether or not
+  the list has the focus, as before, rather than light grey.
+- Windows: an editable box with a list (the prompt's) no longer shows its
+  text selected when it opens.
+- Windows: the main window's status bar parts have their old widths.
+- Windows: the status bars show a connection in green and an error in red
+  again, in every window.
+- Windows: the IFS's and Printer Output's toolbars are pictures only, each
+  button's name its tip, as before.
+- Windows: System, Session and IFS Properties have Help in place of Apply,
+  as before; Help opens the sheet's topic.
+- Windows: read-only text of several lines (a message, a certificate, the
+  installer's summary) is white, as before, rather than grey, and so is
+  one turned off (Data Transfer's query); a text box shows its scroll bar
+  only when its lines do not fit.
+- Windows: lists and trees have the controls' own look again: a blue
+  selection, no lines between the columns, and boxes with + and - in the
+  trees.
+- Windows: message boxes are laid out as before: the red ✕ or other
+  picture beside text that wraps (a long path is no longer cut short),
+  with its message ID under it. Message Details has a framed box for each
+  section, sized to its text, and the message ID in bold.
+- Windows: Help shows its tables with borders and a bold, centred header
+  row again, its long tables across the page.
+- Windows: the dialogs and windows have the spacing, sizes and emphasis
+  they had before 1.3.0, among them Sign On and Change Password (the
+  system in bold), Verify Connection, Keyboard Map, System Configurations,
+  the macro editor, the property sheets, the certificate dialogs, Run
+  SQL's result tabs and "Ln 1, Col 1", Schemas' column headers, the IFS's
+  "Not authorized" note and its editor's yellow read-only band, Output
+  Queues' status bar, Printer Settings' "Margins (inches)", the prompt's
+  white parameter panel, About's picture, and Uninstall and Repair.
+
+### qsa-win32
+
+- New: `Painter::draw` (a surface drawn on a `Canvas`), `sunken_surface` (a
+  surface with a sunken edge that other controls lie over),
+  `Canvas::text_size` and `Canvas::focus_rect`, `Hwnd::focus_next`,
+  `key_is_down`, and `metrics::highlight` and `metrics::highlight_text`.
+- `Menu`: a menu that drops down has the column for marks only once
+  `set_checked`, `set_radio` or `set_shield` is called for a command of it.
+- **Breaking:** `WindowOptions::size` is the client area's size, not the
+  whole window's.
+- `ListView`: the last column fills the list, narrower or wider than it
+  was given (`fit_last_column`, done whenever the list's size changes),
+  and a selected row is drawn in the selection colour without the focus;
+  so is a `TreeView`'s selected item.
+- `Combo::editable`: the text is not left selected when the control is
+  resized or given a font without the focus.
+- New: `StatusBar::set_text_coloured` and `StatusBar::text`.
+- Property sheets have Help (sent to the page as `Event::Help`) and no
+  Apply.
+- A read-only or disabled edit control of several lines is drawn on the
+  window colour.
+
+### qsa-ui
+
+- New on Windows: `theme::colors::FIELD_BORDER`, `BORDER_LIGHT`,
+  `TASK_HEADER`, `TASK_RULE`, `LINK` and `BULLET`, the task pane's.
+
 ## 1.3.0 (2026-12-01)
 
 ### QS/400 Access for Desktop

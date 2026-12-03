@@ -174,11 +174,12 @@ impl State {
         let mut buttons = Vec::new();
         for t in TOOLS {
             match t {
-                Some((g, tip, c)) => {
+                Some((g, _, c)) => {
                     let i = images
                         .add(&qsa_glyph::rgba_px(g, scale(16, dpi) as usize))
                         .unwrap_or(0);
-                    buttons.push(ToolButton::new(id_of(c), tip, i));
+                    // Pictures only, as the FLTK toolbar: the name is the tip.
+                    buttons.push(ToolButton::new(id_of(c), "", i));
                 }
                 None => buttons.push(ToolButton::Separator),
             }
@@ -327,6 +328,15 @@ impl Handler for Handle {
             }
             Event::MinSize(size) => {
                 *size = (scale(640, w.dpi()), scale(360, w.dpi()));
+                Reply::Handled
+            }
+            Event::ToolTip { id, text } => {
+                if let Some(Some((_, tip, _))) = TOOLS
+                    .iter()
+                    .find(|t| t.is_some_and(|(_, _, c)| id_of(c) == id))
+                {
+                    *text = (*tip).to_owned();
+                }
                 Reply::Handled
             }
             Event::Command {
@@ -562,9 +572,9 @@ impl View for NativeView {
         }
     }
 
-    fn set_status(&self, text: &str, _status: Status) {
+    fn set_status(&self, text: &str, status: Status) {
         if let Some(s) = self.st.status.get() {
-            s.set_text(1, text);
+            s.set_text_coloured(1, text, qsa_ui::native::status_colour(status));
         }
     }
 

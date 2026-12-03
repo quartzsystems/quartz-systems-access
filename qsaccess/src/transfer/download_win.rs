@@ -166,7 +166,7 @@ impl State {
             controls::edit(w, WHERE, false),
             p,
             None,
-            (lx + 64, 56, -20, fh),
+            (lx + 64, 56, -1, fh),
         );
         self.place(
             controls::radio_button(w, FROM_QUERY, "An S&QL query", false),
@@ -255,7 +255,8 @@ impl State {
             ListView::create(w, WIDTHS).hwnd(),
             p,
             g,
-            (lw, gy, 260, gh - 4),
+            // The header and three rows, as FLTK's shows, to the row below.
+            (lw, gy, 260, gh),
         );
         self.place(
             controls::edit(w, WIDTH, false),

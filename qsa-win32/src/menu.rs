@@ -8,6 +8,10 @@
 //! mnemonic is an ampersand before its letter, and an accelerator is
 //! written after a tab, as in `&Reload configuration\tCtrl+R`; the keys
 //! themselves are an [`Accelerators`] table, which the message loop reads.
+//!
+//! A menu that drops down has the column for check marks at its left only
+//! when one of its commands has been checked, marked or given the shield:
+//! a menu of plain commands starts its text at its edge.
 
 use std::cell::OnceCell;
 
@@ -24,10 +28,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CreateAcceleratorTableW, CreateMenu, CreatePopupMenu, DI_NORMAL, DestroyAcceleratorTable,
     DestroyIcon, DestroyMenu, DrawIconEx, DrawMenuBar, EnableMenuItem, FCONTROL, FSHIFT, FVIRTKEY,
     GetCursorPos, GetMenu, GetMenuItemCount, GetMenuItemID, GetMenuState, GetMenuStringW,
-    GetSubMenu, GetSystemMetrics, HACCEL, HMENU, MENUITEMINFOW, MF_BYCOMMAND, MF_BYPOSITION,
-    MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
-    MF_UNCHECKED, MIIM_BITMAP, SM_CXSMICON, SetMenuItemInfoW, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
+    GetSubMenu, GetSystemMetrics, HACCEL, HMENU, MENUINFO, MENUINFO_STYLE, MENUITEMINFOW,
+    MF_BYCOMMAND, MF_BYPOSITION, MF_CHECKED, MF_DISABLED, MF_ENABLED, MF_GRAYED, MF_POPUP,
+    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MIIM_BITMAP, MIM_STYLE, MNS_NOCHECK, SM_CXSMICON,
+    SetMenuInfo, SetMenuItemInfoW, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    TrackPopupMenu,
 };
 use windows::core::PCWSTR;
 
@@ -67,6 +72,26 @@ pub struct Menu {
     owned: bool,
 }
 
+/// Gives a menu that drops down the column for check marks and pictures
+/// at its left, or takes it away.
+fn set_mark_column(menu: HMENU, shown: bool) {
+    let info = MENUINFO {
+        cbSize: size_of::<MENUINFO>() as u32,
+        fMask: MIM_STYLE,
+        dwStyle: if shown {
+            MENUINFO_STYLE(0)
+        } else {
+            MNS_NOCHECK
+        },
+        ..MENUINFO::default()
+    };
+    // SAFETY: `info` is a whole MENUINFO with its size filled in; the call
+    // takes any menu handle.
+    unsafe {
+        let _ = SetMenuInfo(menu, &info);
+    }
+}
+
 fn fill(menu: HMENU, items: &[MenuItem]) {
     for item in items {
         // SAFETY: `menu` is a menu being built, each text is terminated
@@ -84,6 +109,7 @@ fn fill(menu: HMENU, items: &[MenuItem]) {
                         continue;
                     };
                     fill(submenu, items);
+                    set_mark_column(submenu, false);
                     let text = wide(text);
                     AppendMenuW(menu, MF_POPUP, submenu.0 as usize, pcwstr(&text))
                 }
@@ -110,6 +136,7 @@ impl Menu {
         // SAFETY: as in `bar`.
         let handle = unsafe { CreatePopupMenu() }.unwrap_or_default();
         fill(handle, items);
+        set_mark_column(handle, false);
         Menu {
             handle,
             owned: true,
@@ -149,8 +176,24 @@ impl Menu {
         state != u32::MAX && state & (MF_GRAYED.0 | MF_DISABLED.0) == 0
     }
 
+    /// Gives the menu that holds a command its column for marks: once a
+    /// command of it can be marked, the menu keeps the column, so that its
+    /// text does not move when the mark comes and goes.
+    fn show_marks(&self, id: u16) {
+        for menu in self.menus() {
+            // SAFETY: the calls take any menu handle and position.
+            let count = unsafe { GetMenuItemCount(Some(menu)) }.max(0);
+            // SAFETY: as above.
+            if (0..count).any(|position| unsafe { GetMenuItemID(menu, position) } == u32::from(id))
+            {
+                set_mark_column(menu, true);
+            }
+        }
+    }
+
     /// Puts a check mark beside a command, or takes it away.
     pub fn set_checked(&self, id: u16, checked: bool) {
+        self.show_marks(id);
         let flags = MF_BYCOMMAND | if checked { MF_CHECKED } else { MF_UNCHECKED };
         // SAFETY: the call takes any menu handle and id.
         unsafe {
@@ -168,6 +211,7 @@ impl Menu {
     /// Marks one command of the run `first` to `last` with a radio mark,
     /// and clears the others.
     pub fn set_radio(&self, first: u16, last: u16, chosen: u16) {
+        self.show_marks(first);
         // The commands may be in a submenu, which is where the call wants
         // to be made.
         for menu in self.menus() {
@@ -188,6 +232,8 @@ impl Menu {
     /// Puts the shield beside a command: choosing it will ask for
     /// elevation.
     pub fn set_shield(&self, id: u16) {
+        // The column is where the shield goes.
+        self.show_marks(id);
         let Some(bitmap) = shield_bitmap() else {
             return;
         };
@@ -559,6 +605,45 @@ mod tests {
         // The shield does not disturb the command.
         menu.set_shield(10);
         assert_eq!(menu.commands()[0].1, "&Reload\tCtrl+R");
+    }
+
+    /// Whether a menu has the column for marks.
+    fn has_mark_column(menu: HMENU) -> bool {
+        use windows::Win32::UI::WindowsAndMessaging::GetMenuInfo;
+        let mut info = MENUINFO {
+            cbSize: size_of::<MENUINFO>() as u32,
+            fMask: MIM_STYLE,
+            ..MENUINFO::default()
+        };
+        // SAFETY: `info` has its size filled in and is valid for the call
+        // to fill.
+        unsafe { GetMenuInfo(menu, &mut info) }.expect("the menu answers");
+        !info.dwStyle.contains(MNS_NOCHECK)
+    }
+
+    #[test]
+    fn a_menu_has_the_column_for_marks_only_once_a_command_of_it_is_marked() {
+        let menu = sample();
+        // The bar, File, View and Show, in that order.
+        let menus = menu.menus();
+        let (file, view, show) = (menus[1], menus[2], menus[3]);
+        assert!(!has_mark_column(file) && !has_mark_column(view) && !has_mark_column(show));
+
+        // Clearing a check says as much as setting one: the command is one
+        // that can be checked.
+        menu.set_checked(23, false);
+        assert!(has_mark_column(view));
+        assert!(!has_mark_column(file) && !has_mark_column(show));
+        menu.set_radio(20, 22, 21);
+        assert!(has_mark_column(show));
+        menu.set_shield(10);
+        assert!(has_mark_column(file));
+
+        // A context menu is the same.
+        let popup = Menu::popup(&[MenuItem::command(1, "&Copy"), MenuItem::command(2, "&Wrap")]);
+        assert!(!has_mark_column(popup.handle));
+        popup.set_checked(2, true);
+        assert!(has_mark_column(popup.handle) && popup.checked(2));
     }
 
     #[test]

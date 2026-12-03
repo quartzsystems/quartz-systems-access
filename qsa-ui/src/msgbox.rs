@@ -4,9 +4,10 @@
 
 //! A small modal message box with a row of buttons at the bottom right.
 //!
-//! On Windows it is the system's task dialog, with the box's buttons as its
-//! own and the error icon for [`Glyph::Cross`]; elsewhere it is drawn with
-//! FLTK.
+//! On Windows it is a dialog of the common controls laid out as the FLTK
+//! box is: the glyph at the left, the text wrapped beside it, the window
+//! sized to the text, and the buttons at the bottom right ([`native`]);
+//! elsewhere it is drawn with FLTK.
 
 use crate::owner::Owner;
 #[cfg(not(windows))]
@@ -37,18 +38,17 @@ use crate::propdialog::center_on;
 #[cfg(not(windows))]
 use crate::theme::{self, colors};
 
-/// The task dialog's id of the first button (Windows); the others follow.
+/// The dialog's id of the first button (Windows); the others follow.
 /// Clear of the system's ids, Cancel's (2) above all, which Escape gives.
 pub const FIRST_BUTTON: u16 = 100;
 
-#[cfg(not(windows))]
-/// Widest line of text, in pixels; longer lines wrap.
+/// Widest line of text, in pixels at 96 DPI; longer lines wrap.
 const WRAP: i32 = 360;
 
-#[cfg(not(windows))]
 /// FLTK draws a left- or right-aligned label 3 pixels in from each side of
 /// its widget, and wraps it there: a frame for text measured `w` wide must
-/// be `w + 2 * LABEL_INSET` wide, starting `LABEL_INSET` to the left.
+/// be `w + 2 * LABEL_INSET` wide, starting `LABEL_INSET` to the left. The
+/// Windows dialogs place their text where FLTK draws it.
 pub const LABEL_INSET: i32 = 3;
 
 /// `text` with every word wider than `max` pixels broken onto more lines,
@@ -94,7 +94,34 @@ pub fn break_long_words(text: &str, max: i32, width: impl Fn(&str) -> f64) -> St
     out
 }
 
+/// `text` broken into the lines it takes when wrapped at spaces to `max`
+/// pixels, as FLTK wraps a label: a line break starts a new line, and a
+/// word wider than `max` (see [`break_long_words`]) has a line of its own.
+/// `width` measures a string.
+#[cfg(any(windows, test))]
+pub(crate) fn wrap_lines(text: &str, max: i32, width: impl Fn(&str) -> f64) -> Vec<String> {
+    let mut out = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for (i, word) in paragraph.split(' ').enumerate() {
+            if i == 0 {
+                line.push_str(word);
+                continue;
+            }
+            let longer = format!("{line} {word}");
+            if width(&longer) <= f64::from(max) {
+                line = longer;
+            } else {
+                out.push(std::mem::replace(&mut line, word.to_owned()));
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// A message box under construction.
+#[derive(Clone)]
 pub struct MessageBox {
     title: String,
     text: String,
@@ -204,34 +231,11 @@ impl MessageBox {
     /// Shows the box centred on `parent` and waits for an answer.
     #[cfg(windows)]
     pub fn run(&self, parent: Option<&dyn Owner>) -> usize {
-        let pressed = qsa_win32::task_dialog(crate::native::owner(parent), &self.task_dialog());
-        crate::native::after_modal();
+        let pressed = crate::native::modal(&native::template(self), parent, native::handler(self));
         self.answer(pressed)
     }
 
-    /// The box as a task dialog: each button's id is [`FIRST_BUTTON`] and
-    /// its place.
-    #[cfg(windows)]
-    pub fn task_dialog(&self) -> qsa_win32::TaskDialog {
-        qsa_win32::TaskDialog {
-            title: self.title.clone(),
-            content: self.text.clone(),
-            icon: match self.glyph {
-                Some(Glyph::Cross) => qsa_win32::TaskIcon::Error,
-                _ => qsa_win32::TaskIcon::None,
-            },
-            custom: self
-                .buttons
-                .iter()
-                .enumerate()
-                .map(|(i, l)| (FIRST_BUTTON + i as u16, l.clone()))
-                .collect(),
-            default: Some(FIRST_BUTTON + self.default as u16),
-            ..qsa_win32::TaskDialog::default()
-        }
-    }
-
-    /// The button a task dialog's answer stands for: Escape and the close
+    /// The button the dialog's answer stands for: Escape and the close
     /// button are the cancel button.
     #[cfg(windows)]
     fn answer(&self, pressed: u16) -> usize {
@@ -241,14 +245,15 @@ impl MessageBox {
         }
     }
 
-    /// The box as a screenshot view: on Windows the task dialog, shown,
+    /// The box as a screenshot view: on Windows the dialog, shown,
     /// captured and closed; elsewhere the FLTK window.
     pub fn view(&self) -> crate::goldens::View {
         #[cfg(windows)]
         {
-            let dialog = self.task_dialog();
-            let close = FIRST_BUTTON + self.cancel as u16;
-            crate::goldens::View::image(move || crate::native::capture_task_dialog(&dialog, close))
+            let mb = self.clone();
+            crate::goldens::View::image(move || {
+                crate::native::capture_modal(&native::template(&mb), native::handler(&mb))
+            })
         }
         #[cfg(not(windows))]
         {
@@ -273,9 +278,205 @@ impl MessageBox {
     }
 }
 
+/// The box on Windows: a dialog of the common controls in the system's
+/// font, laid out in pixels when it starts as the FLTK box is, at the
+/// window's DPI. The glyph is drawn as FLTK draws it, at the left; the
+/// text, broken and wrapped as FLTK wraps it, beside it; the window as
+/// wide as the text needs within the FLTK box's limits; the buttons, each
+/// as wide as its label needs, at the bottom right.
+#[cfg(windows)]
+pub(crate) mod native {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, ImageList, Rect, Reply, code, metrics};
+
+    use super::{FIRST_BUTTON, MessageBox, WRAP, break_long_words, wrap_lines};
+
+    /// The ids of the glyph and the text; clear of the buttons'.
+    const GLYPH: u16 = 98;
+    const TEXT: u16 = 99;
+
+    /// The FLTK box's sizes, in pixels at 96 DPI: the margin, the glyph,
+    /// the gap after it, a button's least width and its height, the gap
+    /// between buttons, the padding of a button's label, and the least
+    /// width of the text.
+    const M: i32 = 12;
+    const GLYPH_SIZE: i32 = 32;
+    const GLYPH_GAP: i32 = 12;
+    const BUTTON_W: i32 = 75;
+    const BUTTON_H: i32 = 23;
+    const BUTTON_GAP: i32 = 6;
+    const BUTTON_PAD: i32 = 20;
+    const MIN_TEXT_W: i32 = 180;
+
+    /// The dialog's controls, in tab order; they are placed when it starts.
+    pub fn template(mb: &MessageBox) -> DialogTemplate {
+        let mut t = DialogTemplate::new(&mb.title, 100, 40);
+        if mb.glyph.is_some() {
+            t = t.rule(GLYPH, 0, 0, 1, 1);
+        }
+        t = t.note(TEXT, 0, 0, 1, 1, "");
+        for (i, label) in mb.buttons.iter().enumerate() {
+            let id = FIRST_BUTTON + i as u16;
+            t = if i == mb.default {
+                t.default_button(id, 0, 0, 1, 1, label)
+            } else {
+                t.button(id, 0, 0, 1, 1, label)
+            };
+        }
+        t
+    }
+
+    /// The dialog's handler; it keeps the glyph while the dialog is open.
+    struct Dialog {
+        mb: MessageBox,
+        glyph: RefCell<Option<ImageList>>,
+    }
+
+    pub fn handler(mb: &MessageBox) -> Rc<dyn Handler> {
+        Rc::new(Dialog {
+            mb: mb.clone(),
+            glyph: RefCell::new(None),
+        })
+    }
+
+    /// Sizes a dialog laid out in pixels to `width` by `height`, and
+    /// centres it again: on its owner (the dialog manager does that after
+    /// the start), or, with none, on the main monitor, where it was
+    /// centred at the size of its template.
+    pub(crate) fn fit(dialog: Hwnd, width: i32, height: i32) {
+        dialog.set_client_size(width, height);
+        if dialog.parent().is_none() {
+            crate::native::centre(dialog, None);
+        }
+    }
+
+    impl Dialog {
+        /// Places the controls and sizes the window, as the FLTK box's
+        /// `build` does.
+        fn lay_out(&self, dialog: Hwnd) {
+            let dpi = dialog.dpi();
+            let px = |v: i32| metrics::scale(v, dpi);
+            let text = dialog.item(TEXT);
+            let width = |s: &str| f64::from(text.text_extent(s).0);
+            let wrap = px(WRAP);
+            let body = break_long_words(&self.mb.text, wrap, width);
+            let lines = wrap_lines(&body, wrap, width);
+            let line_h = text.text_extent("").1;
+            let tw = lines
+                .iter()
+                .map(|l| width(l) as i32)
+                .max()
+                .unwrap_or(0)
+                .min(wrap);
+            let th = line_h * lines.len() as i32;
+
+            let (m, bh, gap) = (px(M), px(BUTTON_H), px(BUTTON_GAP));
+            let icon = px(GLYPH_SIZE);
+            let text_x = if self.mb.glyph.is_some() {
+                m + icon + px(GLYPH_GAP)
+            } else {
+                m
+            };
+            let buttons: Vec<(Hwnd, i32)> = self
+                .mb
+                .buttons
+                .iter()
+                .enumerate()
+                .map(|(i, label)| {
+                    let b = dialog.item(FIRST_BUTTON + i as u16);
+                    let label_w = b.text_extent(&label.replace('&', "")).0;
+                    (b, px(BUTTON_W).max(label_w + px(BUTTON_PAD)))
+                })
+                .collect();
+            let n = buttons.len() as i32;
+            let buttons_w = buttons.iter().map(|(_, w)| w).sum::<i32>() + (n - 1) * gap;
+            let w = (text_x + tw.max(px(MIN_TEXT_W)) + m).max(buttons_w + 2 * m);
+            let body_h = th.max(icon);
+            let h = m + body_h + m + bh + m;
+
+            if self.mb.glyph.is_some() {
+                dialog.item(GLYPH).set_rect(Rect::new(m, m, icon, icon));
+            }
+            text.set_text(&lines.join("\r\n"));
+            text.set_rect(Rect::new(text_x, m, w - text_x - m, body_h));
+            let mut x = w - m - buttons_w;
+            for (b, bw) in buttons {
+                b.set_rect(Rect::new(x, h - m - bh, bw, bh));
+                x += bw + gap;
+            }
+            fit(dialog, w, h);
+        }
+
+        /// The id of a button whose label is Help, which F1 presses.
+        fn help_button(&self) -> Option<u16> {
+            self.mb
+                .buttons
+                .iter()
+                .position(|l| l.replace('&', "").starts_with("Help"))
+                .map(|i| FIRST_BUTTON + i as u16)
+        }
+    }
+
+    impl Handler for Dialog {
+        fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
+            let n = self.mb.buttons.len() as u16;
+            match event {
+                Event::InitDialog => {
+                    if let Some(g) = self.mb.glyph {
+                        let size = metrics::scale(GLYPH_SIZE, dialog.dpi());
+                        let mut list = ImageList::new(size);
+                        let _ = list.add(&qsa_glyph::rgba_px(g, size as usize));
+                        *self.glyph.borrow_mut() = Some(list);
+                    }
+                    self.lay_out(dialog);
+                    // Enter presses the default button, which has the focus
+                    // to start with, as in the FLTK box.
+                    let default = FIRST_BUTTON + self.mb.default as u16;
+                    dialog.set_default_id(default);
+                    dialog.item(default).focus();
+                    Reply::Handled
+                }
+                Event::Draw { id: GLYPH, canvas } => {
+                    canvas.fill(metrics::face());
+                    if let Some(list) = &*self.glyph.borrow() {
+                        canvas.image(list, 0, 0, 0);
+                    }
+                    Reply::Handled
+                }
+                Event::Command {
+                    id,
+                    code: code::CLICKED,
+                } if (FIRST_BUTTON..FIRST_BUTTON + n).contains(&id) => {
+                    dialog.end_dialog(id);
+                    Reply::Handled
+                }
+                Event::Help => match self.help_button() {
+                    Some(id) => {
+                        dialog.end_dialog(id);
+                        Reply::Handled
+                    }
+                    None => Reply::Default,
+                },
+                _ => Reply::Default,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::break_long_words;
+    use super::{break_long_words, wrap_lines};
+
+    #[test]
+    fn lines_wrap_at_spaces_and_breaks() {
+        let lines = wrap_lines("aaa bbb ccc\n\nddd", 42, w);
+        assert_eq!(lines, ["aaa bbb", "ccc", "", "ddd"]);
+        // A word too wide for a line has one of its own.
+        let lines = wrap_lines("a bbbbbbbbbb c", 30, w);
+        assert_eq!(lines, ["a", "bbbbbbbbbb", "c"]);
+    }
 
     /// Every character 6 pixels wide.
     fn w(s: &str) -> f64 {

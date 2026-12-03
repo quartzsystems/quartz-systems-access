@@ -12,13 +12,13 @@
 use windows::Win32::UI::Controls::{
     LVIF_TEXT, LVIS_STATEIMAGEMASK, LVITEMW, LVM_DELETEALLITEMS, LVM_GETITEMCOUNT,
     LVM_GETITEMSTATE, LVM_INSERTITEMW, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE,
-    LVM_SETITEMTEXTW, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, SetWindowTheme,
+    LVM_SETITEMTEXTW, LVS_EX_CHECKBOXES, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     LB_ADDSTRING, LB_GETCOUNT, LB_GETCURSEL, LB_GETTEXT, LB_GETTEXTLEN, LB_RESETCONTENT,
     LB_SETCURSEL,
 };
-use windows::core::{PWSTR, w};
+use windows::core::PWSTR;
 
 use crate::listview::{Column, ListView};
 use crate::util::{from_wide, wide};
@@ -124,10 +124,7 @@ impl CheckList {
             extended as usize,
             extended as isize,
         );
-        // SAFETY: the handle is a control and the names are literals.
-        unsafe {
-            let _ = SetWindowTheme(control.0, w!("Explorer"), None);
-        }
+        // The control's own look, as the list views': see `ListView`.
         CheckList(control)
     }
 

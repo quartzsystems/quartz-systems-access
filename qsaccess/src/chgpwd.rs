@@ -349,7 +349,7 @@ mod native {
     use qsa_ui::native::Native;
     use qsa_ui::statusbar::Status as Shown;
     use qsa_win32::units::{FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
-    use qsa_win32::{Colour, DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
+    use qsa_win32::{Colour, DialogTemplate, Event, Font, Handler, Hwnd, Reply, code, id};
 
     use super::{Field, Form, attempt};
     use crate::app::Shared;
@@ -359,6 +359,7 @@ mod native {
     const NEW: u16 = 102;
     const CONFIRM: u16 = 103;
     const STATUS: u16 = 104;
+    const SYSTEM: u16 = 105;
 
     fn id_of(f: Field) -> u16 {
         match f {
@@ -370,31 +371,36 @@ mod native {
     }
 
     fn template(system: &str, fixed: bool) -> DialogTemplate {
-        let (w, h) = (232, 128);
+        // The FLTK dialog's rows, 28 pixels apart, in dialog units (a
+        // vertical one is about 1.9 pixels): each field centred on its
+        // FLTK row, its label on the field.
+        let (w, h) = (230, 120);
         let lw = 86;
         let fx = MARGIN + lw + 3;
         let fw = 110;
         let t = DialogTemplate::new(&format!("Change Password - {system}"), w, h)
-            .label(MARGIN, MARGIN + 2, lw, TEXT_HEIGHT, "System:")
-            .value(0xFFFF, fx, MARGIN + 2, w - fx - MARGIN, TEXT_HEIGHT, system)
-            .label(MARGIN, 26, lw, TEXT_HEIGHT, "&User ID:");
+            .label(MARGIN, 8, lw, TEXT_HEIGHT, "System:")
+            .value(SYSTEM, fx, 8, w - fx - MARGIN, TEXT_HEIGHT, system)
+            .label(MARGIN, 23, lw, TEXT_HEIGHT, "&User ID:");
         let t = if fixed {
-            t.read_only(USER, fx, 24, fw, FIELD_HEIGHT)
+            t.read_only(USER, fx, 20, fw, FIELD_HEIGHT)
         } else {
-            t.edit(USER, fx, 24, fw, FIELD_HEIGHT)
+            t.edit(USER, fx, 20, fw, FIELD_HEIGHT)
         };
-        t.label(MARGIN, 44, lw, TEXT_HEIGHT, "&Current password:")
-            .password(OLD, fx, 42, fw, FIELD_HEIGHT)
-            .label(MARGIN, 62, lw, TEXT_HEIGHT, "&New password:")
-            .password(NEW, fx, 60, fw, FIELD_HEIGHT)
-            .label(MARGIN, 80, lw, TEXT_HEIGHT, "C&onfirm new password:")
-            .password(CONFIRM, fx, 78, fw, FIELD_HEIGHT)
-            .value(STATUS, MARGIN, 97, w - 2 * MARGIN, TEXT_HEIGHT, "")
+        t.label(MARGIN, 38, lw, TEXT_HEIGHT, "&Current password:")
+            .password(OLD, fx, 35, fw, FIELD_HEIGHT)
+            .label(MARGIN, 53, lw, TEXT_HEIGHT, "&New password:")
+            .password(NEW, fx, 50, fw, FIELD_HEIGHT)
+            .label(MARGIN, 68, lw, TEXT_HEIGHT, "C&onfirm new password:")
+            .password(CONFIRM, fx, 65, fw, FIELD_HEIGHT)
+            .value(STATUS, MARGIN, 86, w - 2 * MARGIN, TEXT_HEIGHT, "")
             .ok_cancel()
     }
 
     struct Dialog {
         user: String,
+        /// The bold font of the system's name, while the dialog is open.
+        bold: std::cell::RefCell<Option<Font>>,
         /// The current password to fill in, taken at the dialog's start.
         old: std::cell::RefCell<Option<Secret>>,
         changing: Option<(Shared, System)>,
@@ -444,6 +450,10 @@ mod native {
         fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
             match event {
                 Event::InitDialog => {
+                    // The system's name is in bold, as in the FLTK dialog.
+                    let bold = Font::bold(dialog.dpi());
+                    dialog.item(SYSTEM).set_font(&bold);
+                    *self.bold.borrow_mut() = Some(bold);
                     dialog.item(USER).set_text(&self.user);
                     let old = self.old.borrow_mut().take();
                     if let Some(old) = &old {
@@ -521,6 +531,7 @@ mod native {
     ) -> bool {
         let h = Rc::new(Dialog {
             user: user.to_owned(),
+            bold: std::cell::RefCell::new(None),
             old: std::cell::RefCell::new(old),
             changing: Some((state.clone(), sys.clone())),
             busy: Cell::new(false),
@@ -537,6 +548,7 @@ mod native {
         qsa_ui::goldens::View::image(move || {
             let h = Rc::new(Dialog {
                 user,
+                bold: std::cell::RefCell::new(None),
                 old: std::cell::RefCell::new(None),
                 changing: None,
                 busy: Cell::new(false),

@@ -340,6 +340,13 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
 
+- Every Windows view of `qsaccess` and `qsa-install`: the native windows
+  were laid out again as the FLTK ones are (client-area sizes, lists' last
+  columns filling them, the controls' own look rather than Explorer's,
+  status colours, toolbars of pictures, Help in property sheets, message
+  boxes and Message Details as FLTK's, Help's tables, and each dialog's
+  spacing), and the main window's task pane is painted as FLTK's.
+
 ## PDF goldens
 
 `qsa-print/tests/pdf_goldens.rs` reads SCS fixtures (the built-in test page,

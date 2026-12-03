@@ -5,10 +5,11 @@
 //! A control the program paints: a static control that is drawn by its
 //! owner, and the [`Canvas`] it is drawn on.
 //!
-//! There is one use for it, the scope of the line diagnostics, for which
-//! no stock control exists. Everything is painted on a bitmap in memory
-//! and copied to the screen in one piece when the canvas is dropped, so
-//! that a picture that changes several times a second does not flicker.
+//! It is for what no stock control shows: a welcome panel, a task pane.
+//! A [`crate::surface`] paints on one too ([`crate::Painter::draw`]).
+//! Everything is painted on a bitmap in memory and copied to the screen in
+//! one piece when the canvas is dropped, so that a picture that changes
+//! does not flicker.
 
 use windows::Win32::Foundation::{COLORREF, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -68,27 +69,40 @@ impl Canvas {
     /// The canvas of a `WM_DRAWITEM`: `None` if no bitmap could be made,
     /// in which case nothing is painted.
     pub(crate) fn of(item: &DRAWITEMSTRUCT) -> Option<Canvas> {
-        let area = item.rcItem;
+        // SAFETY: `item.hDC` is the device context Windows gave for the
+        // control, valid for the message, which the canvas does not
+        // outlive.
+        unsafe { Canvas::over(item.hDC, item.rcItem) }
+    }
+
+    /// A canvas over `area` of a device context: `None` if no bitmap
+    /// could be made, in which case nothing is painted.
+    ///
+    /// # Safety
+    ///
+    /// `target` must be a device context that is valid until the canvas
+    /// is dropped.
+    pub(crate) unsafe fn over(target: HDC, area: RECT) -> Option<Canvas> {
         let (width, height) = (area.right - area.left, area.bottom - area.top);
         if width <= 0 || height <= 0 {
             return None;
         }
-        // SAFETY: `item.hDC` is the device context Windows gave for the
-        // control, valid for the message. What is made here is released
-        // in `drop`, or here if making the rest of it fails.
+        // SAFETY: by the contract of this function `target` is valid.
+        // What is made here is released in `drop`, or here if making the
+        // rest of it fails.
         unsafe {
-            let memory = CreateCompatibleDC(Some(item.hDC));
+            let memory = CreateCompatibleDC(Some(target));
             if memory.is_invalid() {
                 return None;
             }
-            let bitmap = CreateCompatibleBitmap(item.hDC, width, height);
+            let bitmap = CreateCompatibleBitmap(target, width, height);
             if bitmap.is_invalid() {
                 let _ = DeleteDC(memory);
                 return None;
             }
             let before = SelectObject(memory, bitmap.into());
             Some(Canvas {
-                target: item.hDC,
+                target,
                 area,
                 memory,
                 bitmap,
@@ -208,6 +222,46 @@ impl Canvas {
             let height = DrawTextW(self.memory, &mut units, &mut rect, flags);
             SelectObject(self.memory, before);
             height
+        }
+    }
+
+    /// The width and height `text` takes on one line in `font`, in
+    /// pixels.
+    pub fn text_size(&self, text: &str, font: &crate::Font) -> (i32, i32) {
+        use windows::Win32::Foundation::SIZE;
+        use windows::Win32::Graphics::Gdi::GetTextExtentPoint32W;
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let mut size = SIZE::default();
+        // SAFETY: the memory context is this canvas's own; the font is
+        // selected and taken out again here, and outlives the call; the
+        // text and the size are valid for the length of the call. No text
+        // measures as nothing wide and a line high.
+        unsafe {
+            let before = SelectObject(self.memory, font.handle().into());
+            let _ = GetTextExtentPoint32W(self.memory, &units, &mut size);
+            SelectObject(self.memory, before);
+        }
+        (size.cx, size.cy)
+    }
+
+    /// Draws the dotted rectangle that marks the keyboard focus, from
+    /// `left` and `top` up to, and not with, `right` and `bottom`, over
+    /// what is there.
+    pub fn focus_rect(&mut self, left: i32, top: i32, right: i32, bottom: i32) {
+        use windows::Win32::Graphics::Gdi::{DrawFocusRect, SetBkColor};
+        let area = RECT {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        // SAFETY: the memory context is this canvas's own. The rectangle
+        // is drawn by inverting, for which the colours are set to the
+        // black on white it expects.
+        unsafe {
+            SetTextColor(self.memory, COLORREF(0x0000_0000));
+            SetBkColor(self.memory, COLORREF(0x00FF_FFFF));
+            let _ = DrawFocusRect(self.memory, &area);
         }
     }
 

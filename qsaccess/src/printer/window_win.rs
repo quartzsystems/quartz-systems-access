@@ -409,9 +409,9 @@ impl View for NativeView {
         }
     }
 
-    fn set_status(&self, text: &str, _kind: Status) {
+    fn set_status(&self, text: &str, status: Status) {
         if let Some(s) = self.st.status.get() {
-            s.set_text(1, text);
+            s.set_text_coloured(1, text, qsa_ui::native::status_colour(status));
         }
     }
 

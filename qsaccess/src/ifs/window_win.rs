@@ -22,12 +22,27 @@ use qsa_ui::{Glyph, Owner};
 use qsa_win32::controls;
 use qsa_win32::metrics::scale;
 use qsa_win32::{
-    Accelerators, Align, Colour, Column, Event, Font, Handler, Hwnd, ImageList, Key, ListView,
-    Menu, MenuItem, Rect, Reply, Sort, StatusBar, ToolButton, Toolbar, TreeItem, TreeView, Window,
-    WindowOptions, code, id,
+    Accelerators, Align, Canvas, Colour, Column, Event, Font, Handler, Hwnd, ImageList, Key,
+    ListView, Menu, MenuItem, Rect, Reply, Sort, StatusBar, ToolButton, Toolbar, TreeItem,
+    TreeView, Window, WindowOptions, code, id,
 };
 
 use super::queue::{self, QueueList};
+
+/// Keeps `list` from painting over the siblings above it, such as the
+/// note shown in its body.
+fn clip_siblings(list: Hwnd) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SetWindowLongPtrW, WS_CLIPSIBLINGS,
+    };
+    let h = list.raw() as *mut core::ffi::c_void;
+    // SAFETY: the handle is a live control of this thread's; its style is
+    // read and written back with one more bit.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        SetWindowLongPtrW(h, GWL_STYLE, style | WS_CLIPSIBLINGS as isize);
+    }
+}
 use super::{Act, FUNCTION, H, TreeEvent, View, W, model};
 
 const BACK: u16 = 100;
@@ -234,11 +249,12 @@ impl State {
         let mut buttons = Vec::new();
         for t in TOOLS {
             match t {
-                Some((g, tip, a)) => {
+                Some((g, _, a)) => {
                     let i = images
                         .add(&qsa_glyph::rgba_px(g, scale(16, dpi) as usize))
                         .unwrap_or(0);
-                    buttons.push(ToolButton::new(id_of(a), tip, i));
+                    // Pictures only, as the FLTK toolbar: the name is the tip.
+                    buttons.push(ToolButton::new(id_of(a), "", i));
                 }
                 None => buttons.push(ToolButton::Separator),
             }
@@ -255,9 +271,11 @@ impl State {
         controls::edit(w, PATTERN, false).set_text("*");
         *self.labels.borrow_mut() = labels;
         TreeView::create(w, TREE);
-        // The note before the list: a control made later is below.
-        controls::wrapped_text(w, NOTE).set_visible(false);
+        // The note before the list: a control made later is below. The
+        // window paints it, centred in the list's empty body as FLTK's.
+        controls::drawing(w, NOTE).set_visible(false);
         let list = ListView::create_multi(w, LIST);
+        clip_siblings(list.hwnd());
         list.set_columns(
             &model::COLUMNS
                 .iter()
@@ -287,6 +305,36 @@ impl State {
         *self.fonts.borrow_mut() = vec![font, bold];
         qsa_win32::set_accelerators(w, keys(false));
         w.accept_files();
+    }
+
+    /// Paints the note as FLTK's list shows it: on the list's colour, in
+    /// the middle of its body, wrapped when it is wider than the body.
+    fn paint_note(&self, w: Hwnd, canvas: &mut Canvas) {
+        canvas.fill(Colour::window());
+        let fonts = self.fonts.borrow();
+        let Some(font) = fonts.first() else {
+            return;
+        };
+        let text = w.item(NOTE).text();
+        let (width, height) = (canvas.width(), canvas.height());
+        let inset = scale(8, w.dpi());
+        let (tw, th) = canvas.text_size(&text, font);
+        if tw <= width - 2 * inset {
+            let (x, y) = ((width - tw) / 2, ((height - th) / 2).max(0));
+            canvas.text(
+                (x, y, x + tw + 1, y + th),
+                &text,
+                font,
+                Colour::window_text(),
+                false,
+            );
+            return;
+        }
+        // Wrapped: measured first below the canvas, where nothing shows.
+        let area = |top: i32| (inset, top, width - inset, top + height);
+        let tall = canvas.text(area(height + 1), &text, font, Colour::window_text(), true);
+        let y = ((height - tall) / 2).max(0);
+        canvas.text(area(y), &text, font, Colour::window_text(), true);
     }
 
     fn layout(&self, w: Hwnd, width: i32, height: i32) {
@@ -336,11 +384,13 @@ impl State {
             (bottom - ty).max(s(60))
         };
         w.item(LIST).set_rect(Rect::new(lx, ty, lw, list_h));
+        // The list's body, inside its edge and below its header.
+        let header = s(25);
         w.item(NOTE).set_rect(Rect::new(
-            lx + s(8),
-            ty + s(32),
-            lw - s(16),
-            (list_h - s(40)).max(s(20)),
+            lx + s(2),
+            ty + header + s(2),
+            (lw - s(4)).max(s(20)),
+            (list_h - header - s(4)).max(s(20)),
         ));
         let qy = bottom - panel;
         w.item(QUEUE_TITLE)
@@ -389,6 +439,15 @@ impl Handler for Handle {
             }
             Event::MinSize(size) => {
                 *size = (scale(640, w.dpi()), scale(400, w.dpi()));
+                Reply::Handled
+            }
+            Event::ToolTip { id, text } => {
+                if let Some(Some((_, tip, _))) = TOOLS
+                    .iter()
+                    .find(|t| t.is_some_and(|(_, _, c)| id_of(c) == id))
+                {
+                    *text = (*tip).to_owned();
+                }
                 Reply::Handled
             }
             Event::Command {
@@ -508,8 +567,8 @@ impl Handler for Handle {
                 }
                 Reply::Handled
             }
-            Event::StaticBackground { control, window } => {
-                *window = control == w.item(NOTE);
+            Event::Draw { id: NOTE, canvas } => {
+                st.paint_note(w, canvas);
                 Reply::Handled
             }
             Event::Help => {
@@ -723,6 +782,7 @@ impl View for NativeView {
         let note = self.hwnd().item(NOTE);
         note.set_text(text);
         note.set_visible(true);
+        note.redraw();
         self.st.note_shown.set(true);
     }
 
@@ -742,9 +802,9 @@ impl View for NativeView {
         }
     }
 
-    fn set_status(&self, text: &str, _status: Status) {
+    fn set_status(&self, text: &str, status: Status) {
         if let Some(s) = self.st.status.get() {
-            s.set_text(1, text);
+            s.set_text_coloured(1, text, qsa_ui::native::status_colour(status));
         }
     }
 

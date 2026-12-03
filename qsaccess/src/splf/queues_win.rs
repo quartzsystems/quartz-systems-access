@@ -77,6 +77,8 @@ impl State {
         };
         status.place();
         let sh = status.height();
+        // A message and a status, the status FLTK's 180 pixels wide.
+        status.set_parts(&[(width - s(184)).max(s(100)), -1]);
         if let Some(l) = self.label.get() {
             l.set_rect(Rect::new(m, m + s(3), s(50), s(16)));
         }

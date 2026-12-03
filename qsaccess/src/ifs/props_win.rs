@@ -15,44 +15,66 @@ use qap_client::ifs::join;
 use qsa_config::System;
 use qsa_ui::Owner;
 use qsa_ui::native::{Native, Page};
-use qsa_win32::units::{FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, Reply};
 
 use super::model::Row;
-use super::props::{AUTHORITIES, fields};
+use super::props::{AUTHORITIES, H, W, fields};
+use crate::properties::native::{FIELD_PX, INSET, LABEL_DROP, PAD, TEXT_PX, dx, dy, page_size};
 use crate::qap::{self, Handle};
 
 const NAME: u16 = 100;
 const NOTE: u16 = 101;
 
+/// The page, laid out as the FLTK dialog's is (`props::build`), in its
+/// pixels from the page's corner, turned into dialog units.
 fn template(row: &Row) -> DialogTemplate {
-    let (w, h) = (252, 200);
-    let lw = 48;
-    let vx = MARGIN + 7 + lw;
-    let vw = w - vx - MARGIN - 7;
-    let mut y = MARGIN + 7;
+    let (w, h) = page_size(W, H);
+    // The FLTK page's content: its width, and the label and value columns.
+    let rw = W - 18 - 2 * PAD;
+    let (lx, vx, lw) = (PAD + 12, PAD + 100, 88);
+    let vw = rw - 112;
+    let mut y = PAD + 14;
     let mut t = DialogTemplate::new("", w, h)
-        .label(MARGIN + 7, y + 3, lw, TEXT_HEIGHT, "&Name:")
-        .edit(NAME, vx, y + 1, vw, FIELD_HEIGHT);
-    y += FIELD_HEIGHT + 8;
-    for (label, value) in fields(row) {
+        .label(
+            dx(lx + INSET),
+            dy(y + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            "&Name:",
+        )
+        .edit(NAME, dx(vx), dy(y), dx(vw), dy(FIELD_PX));
+    y += FIELD_PX + 12;
+    // The rows are an even pitch apart in dialog units: each row's place
+    // turned into them on its own rounds unevenly.
+    let first = dy(y + LABEL_DROP);
+    let pitch = dy(FIELD_PX + 4);
+    let rows = fields(row);
+    for (i, (label, value)) in rows.iter().enumerate() {
+        let ry = first + pitch * i as i16;
         t = t
             .label(
-                MARGIN + 7,
-                y,
-                lw,
-                TEXT_HEIGHT,
+                dx(lx + INSET),
+                ry,
+                dx(lw - INSET),
+                dy(TEXT_PX),
                 &qsa_ui::native::literal(label),
             )
-            .value(0xFFFF, vx, y, vw, TEXT_HEIGHT, &value);
-        y += TEXT_HEIGHT + 4;
+            .value(
+                0xFFFF,
+                dx(vx + INSET),
+                ry,
+                dx(vw - INSET),
+                dy(TEXT_PX),
+                value,
+            );
     }
+    y += (FIELD_PX + 4) * rows.len() as i32;
     t.note(
         NOTE,
-        MARGIN + 7,
-        y + 8,
-        w - 2 * MARGIN - 14,
-        3 * TEXT_HEIGHT,
+        dx(lx + INSET),
+        dy(y + 10),
+        dx(rw - 24 - INSET),
+        dy(48),
         AUTHORITIES,
     )
 }

@@ -28,17 +28,18 @@ use std::sync::OnceLock;
 
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect, SelectObject, SetBkMode,
-    SetTextColor, TRANSPARENT, UpdateWindow,
+    COLOR_BTNFACE, COLOR_WINDOW, GetSysColorBrush, HBRUSH, HDC, HFONT, InvalidateRect,
+    SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, UpdateWindow,
 };
 use windows::Win32::UI::Controls::{
-    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDDS_SUBITEM, CDRF_DODEFAULT, CDRF_NEWFONT,
+    CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDDS_SUBITEM, CDIS_SELECTED, CDRF_DODEFAULT, CDRF_NEWFONT,
     CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYSUBITEMDRAW, CLR_DEFAULT, DRAWITEMSTRUCT, LVIF_IMAGE,
-    LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVN_COLUMNCLICK, LVN_GETDISPINFOW,
-    LVN_GETINFOTIPW, LVN_ITEMCHANGED, LVN_KEYDOWN, NM_CLICK, NM_CUSTOMDRAW, NM_DBLCLK, NM_RETURN,
-    NMHDR, NMITEMACTIVATE, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW, NMLVGETINFOTIPW, NMLVKEYDOWN,
-    NMMOUSE, NMTBGETINFOTIPW, PROPSHEETPAGEW, PSN_APPLY, PSNRET_INVALID,
-    PSNRET_INVALID_NOCHANGEPAGE, PSNRET_NOERROR, TBN_GETINFOTIPW, TCN_SELCHANGE,
+    LVIF_STATE, LVIF_TEXT, LVIS_SELECTED, LVIS_STATEIMAGEMASK, LVM_GETITEMSTATE, LVN_COLUMNCLICK,
+    LVN_GETDISPINFOW, LVN_GETINFOTIPW, LVN_ITEMCHANGED, LVN_KEYDOWN, NM_CLICK, NM_CUSTOMDRAW,
+    NM_DBLCLK, NM_RETURN, NMHDR, NMITEMACTIVATE, NMLISTVIEW, NMLVCUSTOMDRAW, NMLVDISPINFOW,
+    NMLVGETINFOTIPW, NMLVKEYDOWN, NMMOUSE, NMTBGETINFOTIPW, NMTVCUSTOMDRAW, PROPSHEETPAGEW,
+    PSN_APPLY, PSNRET_INVALID, PSNRET_INVALID_NOCHANGEPAGE, PSNRET_NOERROR, TBN_GETINFOTIPW,
+    TCN_SELCHANGE,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -644,6 +645,23 @@ impl Hwnd {
         }
     }
 
+    /// Moves the keyboard focus from this control to the next one of its
+    /// window that Tab stops at, or with `backwards` the one before: for a
+    /// control that takes Tab itself and is done with it.
+    pub fn focus_next(self, backwards: bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetNextDlgTabItem};
+        // SAFETY: the calls take any handles; with none found the focus
+        // stays where it is.
+        unsafe {
+            let top = GetAncestor(self.0, GA_ROOT);
+            if let Ok(next) = GetNextDlgTabItem(top, Some(self.0), backwards)
+                && next != self.0
+            {
+                let _ = SetFocus(Some(next));
+            }
+        }
+    }
+
     /// Brings the window to the front.
     pub fn bring_to_front(self) {
         // SAFETY: the call takes any handle.
@@ -1107,8 +1125,8 @@ pub fn focused() -> Option<Hwnd> {
 pub struct WindowOptions<'a> {
     /// The title.
     pub title: &'a str,
-    /// The size of the window in pixels, or `None` for the size Windows
-    /// picks.
+    /// The size of the window's client area (inside its frame and under
+    /// its menu bar) in pixels, or `None` for the size Windows picks.
     pub size: Option<(i32, i32)>,
     /// The menu bar.
     pub menu: Option<Menu>,
@@ -1135,6 +1153,14 @@ thread_local! {
     /// The windows of this thread that take dialog navigation, for the
     /// message loop.
     static DIALOG_WINDOWS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+    /// The panels of this thread in the window colour
+    /// ([`Window::white_panel`]).
+    static WHITE_PANELS: RefCell<Vec<HWND>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Whether a window is a panel in the window colour.
+fn is_white_panel(window: HWND) -> bool {
+    WHITE_PANELS.with(|panels| panels.borrow().contains(&window))
 }
 
 /// Adds a window to the ones the message loop offers keys to for dialog
@@ -1145,6 +1171,7 @@ pub(crate) fn add_dialog_window(window: HWND) {
 
 fn remove_dialog_window(window: HWND) {
     DIALOG_WINDOWS.with(|windows| windows.borrow_mut().retain(|w| *w != window));
+    WHITE_PANELS.with(|panels| panels.borrow_mut().retain(|w| *w != window));
     crate::app::remove_accelerators(window);
 }
 
@@ -1251,6 +1278,12 @@ impl Window {
                 if options.dialog_keys {
                     add_dialog_window(window);
                 }
+                // The size asked for is the client area's, as a window
+                // drawn by any toolkit is given its size: the frame and
+                // the menu bar go around it.
+                if let Some((width, height)) = options.size {
+                    Hwnd(window).set_client_size(width, height);
+                }
                 Some(Hwnd(window))
             }
             Err(_) => {
@@ -1311,6 +1344,36 @@ impl Window {
             };
             let style = GetWindowLongPtrW(panel.0, GWL_STYLE);
             SetWindowLongPtrW(panel.0, GWL_STYLE, style | WS_HSCROLL.0 as isize);
+            let _ = SetWindowPos(
+                panel.0,
+                None,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED,
+            );
+        }
+        Some(panel)
+    }
+
+    /// A panel ([`Window::panel`]) in the window colour with a thin border,
+    /// as a list is: for rows of fields that read as one form. Its static
+    /// text, check boxes and radio buttons are on the window colour too.
+    pub fn white_panel(parent: Hwnd, id: u16, handler: Rc<dyn Handler>) -> Option<Hwnd> {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOMOVE, SWP_NOSIZE, WS_BORDER,
+            WS_EX_CLIENTEDGE,
+        };
+        let panel = Window::panel(parent, id, handler)?;
+        WHITE_PANELS.with(|panels| panels.borrow_mut().push(panel.0));
+        // SAFETY: changing a window's own styles; the frame is redrawn with
+        // the thin border in place of the sunken one.
+        unsafe {
+            let ex = GetWindowLongPtrW(panel.0, GWL_EXSTYLE);
+            SetWindowLongPtrW(panel.0, GWL_EXSTYLE, ex & !(WS_EX_CLIENTEDGE.0 as isize));
+            let style = GetWindowLongPtrW(panel.0, GWL_STYLE);
+            SetWindowLongPtrW(panel.0, GWL_STYLE, style | WS_BORDER.0 as isize);
             let _ = SetWindowPos(
                 panel.0,
                 None,
@@ -1414,6 +1477,20 @@ unsafe extern "system" fn window_proc(
     }
     if let Some(result) = scroll_panel(window, message, wparam, lparam) {
         return LRESULT(result);
+    }
+    if message == windows::Win32::UI::WindowsAndMessaging::WM_ERASEBKGND && is_white_panel(window) {
+        let mut area = RECT::default();
+        // SAFETY: for this message `wparam` is the device context to fill,
+        // valid while the message is answered; the brush is the system's.
+        unsafe {
+            let _ = GetClientRect(window, &mut area);
+            windows::Win32::Graphics::Gdi::FillRect(
+                HDC(wparam.0 as *mut _),
+                &area,
+                GetSysColorBrush(COLOR_WINDOW),
+            );
+        }
+        return LRESULT(1);
     }
     // SAFETY: GWLP_USERDATA is where WM_NCCREATE put the handler.
     let handled = match unsafe { handler_of(window, GWLP_USERDATA) } {
@@ -1557,6 +1634,22 @@ fn page_brush() -> HBRUSH {
 
 /// The bold message font at `dpi`, for the bold rows of list views: made
 /// once for each DPI and kept.
+/// A list view's selected row in the selection colour whether or not the
+/// list has the focus, as the program's lists showed it before they were
+/// the common controls (the control greys it without the focus): the row
+/// is drawn as not selected, in the selection's colours.
+fn selected_in_highlight(draw: &mut NMLVCUSTOMDRAW, list: Hwnd) {
+    let row = draw.nmcd.dwItemSpec;
+    let selected = list.send(LVM_GETITEMSTATE, row, LVIS_SELECTED.0 as isize) != 0;
+    if selected {
+        draw.nmcd.uItemState.0 &= !CDIS_SELECTED.0;
+        draw.clrText = crate::metrics::highlight_text().colorref();
+        draw.clrTextBk = crate::metrics::highlight().colorref();
+    } else {
+        draw.clrTextBk = COLORREF(CLR_DEFAULT as u32);
+    }
+}
+
 fn bold_font(dpi: u32) -> HFONT {
     thread_local! {
         static BOLD: RefCell<Vec<(u32, Font)>> = const { RefCell::new(Vec::new()) };
@@ -1641,6 +1734,29 @@ unsafe fn dialog_message(
     let Some(handler) = (unsafe { handler_of(window, DWLP_USER) }) else {
         return 0;
     };
+    if message == WM_INITDIALOG {
+        // The dialog's text boxes of several lines show their scroll bars
+        // only when they need them, as the ones made in code do.
+        unsafe extern "system" fn each(child: HWND, _: LPARAM) -> windows::core::BOOL {
+            /// ES_MULTILINE.
+            const MULTILINE: isize = 0x0004;
+            // SAFETY: reading a window's style takes any handle.
+            let style = unsafe {
+                GetWindowLongPtrW(child, windows::Win32::UI::WindowsAndMessaging::GWL_STYLE)
+            };
+            if style & MULTILINE != 0
+                && style & windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0 as isize != 0
+                && Hwnd(child).class_name().eq_ignore_ascii_case("Edit")
+            {
+                crate::controls::scroll_bar_when_needed(Hwnd(child));
+            }
+            true.into()
+        }
+        // SAFETY: `each` matches the callback the call wants.
+        unsafe {
+            let _ = EnumChildWindows(Some(window), Some(each), LPARAM(0));
+        }
+    }
     let result = dispatch(&*handler, window, message, wparam, lparam, true);
     if message == WM_INITDIALOG {
         if !page {
@@ -1740,6 +1856,10 @@ fn dispatch(
             // DRAWITEMSTRUCT of the control to be painted, valid until
             // the message is answered.
             let item = unsafe { &*(lparam.0 as *const DRAWITEMSTRUCT) };
+            // A status bar's part in a colour of its own draws itself.
+            if crate::statusbar::draw_part(item) {
+                return Some(1);
+            }
             let mut canvas = Canvas::of(item)?;
             let event = Event::Draw {
                 id: item.CtlID as u16,
@@ -1776,11 +1896,53 @@ fn dispatch(
                     colour: &mut colour,
                 },
             );
+            // A read-only edit control of several lines (a message, a
+            // certificate, a summary) is white, as one that can be typed in
+            // is, rather than the face colour: its text is a document to
+            // read and copy. A read-only field of one line keeps the face
+            // colour, which says it is a value that cannot be changed. One
+            // of several lines that is turned off is white too, its text
+            // grey, as the program's were before the common controls.
+            /// ES_MULTILINE.
+            const MULTILINE: isize = 0x0004;
+            // SAFETY: reading a window's style takes any handle.
+            let multiline = unsafe {
+                windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                    control,
+                    windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+                )
+            } & MULTILINE
+                != 0;
+            if multiline && Hwnd(control).class_name().eq_ignore_ascii_case("Edit") {
+                let dc = HDC(wparam.0 as *mut _);
+                // SAFETY: as below; the brush is the system's own.
+                unsafe {
+                    SetBkColor(dc, crate::metrics::window_background().colorref());
+                    if !Hwnd(control).enabled() {
+                        SetTextColor(dc, crate::metrics::gray_text().colorref());
+                    } else if let Some(c) = colour {
+                        SetTextColor(dc, crate::metrics::chosen(c).colorref());
+                    }
+                    return Some(GetSysColorBrush(COLOR_WINDOW).0 as isize);
+                }
+            }
             // Only a static control or a button (a radio button or check
-            // box) takes the page's colour: an edit control or a combo box
-            // keeps its own.
+            // box) takes the page's colour: a combo box keeps its own.
             let mut on_window = false;
-            if matches!(Hwnd(control).class_name().as_str(), "Static" | "Button") {
+            let static_or_button =
+                matches!(Hwnd(control).class_name().as_str(), "Static" | "Button");
+            if static_or_button && is_white_panel(window) {
+                let dc = HDC(wparam.0 as *mut _);
+                // SAFETY: as below; the brush is the system's own.
+                unsafe {
+                    if let Some(c) = colour {
+                        SetTextColor(dc, crate::metrics::chosen(c).colorref());
+                    }
+                    SetBkMode(dc, TRANSPARENT);
+                    return Some(GetSysColorBrush(COLOR_WINDOW).0 as isize);
+                }
+            }
+            if static_or_button {
                 handler.event(
                     hwnd,
                     Event::StaticBackground {
@@ -1951,6 +2113,7 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
             if stage == CDDS_PREPAINT {
                 Some(CDRF_NOTIFYITEMDRAW as isize)
             } else if stage == CDDS_ITEMPREPAINT {
+                selected_in_highlight(draw, Hwnd(header.hwndFrom));
                 Some(CDRF_NOTIFYSUBITEMDRAW as isize)
             } else if stage.0 == CDDS_ITEMPREPAINT.0 | CDDS_SUBITEM.0 {
                 let mut colour = None;
@@ -1966,6 +2129,7 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
                 // Set for every cell: the structure is carried from one
                 // cell of the row to the next.
                 draw.clrText = colour.map_or(COLORREF(CLR_DEFAULT as u32), Colour::colorref);
+                selected_in_highlight(draw, Hwnd(header.hwndFrom));
                 let mut bold = false;
                 handler.event(
                     hwnd,
@@ -1976,8 +2140,12 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
                     },
                 );
                 let list = Hwnd(header.hwndFrom);
+                let column_font = crate::listview::column_font(list, draw.iSubItem.max(0) as usize);
                 let font = if bold {
                     bold_font(list.dpi())
+                } else if let Some(font) = column_font {
+                    // A column with a font of its own (`set_column_font`).
+                    font
                 } else {
                     // The list's own font, as WM_GETFONT gives it.
                     HFONT(list.send(WM_GETFONT, 0, 0) as *mut _)
@@ -1990,6 +2158,25 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
                 }
                 Some(CDRF_NEWFONT as isize)
             } else {
+                Some(CDRF_DODEFAULT as isize)
+            }
+        }
+        NM_CUSTOMDRAW if Hwnd(header.hwndFrom).class_name() == "SysTreeView32" => {
+            // SAFETY: from a tree view the structure is an NMTVCUSTOMDRAW,
+            // which the receiver may write the colours of.
+            let draw = unsafe { &mut *(lparam.0 as *mut NMTVCUSTOMDRAW) };
+            let stage = draw.nmcd.dwDrawStage;
+            if stage == CDDS_PREPAINT {
+                Some(CDRF_NOTIFYITEMDRAW as isize)
+            } else {
+                if stage == CDDS_ITEMPREPAINT && draw.nmcd.uItemState.0 & CDIS_SELECTED.0 != 0 {
+                    // The selected item in the selection colour whether
+                    // or not the tree has the focus, as the program's
+                    // trees showed it before they were the common
+                    // controls (the control greys it without the focus).
+                    draw.clrText = crate::metrics::highlight_text().colorref();
+                    draw.clrTextBk = crate::metrics::highlight().colorref();
+                }
                 Some(CDRF_DODEFAULT as isize)
             }
         }
@@ -2129,6 +2316,8 @@ fn notify(handler: &dyn Handler, hwnd: Hwnd, lparam: LPARAM) -> Option<isize> {
             Reply::Value(value) if value != 0 => Some(PSNRET_INVALID as isize),
             _ => Some(PSNRET_NOERROR as isize),
         },
+        // The sheet's Help button, for the page in front.
+        windows::Win32::UI::Controls::PSN_HELP => reply(handler.event(hwnd, Event::Help), 0),
         _ => None,
     }
 }

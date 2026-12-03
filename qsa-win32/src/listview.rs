@@ -11,6 +11,13 @@
 //! select and double buffering are on and grid lines are off. The only
 //! custom drawing is the colour of a cell's text
 //! ([`crate::Event::ListCellColour`]).
+//!
+//! The last column reaches the right edge of the list, as a list drawn by
+//! any toolkit has no empty header after its columns: it takes whatever
+//! width the columns before it leave, wider or narrower than it was given,
+//! as the program's lists did before they were the common controls, so a
+//! list shows no horizontal scroll bar unless those columns alone are
+//! wider than it.
 
 use windows::Win32::Foundation::RECT;
 use windows::Win32::UI::Controls::{
@@ -22,7 +29,7 @@ use windows::Win32::UI::Controls::{
     LVM_REDRAWITEMS, LVM_SCROLL, LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE,
     LVM_SETIMAGELIST, LVM_SETITEMCOUNT, LVM_SETITEMSTATE, LVNI_SELECTED, LVS_EX_DOUBLEBUFFER,
     LVS_EX_FULLROWSELECT, LVS_OWNERDATA, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL,
-    LVSICF_NOINVALIDATEALL, LVSICF_NOSCROLL, LVSIL_SMALL, SetWindowTheme, WC_LISTVIEWW,
+    LVSICF_NOINVALIDATEALL, LVSICF_NOSCROLL, LVSIL_SMALL, WC_LISTVIEWW,
 };
 use windows::Win32::UI::Controls::{LVN_COLUMNCLICK, NMHDR, NMLISTVIEW};
 use windows::Win32::UI::WindowsAndMessaging::{WM_NOTIFY, WS_BORDER, WS_TABSTOP};
@@ -130,12 +137,10 @@ impl ListView {
             extended as usize,
             extended as isize,
         );
-        // The look of the list views of Explorer: the selection and the
-        // row under the pointer are drawn as they are there.
-        // SAFETY: the handle is a control and the names are literals.
-        unsafe {
-            let _ = SetWindowTheme(self.0.0, w!("Explorer"), None);
-        }
+        // The control's own look, not Explorer's: the selection is a solid
+        // bar in the selection colour, and there are no lines between the
+        // columns, as in the program's lists before they were the common
+        // controls.
     }
 
     /// The control.
@@ -177,6 +182,65 @@ impl ListView {
             );
         }
         self.0.send(LVM_DELETECOLUMN, 0, 0);
+        if let Some(last) = columns.last() {
+            set_wanted_width(self.0, last.width);
+            self.fit_last_column();
+        }
+    }
+
+    /// Has the last column reach the right edge of the list, from the
+    /// width it was given (see the module's documentation). The list does
+    /// this itself whenever its size changes.
+    pub fn fit_last_column(self) {
+        self.fit_last_column_to(self.0.client_rect().width);
+    }
+
+    /// [`Self::fit_last_column`] to a client area `client` pixels wide:
+    /// the list's own, or the one it is about to have.
+    fn fit_last_column_to(self, client: i32) {
+        let count = self.column_count();
+        let Some(last) = count.checked_sub(1) else {
+            return;
+        };
+        // Only a list whose columns the program set is fitted.
+        if wanted_width(self.0).is_none() {
+            return;
+        }
+        let others: i32 = (0..last).map(|c| self.column_width(c)).sum();
+        let mut room = client;
+        // Room is left for the vertical scroll bar the rows are about to
+        // need, which the list shows without being resized.
+        // SAFETY: reading a window's style takes any handle.
+        let style = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                self.0.0,
+                windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+            )
+        };
+        let has_bar = style & windows::Win32::UI::WindowsAndMessaging::WS_VSCROLL.0 as isize != 0;
+        let across = style & windows::Win32::UI::WindowsAndMessaging::WS_HSCROLL.0 as isize != 0;
+        let per_page = self.0.send(LVM_GETCOUNTPERPAGE, 0, 0).max(0) as usize;
+        if !has_bar && self.row_count() > per_page {
+            room -= crate::metrics::scroll_bar_width();
+        }
+        if room <= 0 {
+            return;
+        }
+        // As in the program's lists before the common controls, the last
+        // column takes what is left, wider or narrower than it was given,
+        // so there is no scroll bar across: only columns before it that
+        // fill the list alone push it past the edge.
+        let width = (room - others).max(crate::metrics::scale(24, self.0.dpi()));
+        if across {
+            // The list keeps a scroll bar across it that it put up while
+            // it was narrower (as it is made, at no width) until a
+            // column's width changes with it there: a pixel less first
+            // has it look again.
+            self.0.send(LVM_SETCOLUMNWIDTH, last, (width - 1) as isize);
+            self.0.send(LVM_SETCOLUMNWIDTH, last, width as isize);
+        } else if self.column_width(last) != width {
+            self.0.send(LVM_SETCOLUMNWIDTH, last, width as isize);
+        }
     }
 
     /// The width of a column in pixels.
@@ -184,9 +248,14 @@ impl ListView {
         self.0.send(LVM_GETCOLUMNWIDTH, column, 0) as i32
     }
 
-    /// Sets the width of a column in pixels.
+    /// Sets the width of a column in pixels. The last column is fitted to
+    /// the list from it.
     pub fn set_column_width(self, column: usize, width: i32) {
         self.0.send(LVM_SETCOLUMNWIDTH, column, width as isize);
+        if column + 1 == self.column_count() {
+            set_wanted_width(self.0, width);
+        }
+        self.fit_last_column();
     }
 
     /// How many columns there are.
@@ -404,4 +473,96 @@ impl ListView {
         rect.y += origin.y;
         Some(rect)
     }
+
+    /// Draws the cells of `column` in `font`: a column of system output,
+    /// such as a fingerprint, in the face the program shows it in. One
+    /// column of a list can have a font of its own. The font must outlive
+    /// the list.
+    pub fn set_column_font(self, column: usize, font: &crate::Font) {
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::UI::WindowsAndMessaging::SetPropW;
+        // SAFETY: the handle is a control and the names are literals; the
+        // values are a number and a font handle, kept as they are.
+        unsafe {
+            let _ = SetPropW(self.0.0, FONT_COLUMN, Some(HANDLE((column + 1) as *mut _)));
+            let _ = SetPropW(self.0.0, COLUMN_FONT, Some(HANDLE(font.handle().0)));
+        }
+        self.0.redraw();
+    }
+}
+
+/// The window properties that keep the column of a list with a font of its
+/// own (plus one, so that none is 0) and the font.
+const FONT_COLUMN: windows::core::PCWSTR = w!("QsaFontColumn");
+const COLUMN_FONT: windows::core::PCWSTR = w!("QsaColumnFont");
+
+/// The font [`ListView::set_column_font`] gave `column` of `list`, if any.
+pub(crate) fn column_font(
+    list: Hwnd,
+    column: usize,
+) -> Option<windows::Win32::Graphics::Gdi::HFONT> {
+    use windows::Win32::UI::WindowsAndMessaging::GetPropW;
+    // SAFETY: the handle is a control and the names are literals.
+    let (which, font) = unsafe { (GetPropW(list.0, FONT_COLUMN), GetPropW(list.0, COLUMN_FONT)) };
+    (which.0 as usize == column + 1 && !font.is_invalid())
+        .then_some(windows::Win32::Graphics::Gdi::HFONT(font.0))
+}
+
+/// The id the list views' subclass is set with.
+const FIT_SUBCLASS: usize = 0x5153_4C56;
+
+/// The width the program gave a list's last column, kept with the list
+/// (in its subclass's data), which also fits the column when the list's
+/// size changes.
+fn set_wanted_width(list: Hwnd, width: i32) {
+    use windows::Win32::UI::Shell::SetWindowSubclass;
+    // SAFETY: the procedure lives for the whole program and is removed
+    // when the list is destroyed; setting it again with the same id only
+    // changes its data.
+    unsafe {
+        let _ = SetWindowSubclass(list.0, Some(fit_proc), FIT_SUBCLASS, width.max(0) as usize);
+    }
+}
+
+/// The width kept by [`set_wanted_width`].
+fn wanted_width(list: Hwnd) -> Option<i32> {
+    use windows::Win32::UI::Shell::GetWindowSubclass;
+    let mut data = 0usize;
+    // SAFETY: `data` is valid for the call to fill.
+    unsafe { GetWindowSubclass(list.0, Some(fit_proc), FIT_SUBCLASS, Some(&mut data)) }
+        .as_bool()
+        .then_some(data as i32)
+}
+
+unsafe extern "system" fn fit_proc(
+    window: windows::Win32::Foundation::HWND,
+    message: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass};
+    use windows::Win32::UI::WindowsAndMessaging::{WM_NCDESTROY, WM_SIZE};
+    // A new size is fitted to before the list takes it, so that the list
+    // sets its scroll bars from columns that fit: fitted after, a scroll
+    // bar across it put up for the old widths can stay.
+    if message == WM_SIZE {
+        let width = i32::from(crate::util::loword(lparam.0 as usize));
+        ListView(Hwnd(window)).fit_last_column_to(width);
+    }
+    // SAFETY: the parameters are the ones this procedure was given.
+    let result = unsafe { DefSubclassProc(window, message, wparam, lparam) };
+    match message {
+        // The rows' count decides whether the vertical bar shows.
+        LVM_SETITEMCOUNT => ListView(Hwnd(window)).fit_last_column(),
+        WM_NCDESTROY => {
+            // SAFETY: removing this procedure from the list it is on.
+            unsafe {
+                let _ = RemoveWindowSubclass(window, Some(fit_proc), FIT_SUBCLASS);
+            }
+        }
+        _ => {}
+    }
+    result
 }

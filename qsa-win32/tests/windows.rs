@@ -719,3 +719,38 @@ fn a_task_dialog_has_buttons_of_its_own_and_escape_is_cancel() {
     });
     assert_eq!(pressed, id::CANCEL);
 }
+
+#[test]
+fn a_lists_last_column_fills_it_with_no_scroll_bar_across() {
+    let _app = App::new();
+    let main = window("columns", Rc::new(Recorder::default()), None);
+    let list = ListView::create(main, 50);
+    let across = || {
+        // SAFETY: reading a window's style takes any handle.
+        let style = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                windows::Win32::Foundation::HWND(list.hwnd().raw() as *mut _),
+                windows::Win32::UI::WindowsAndMessaging::GWL_STYLE,
+            )
+        };
+        style & windows::Win32::UI::WindowsAndMessaging::WS_HSCROLL.0 as isize != 0
+    };
+    let sum = || {
+        (0..list.column_count())
+            .map(|c| list.column_width(c))
+            .sum::<i32>()
+    };
+    // Columns wider than the list, set while it has no width yet.
+    list.set_columns(&[
+        Column::new("Key", 170, Align::Left),
+        Column::new("Function", 196, Align::Left),
+    ]);
+    list.hwnd().set_rect(Rect::new(10, 10, 330, 300));
+    assert_eq!(sum(), list.hwnd().client_rect().width);
+    assert!(!across(), "no scroll bar across once the list has its size");
+    // Rows enough for the vertical bar narrow the last column to suit.
+    list.set_row_count(60);
+    assert_eq!(sum(), list.hwnd().client_rect().width);
+    assert!(!across());
+    assert_eq!(list.column_width(0), 170);
+}

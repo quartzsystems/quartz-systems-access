@@ -14,7 +14,6 @@ use qsa_ui::chan::Sender;
 use qsa_ui::native::Native;
 use qsa_win32::controls::{self, Progress};
 use qsa_win32::metrics::scale;
-use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN};
 use qsa_win32::{
     Colour, DialogTemplate, Event, Font, Handler, Hwnd, Rect, Reply, Window, WindowOptions, code,
     id,
@@ -420,42 +419,57 @@ pub(crate) fn build(t: &Texts, tx: Sender<Act>) -> Box<dyn WizardView> {
 const REMOVE_SETTINGS: u16 = 100;
 const ICON: u16 = 101;
 
-/// The Uninstall (or Repair) dialog, saying `text`.
+/// A horizontal length of the FLTK dialog, in pixels at 96 DPI, as dialog
+/// units of the message font (Segoe UI 9 pt: a dialog unit is 7/4 pixels
+/// across and 15/8 down), rounded.
+const fn dx(px: i32) -> i16 {
+    ((px * 8 + 7) / 14) as i16
+}
+
+/// A vertical length of the FLTK dialog, in pixels, as dialog units.
+const fn dy(px: i32) -> i16 {
+    ((px * 16 + 15) / 30) as i16
+}
+
+/// The Uninstall (or Repair) dialog, saying `text`: laid out as the FLTK
+/// one is (`ui::build_uninstall_with`), in its pixels turned into dialog
+/// units.
 fn uninstall_template(title: &str, text: &str, repair: bool) -> DialogTemplate {
-    let (w, h) = (252, 124);
-    let x = MARGIN + 20 + 7;
-    let tw = w - x - MARGIN;
-    let by = h - MARGIN - BUTTON_HEIGHT;
-    let cancel_x = w - MARGIN - BUTTON_WIDTH;
-    let mut t = DialogTemplate::new(title, w, h)
-        .icon(ICON, MARGIN, MARGIN)
-        .label(x, MARGIN, tw, 64, &qsa_ui::native::literal(text));
+    let (w, h, m) = (440, 232, 14);
+    let (bw, bh) = (75, 23);
+    // The text beside the 32-pixel icon; FLTK draws it 3 pixels in.
+    let x = m + 32 + 12;
+    let tw = w - 3 * m - 32;
+    let inset = 3;
+    let by = h - m - bh;
+    let mut t = DialogTemplate::new(title, dx(w), dy(h))
+        .icon(ICON, dx(m), dy(m))
+        .label(
+            dx(x + inset),
+            dy(m + inset),
+            dx(tw - 2 * inset),
+            dy(110 - inset),
+            &qsa_ui::native::literal(text),
+        );
     if !repair {
         t = t.check_box(
             REMOVE_SETTINGS,
-            x,
-            by - 18,
-            tw,
-            10,
+            dx(x),
+            dy(by - 34),
+            dx(tw),
+            dy(20),
             "Also &remove my settings",
         );
     }
     t.default_button(
         id::OK,
-        cancel_x - 4 - BUTTON_WIDTH,
-        by,
-        BUTTON_WIDTH,
-        BUTTON_HEIGHT,
+        dx(w - m - 2 * bw - 6),
+        dy(by),
+        dx(bw),
+        dy(bh),
         if repair { "&Repair" } else { "&Uninstall" },
     )
-    .button(
-        id::CANCEL,
-        cancel_x,
-        by,
-        BUTTON_WIDTH,
-        BUTTON_HEIGHT,
-        "Cancel",
-    )
+    .button(id::CANCEL, dx(w - m - bw), dy(by), dx(bw), dy(bh), "Cancel")
 }
 
 /// The dialog's handler: whether Also remove my settings was ticked when

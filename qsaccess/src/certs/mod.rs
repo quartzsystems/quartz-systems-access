@@ -102,7 +102,6 @@ pub const COLUMNS: [(&str, i32); 6] = [
     ("SHA-256 fingerprint", 150),
     ("Trusted for", 110),
 ];
-#[cfg(not(windows))]
 /// The fingerprint's column, drawn in the system-output font.
 const FINGERPRINT_COLUMN: usize = 4;
 

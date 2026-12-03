@@ -44,6 +44,8 @@ pub mod splf;
 pub mod sysconfig;
 #[cfg(windows)]
 mod sysconfig_win;
+#[cfg(windows)]
+mod taskpane_win;
 pub mod transfer;
 pub mod trust;
 pub mod verify;

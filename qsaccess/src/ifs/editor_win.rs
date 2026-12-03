@@ -14,11 +14,11 @@ use qsa_ui::Owner;
 use qsa_ui::chan::Sender;
 use qsa_ui::native::Native;
 use qsa_win32::controls::{self, EditCommand};
-use qsa_win32::metrics::scale;
+use qsa_win32::metrics::{self, scale};
 use qsa_win32::units::{BUTTON_HEIGHT, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{
-    Accelerators, DialogTemplate, Event, Font, Handler, Hwnd, Key, Menu, MenuItem, Rect, Reply,
-    StatusBar, Window, WindowOptions, code, id,
+    Accelerators, Canvas, Colour, DialogTemplate, Event, Font, Handler, Hwnd, Key, Menu, MenuItem,
+    Rect, Reply, StatusBar, Window, WindowOptions, code, id,
 };
 
 use super::editor::{Act, FindAct, FindFields, H, View, W};
@@ -26,6 +26,8 @@ use super::editor::{Act, FindAct, FindFields, H, View, W};
 const NOTICE: u16 = 100;
 const EDITOR: u16 = 101;
 const STATUS: u16 = 102;
+/// The notice band's colour, FLTK's.
+const NOTICE_BACK: Colour = Colour::rgb(0xFF, 0xF4, 0xCE);
 /// Menu commands.
 const COMMANDS: [(u16, Act); 12] = [
     (200, Act::Save),
@@ -101,11 +103,10 @@ struct State {
 impl State {
     fn create(&self, w: Hwnd, notice: Option<&Message>) {
         let dpi = w.dpi();
-        let n = controls::status_text(
-            w,
-            NOTICE,
-            &notice.map(|m| m.to_string()).unwrap_or_default(),
-        );
+        // A band the window paints, as FLTK's flat box: its text is kept
+        // as the control's, for what reads the window.
+        let n = controls::drawing(w, NOTICE);
+        n.set_text(&notice.map(|m| m.to_string()).unwrap_or_default());
         n.set_visible(notice.is_some());
         controls::multiline_edit(w, EDITOR, 64 * 1024 * 1024);
         if self.read_only {
@@ -142,14 +143,28 @@ impl State {
         } else {
             0
         };
-        w.item(NOTICE).set_rect(Rect::new(
-            scale(8, w.dpi()),
-            scale(5, w.dpi()),
-            width - scale(16, w.dpi()),
-            scale(16, w.dpi()),
-        ));
+        w.item(NOTICE).set_rect(Rect::new(0, 0, width, nh));
         w.item(EDITOR)
             .set_rect(Rect::new(0, nh, width, (height - nh - sh).max(0)));
+    }
+
+    /// Paints the notice band as FLTK's: pale yellow, its text in black
+    /// at the left, two spaces in, in the middle of the band's height.
+    fn paint_notice(&self, w: Hwnd, canvas: &mut Canvas) {
+        canvas.fill(metrics::chosen(NOTICE_BACK));
+        let fonts = self.fonts.borrow();
+        let Some(font) = fonts.first() else {
+            return;
+        };
+        let (width, height) = (canvas.width(), canvas.height());
+        let top = ((height - font.height()) / 2).max(0);
+        canvas.text(
+            (scale(6, w.dpi()), top, width, height),
+            &w.item(NOTICE).text(),
+            font,
+            metrics::chosen(Colour::rgb(0, 0, 0)),
+            false,
+        );
     }
 }
 
@@ -172,6 +187,10 @@ impl Handler for Handle {
             }
             Event::MinSize(size) => {
                 *size = (scale(400, w.dpi()), scale(300, w.dpi()));
+                Reply::Handled
+            }
+            Event::Draw { id: NOTICE, canvas } => {
+                st.paint_notice(w, canvas);
                 Reply::Handled
             }
             Event::Command {

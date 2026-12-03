@@ -12,9 +12,9 @@ use std::rc::Rc;
 use qsa_ui::Owner;
 use qsa_ui::native::Native;
 use qsa_ui::statusbar::Status;
-use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
+use qsa_win32::units::{BUTTON_HEIGHT, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{
-    Align, Colour, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code,
+    Align, Colour, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code, id,
 };
 
 use crate::app::Shared;
@@ -30,34 +30,33 @@ const IMPORT: u16 = 105;
 const EXPORT: u16 = 106;
 const STATUS: u16 = 107;
 
-/// Each column's width in dialog units, in the order of [`COLUMNS`].
-const WIDTHS: [i32; 4] = [82, 106, 26, 60];
+/// Each column's width in dialog units, in the order of [`COLUMNS`]: the
+/// shares of the list FLTK's columns have, the last filling what is left.
+const WIDTHS: [i32; 4] = [92, 120, 28, 50];
 
 fn template() -> DialogTemplate {
+    // FLTK's 620 by 360 pixels and its 75-pixel buttons, spaced as there.
     let (w, h) = (354, 190);
-    let bx = w - MARGIN - BUTTON_WIDTH;
+    let bw = 43;
+    let bx = w - MARGIN - bw;
     let lw = bx - 6 - MARGIN;
     let lh = h - 2 * MARGIN - BUTTON_HEIGHT - 6;
+    let by = h - MARGIN - BUTTON_HEIGHT;
     let b = |t: DialogTemplate, id: u16, y: i16, text: &str| {
-        t.button(id, bx, y, BUTTON_WIDTH, BUTTON_HEIGHT, text)
+        t.button(id, bx, y, bw, BUTTON_HEIGHT, text)
     };
     let t =
         DialogTemplate::new("System Configurations", w, h).list_view(LIST, MARGIN, MARGIN, lw, lh);
     let t = b(t, NEW, MARGIN, "&New...");
-    let t = b(t, EDIT, MARGIN + 18, "&Edit...");
-    let t = b(t, DELETE, MARGIN + 36, "&Delete");
-    let t = b(t, VERIFY, MARGIN + 54, "&Verify...");
-    let t = b(t, IMPORT, MARGIN + 78, "&Import...");
-    let t = b(t, EXPORT, MARGIN + 96, "E&xport...");
-    t.note(
-        STATUS,
-        MARGIN,
-        h - MARGIN - BUTTON_HEIGHT + 3,
-        lw,
-        TEXT_HEIGHT,
-        "",
-    )
-    .close_button()
+    let t = b(t, EDIT, MARGIN + 16, "&Edit...");
+    let t = b(t, DELETE, MARGIN + 32, "&Delete");
+    let t = b(t, VERIFY, MARGIN + 48, "&Verify...");
+    let t = b(t, IMPORT, MARGIN + 70, "&Import...");
+    let t = b(t, EXPORT, MARGIN + 86, "E&xport...");
+    // Close is the default, with the id of Cancel so that Escape presses
+    // it too.
+    t.note(STATUS, MARGIN, by + 3, lw, TEXT_HEIGHT, "")
+        .default_button(id::CANCEL, bx, by, bw, BUTTON_HEIGHT, "Close")
 }
 
 struct Dialog {

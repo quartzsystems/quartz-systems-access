@@ -120,16 +120,20 @@ pub fn show(parent: Option<&dyn Owner>) {
     }
 }
 
-/// The About box on Windows: the program's icon, the product name in the
-/// heading font over the accent rule, the lines, and OK.
+/// The About box on Windows: the system glyph the FLTK box shows, the
+/// product name in the heading font over the accent rule, the lines, and
+/// OK.
 #[cfg(windows)]
 mod native {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    use qsa_glyph::Glyph;
     use qsa_ui::Owner;
     use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN, TEXT_HEIGHT};
-    use qsa_win32::{Colour, DialogTemplate, Event, Font, Handler, Hwnd, Reply, id, metrics};
+    use qsa_win32::{
+        Colour, DialogTemplate, Event, Font, Handler, Hwnd, ImageList, Rect, Reply, id, metrics,
+    };
 
     use crate::PRODUCT;
 
@@ -142,7 +146,7 @@ mod native {
         let x = 38;
         let tw = w - x - MARGIN;
         let mut t = DialogTemplate::new(&format!("About {PRODUCT}"), w, h)
-            .icon(ICON, 9, 9)
+            .rule(ICON, 9, 9, 20, 20)
             .value(TITLE, x, 9, tw, 12, PRODUCT)
             .rule(RULE, x, 23, tw, 1);
         let mut y = 29;
@@ -160,22 +164,43 @@ mod native {
         )
     }
 
-    /// The dialog's handler; it keeps the heading font while the dialog
-    /// is open.
+    /// The side of the glyph, in pixels at 96 DPI: the FLTK box's large
+    /// glyph.
+    const GLYPH_SIZE: i32 = 32;
+
+    /// The dialog's handler; it keeps the heading font and the glyph while
+    /// the dialog is open.
     #[derive(Default)]
     struct About {
         heading: RefCell<Option<Font>>,
+        glyph: RefCell<Option<ImageList>>,
     }
 
     impl Handler for About {
         fn event(&self, dialog: Hwnd, event: Event<'_>) -> Reply {
             match event {
                 Event::InitDialog => {
-                    dialog.item(ICON).show_program_icon();
+                    // The glyph is drawn at its own size in pixels, where
+                    // the template puts its top left corner.
+                    let size = metrics::scale(GLYPH_SIZE, dialog.dpi());
+                    let mut list = ImageList::new(size);
+                    let _ = list.add(&qsa_glyph::rgba_px(Glyph::System, size as usize));
+                    *self.glyph.borrow_mut() = Some(list);
+                    let at = dialog.dialog_units(Rect::new(9, 9, 0, 0));
+                    dialog
+                        .item(ICON)
+                        .set_rect(Rect::new(at.x, at.y, size, size));
                     let font = Font::heading(dialog.dpi());
                     dialog.item(TITLE).set_font(&font);
                     *self.heading.borrow_mut() = Some(font);
                     Reply::Default
+                }
+                Event::Draw { id: ICON, canvas } => {
+                    canvas.fill(metrics::face());
+                    if let Some(list) = &*self.glyph.borrow() {
+                        canvas.image(list, 0, 0, 0);
+                    }
+                    Reply::Handled
                 }
                 Event::Draw { id: RULE, canvas } => {
                     let (r, g, b) = qsa_ui::theme::colors::QUARTZ_ACCENT.to_rgb();

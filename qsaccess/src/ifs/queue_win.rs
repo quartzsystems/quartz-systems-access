@@ -37,7 +37,8 @@ struct Fields {
 }
 
 fn template(what: &str) -> DialogTemplate {
-    let (w, h) = (252, 154);
+    // The buttons are 12 pixels below the note's text, as FLTK's are.
+    let (w, h) = (252, 145);
     let x = MARGIN + 7;
     let fw = w - 2 * MARGIN;
     let lw = 86;

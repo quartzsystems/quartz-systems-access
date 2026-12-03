@@ -747,6 +747,78 @@ impl Hwnd {
     }
 }
 
+impl DialogTemplate {
+    /// A group box with an id, for a dialog that places its controls
+    /// itself when it starts, to fit what they hold.
+    pub fn group_placed(
+        self,
+        id: u16,
+        x: i16,
+        y: i16,
+        w: i16,
+        h: i16,
+        text: &str,
+    ) -> DialogTemplate {
+        self.item(
+            Class::System(CLASS_BUTTON),
+            id,
+            (x, y, w, h),
+            text,
+            BS_GROUPBOX as u32,
+            0,
+        )
+    }
+}
+
+impl Hwnd {
+    /// The width and height `text` takes on one line in the window's font
+    /// (a control's, or a dialog's), in pixels: for laying a dialog out to
+    /// its text. No text measures as nothing wide and a line high.
+    pub fn text_extent(self, text: &str) -> (i32, i32) {
+        use windows::Win32::Foundation::SIZE;
+        use windows::Win32::Graphics::Gdi::{
+            GetDC, GetTextExtentPoint32W, HFONT, ReleaseDC, SelectObject,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::WM_GETFONT;
+        // An empty string measures as nothing high, so no text is measured
+        // as a space, for its height alone.
+        let units: Vec<u16> = if text.is_empty() {
+            vec![u16::from(b' ')]
+        } else {
+            text.encode_utf16().collect()
+        };
+        let font = HFONT(self.send(WM_GETFONT, 0, 0) as *mut _);
+        let mut size = SIZE::default();
+        // SAFETY: the context is the window's own, taken and given back
+        // here; the font is the window's, selected and taken out again
+        // while the window keeps it; the text and the size are valid for
+        // the length of the calls. A window with no font measures in the
+        // system font.
+        unsafe {
+            let dc = GetDC(Some(self.0));
+            if dc.is_invalid() {
+                return (0, 0);
+            }
+            let before = (!font.is_invalid()).then(|| SelectObject(dc, font.into()));
+            let _ = GetTextExtentPoint32W(dc, &units, &mut size);
+            if let Some(before) = before {
+                SelectObject(dc, before);
+            }
+            ReleaseDC(Some(self.0), dc);
+        }
+        let width = if text.is_empty() { 0 } else { size.cx };
+        (width, size.cy)
+    }
+
+    /// Makes the button with `id` a dialog's default: the one Enter
+    /// presses when the focus is not on another button.
+    pub fn set_default_id(self, id: u16) {
+        /// DM_SETDEFID.
+        const SET_DEFAULT_ID: u32 = 0x0401;
+        self.send(SET_DEFAULT_ID, usize::from(id), 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

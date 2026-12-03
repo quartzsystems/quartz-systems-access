@@ -419,10 +419,10 @@ mod native {
     use qsa_config::qsp::PrinterFile;
     use qsa_ui::Owner;
     use qsa_win32::controls::{self, Combo};
-    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, FIELD_HEIGHT, GAP, MARGIN, TEXT_HEIGHT};
     use qsa_win32::{Colour, DialogTemplate, Event, Handler, Hwnd, Reply, code, id};
 
-    use super::{Fields, PAPERS, TARGETS, system_printers};
+    use super::{Fields, H, PAPERS, TARGETS, W, system_printers};
+    use crate::properties::native::{FIELD_PX, INSET, LABEL_DROP, TEXT_PX, dx, dy};
 
     const DEVICE: u16 = 100;
     const MSGQ: u16 = 101;
@@ -441,106 +441,111 @@ mod native {
     const AUTO_CONNECT: u16 = 114;
     const STATUS: u16 = 115;
 
+    /// The dialog, laid out as the FLTK one is (`build_with`), in its
+    /// pixels turned into dialog units.
     fn template() -> DialogTemplate {
-        let (w, h) = (276, 266);
-        let lw = 72;
-        let fx = MARGIN + lw;
-        let fw = w - fx - MARGIN;
-        let bw = BUTTON_WIDTH;
-        let row = |i: i16| MARGIN + i * 17;
-        let label = |t: DialogTemplate, i: i16, text: &str| {
-            t.label(MARGIN, row(i) + 3, lw, TEXT_HEIGHT, text)
+        let (m, lw, fh) = (12, 128, FIELD_PX);
+        let fx = m + lw;
+        let fw = W - 2 * m - lw;
+        let (bw, bh) = (75, 23);
+        // Each row is a field high and 8 pixels apart.
+        let row = |i: i32| m + i * (fh + 8);
+        let label = |t: DialogTemplate, i: i32, text: &str| {
+            t.label(
+                dx(m + INSET),
+                dy(row(i) + LABEL_DROP),
+                dx(lw - INSET),
+                dy(TEXT_PX),
+                text,
+            )
         };
-        let by = h - MARGIN - BUTTON_HEIGHT;
-        let cancel_x = w - MARGIN - BUTTON_WIDTH;
-        let t = DialogTemplate::new("Printer Settings", w, h);
-        let t = label(t, 0, "&Device name:").edit(DEVICE, fx, row(0) + 1, 70, FIELD_HEIGHT);
-        let t = label(t, 1, "&Message queue:")
-            .edit(MSGQ, fx, row(1) + 1, 70, FIELD_HEIGHT)
-            .label(
-                fx + 76,
-                row(1) + 3,
-                fw - 76,
-                TEXT_HEIGHT,
-                "(empty: QSYSOPR)",
-            );
-        let t = label(t, 2, "Li&brary:")
-            .edit(LIB, fx, row(2) + 1, 70, FIELD_HEIGHT)
-            .label(fx + 76, row(2) + 3, fw - 76, TEXT_HEIGHT, "(empty: QSYS)");
-        let t = label(t, 3, "&Title:").edit(TITLE, fx, row(3) + 1, fw, FIELD_HEIGHT);
-        let t = label(t, 4, "&Output:").combo(TARGET, fx, row(4) + 1, fw, 60);
-        let t = label(t, 5, "PDF &folder:")
-            .edit(FOLDER, fx, row(5) + 1, fw - bw - GAP, FIELD_HEIGHT)
-            .button(
-                BROWSE,
-                w - MARGIN - bw,
-                row(5) + 1,
-                bw,
-                FIELD_HEIGHT,
-                "B&rowse...",
-            );
-        let t = label(t, 6, "File &name:").edit(FILE_NAME, fx, row(6) + 1, fw, FIELD_HEIGHT);
-        let t = label(t, 7, "&Paper:").combo(PAPER, fx, row(7) + 1, fw, 60);
-        let t = label(t, 8, "M&argins:")
-            .edit(MARGINS, fx, row(8) + 1, 36, FIELD_HEIGHT)
-            .label(
-                fx + 42,
-                row(8) + 3,
-                fw - 42,
-                TEXT_HEIGHT,
-                "(empty: a quarter inch)",
-            );
-        let t = label(t, 9, "&System printer:")
-            .combo(PRINTER, fx, row(9) + 1, fw - bw - GAP, 120)
-            .button(
-                SETUP,
-                w - MARGIN - bw,
-                row(9) + 1,
-                bw,
-                FIELD_HEIGHT,
-                "Print S&etup...",
-            );
-        t.check_box(
-            OPEN_WHEN_DONE,
-            fx,
-            row(10) + 3,
-            fw,
-            10,
-            "Open each PDF &when it is saved",
-        )
-        .check_box(ALSO_TEXT, fx, row(11) + 3, fw, 10, "Also save a te&xt file")
-        .check_box(
-            AUTO_CONNECT,
-            fx,
-            row(12) + 3,
-            fw,
-            10,
-            "&Connect when the session is opened",
-        )
-        .note(
+        // A note after a field, 8 pixels past it.
+        let after = |t: DialogTemplate, i: i32, x: i32, text: &str| {
+            t.label(
+                dx(x + 8 + INSET),
+                dy(row(i) + LABEL_DROP),
+                dx(fx + fw - x - 8 - INSET),
+                dy(TEXT_PX),
+                text,
+            )
+        };
+        let field = |t: DialogTemplate, id: u16, i: i32, w: i32| {
+            t.edit(id, dx(fx), dy(row(i)), dx(w), dy(fh))
+        };
+        let combo = |t: DialogTemplate, id: u16, i: i32, w: i32, dropped: i16| {
+            t.combo(id, dx(fx), dy(row(i)), dx(w), dropped)
+        };
+        let side_button = |t: DialogTemplate, id: u16, i: i32, text: &str| {
+            t.button(id, dx(W - m - bw), dy(row(i)), dx(bw), dy(fh), text)
+        };
+        let check = |t: DialogTemplate, id: u16, i: i32, text: &str| {
+            t.check_box(id, dx(fx), dy(row(i)), dx(fw), dy(fh), text)
+        };
+        let by = H - m - bh;
+        let t = DialogTemplate::new("Printer Settings", dx(W), dy(H));
+        let t = field(label(t, 0, "&Device name:"), DEVICE, 0, 120);
+        let t = field(label(t, 1, "&Message queue:"), MSGQ, 1, 120);
+        let t = after(t, 1, fx + 120, "(empty: QSYSOPR)");
+        let t = field(label(t, 2, "Li&brary:"), LIB, 2, 120);
+        let t = after(t, 2, fx + 120, "(empty: QSYS)");
+        let t = field(label(t, 3, "&Title:"), TITLE, 3, fw);
+        let t = combo(label(t, 4, "&Output:"), TARGET, 4, fw, 60);
+        let t = field(label(t, 5, "PDF &folder:"), FOLDER, 5, fw - bw - 6);
+        let t = side_button(t, BROWSE, 5, "B&rowse...");
+        let t = field(label(t, 6, "File &name:"), FILE_NAME, 6, fw);
+        let t = combo(label(t, 7, "&Paper:"), PAPER, 7, fw, 60);
+        let t = field(label(t, 8, "M&argins (inches):"), MARGINS, 8, 60);
+        let t = after(t, 8, fx + 60, "(empty: a quarter inch)");
+        // Print Setup... is the Windows dialog's own: FLTK has it too, on
+        // Windows only.
+        let t = combo(
+            label(t, 9, "&System printer:"),
+            PRINTER,
+            9,
+            fw - bw - 6,
+            120,
+        );
+        let t = side_button(t, SETUP, 9, "Print S&etup...");
+        let t = check(t, OPEN_WHEN_DONE, 10, "Open each PDF &when it is saved");
+        let t = check(t, ALSO_TEXT, 11, "Also save a te&xt file");
+        let t = check(t, AUTO_CONNECT, 12, "&Connect when the session is opened");
+        // FLTK's status line: a button high, its text centred.
+        t.note(
             STATUS,
-            MARGIN,
-            by - TEXT_HEIGHT - 6,
-            w - 2 * MARGIN,
-            TEXT_HEIGHT,
+            dx(m + INSET),
+            dy(by - bh - 8 + 4),
+            dx(W - 2 * m - 2 * INSET),
+            dy(TEXT_PX),
             "",
         )
         .default_button(
             id::OK,
-            cancel_x - GAP - BUTTON_WIDTH,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
+            dx(W - 2 * m - 2 * bw + m / 2),
+            dy(by),
+            dx(bw),
+            dy(bh),
             "OK",
         )
-        .button(
-            id::CANCEL,
-            cancel_x,
-            by,
-            BUTTON_WIDTH,
-            BUTTON_HEIGHT,
-            "Cancel",
-        )
+        .button(id::CANCEL, dx(W - m - bw), dy(by), dx(bw), dy(bh), "Cancel")
+    }
+
+    /// Puts `path` in the PDF folder field, scrolled to its end as FLTK's
+    /// field shows it: the folder's own name is the part that tells.
+    fn set_folder(d: Hwnd, path: &str) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::SendMessageW;
+        /// EM_SETSEL and EM_SCROLLCARET.
+        const SET_SEL: u32 = 0x00B1;
+        const SCROLL_CARET: u32 = 0x00B7;
+        let field = d.item(FOLDER);
+        field.set_text(path);
+        let h = field.raw() as windows_sys::Win32::Foundation::HWND;
+        let end = path.encode_utf16().count();
+        // SAFETY: the handle is the dialog's edit control, alive for the
+        // calls; the messages take plain numbers.
+        unsafe {
+            SendMessageW(h, SET_SEL, end, end as isize);
+            SendMessageW(h, SCROLL_CARET, 0, 0);
+        }
     }
 
     struct Dialog {
@@ -602,7 +607,7 @@ mod native {
                 target.add(name);
             }
             target.select(TARGETS.iter().position(|(t, _)| *t == f.output.target));
-            d.item(FOLDER).set_text(&f.output.pdf_folder);
+            set_folder(d, &f.output.pdf_folder);
             d.item(FILE_NAME).set_text(&f.output.file_name);
             let paper = Combo::of(d.item(PAPER));
             for (_, name) in PAPERS {
@@ -650,7 +655,7 @@ mod native {
                             .unwrap_or_else(crate::files::sessions_dir)
                     };
                     if let Some(dir) = crate::files::choose_folder(&start, "PDF Folder") {
-                        d.item(FOLDER).set_text(&dir.display().to_string());
+                        set_folder(d, &dir.display().to_string());
                     }
                     Reply::Handled
                 }

@@ -38,26 +38,29 @@ const POLL: usize = 1;
 const WIDTHS: [i32; 3] = [104, 34, 196];
 
 fn template(system: &str) -> DialogTemplate {
-    let (w, h) = (366, 176);
+    // FLTK's 640 by 304 pixels, the list as high as the header and its
+    // seven rows, the group as tight as FLTK's.
+    let (w, h) = (366, 167);
     let lw = w - 2 * MARGIN;
-    let lh = 84;
-    let gy = MARGIN + lh + 6;
+    let lh = 87;
+    let gy = MARGIN + lh + GAP;
+    let gh = 44;
     let x = MARGIN + 7;
     let by = h - MARGIN - BUTTON_HEIGHT;
     let close_x = w - MARGIN - BUTTON_WIDTH;
     DialogTemplate::new(&format!("Verify Connection - {system}"), w, h)
         .list_view(LIST, MARGIN, MARGIN, lw, lh)
-        .group(MARGIN, gy, lw, 52, "Test sign-on (optional)")
-        .label(x, gy + 15, 34, TEXT_HEIGHT, "&User ID:")
-        .edit(USER, x + 36, gy + 13, 90, FIELD_HEIGHT)
-        .label(x + 136, gy + 15, 38, TEXT_HEIGHT, "&Password:")
-        .password(PASSWORD, x + 176, gy + 13, 90, FIELD_HEIGHT)
+        .group(MARGIN, gy, lw, gh, "Test sign-on (optional)")
+        .label(x, gy + 12, 34, TEXT_HEIGHT, "&User ID:")
+        .edit(USER, x + 36, gy + 10, 90, FIELD_HEIGHT)
+        .label(x + 136, gy + 12, 38, TEXT_HEIGHT, "&Password:")
+        .password(PASSWORD, x + 176, gy + 10, 90, FIELD_HEIGHT)
         .note(
             WARNING,
             x,
-            gy + 31,
+            gy + 26,
             lw - 14,
-            2 * TEXT_HEIGHT + 2,
+            2 * TEXT_HEIGHT,
             SIGN_ON_WARNING,
         )
         .note(

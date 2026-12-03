@@ -7,9 +7,11 @@
 //! send [`Action`]s down the same channel; [`crate::mainwin::Ui`] does
 //! them.
 //!
-//! - The task pane is the System list, then each group's name in bold over
-//!   an etched rule, and its tasks as links. A task the system's QAP
-//!   version cannot do is dimmed.
+//! - The toolbar is the tasks' pictures; each one's name is its tip.
+//! - The task pane ([`crate::taskpane_win`]) is painted as the FLTK
+//!   window's is: the System list, then the groups of tasks, each a box
+//!   that opens and closes under its title, with its tasks as links. A
+//!   task the system's QAP version cannot do is dimmed.
 //! - The welcome panel is painted: the program's icon, the product name in
 //!   the heading font, the version, and the text under it, wrapped.
 //! - The status bar has the message, the indicator (Messages waiting: a
@@ -32,6 +34,8 @@ use qsa_win32::{
     StatusBar, ToolButton, Toolbar, Window, WindowOptions, code,
 };
 
+use crate::taskpane_win::{Section, TaskPane};
+
 use crate::mainwin::{
     ACTION_TASKS, Action, H, MainView, PANE_W, TASK_GROUPS, TOOL_TASKS, TOOLBAR_TASKS, Task, W,
     WELCOME, glyph_of,
@@ -52,7 +56,7 @@ const HELP: u16 = 1010;
 const ABOUT: u16 = 1011;
 const NO_RECENT: u16 = 1012;
 /// A task's command: this and the task's place in [`ALL_TASKS`]. The task
-/// pane's links have the same ids.
+/// pane's links send the same.
 const TASK: u16 = 1100;
 /// A recent session's command: this and its place in the list.
 const RECENT: u16 = 1200;
@@ -62,6 +66,7 @@ const TOOLBAR: u16 = 50;
 const SYSTEM: u16 = 60;
 const SYSTEMS_BUTTON: u16 = 61;
 const WELCOME_PANEL: u16 = 62;
+const PANE: u16 = 63;
 const STATUS: u16 = 70;
 
 /// Every task, in the order their ids follow.
@@ -156,27 +161,42 @@ struct Main {
     window: Cell<Option<Hwnd>>,
     toolbar: Cell<Option<Toolbar>>,
     status: Cell<Option<StatusBar>>,
-    system_label: Cell<Option<Hwnd>>,
     font: RefCell<Option<Font>>,
-    bold: RefCell<Option<Font>>,
     heading: RefCell<Option<Font>>,
     /// The toolbar's images; the toolbar draws from them while it lives.
     images: RefCell<Option<ImageList>>,
-    /// The task pane's group headings and rules, in order, with the
-    /// links: each kind of row and its control.
-    rows: RefCell<Vec<(Row, Hwnd)>>,
+    /// The System Configurations button's picture, and the welcome
+    /// panel's: the system unit, small and large, for the window's DPI.
+    small_system: RefCell<Option<ImageList>>,
+    large_system: RefCell<Option<ImageList>>,
+    /// The task pane. The System list and its button lie over its first
+    /// row.
+    pane: Rc<TaskPane>,
     dimmed: RefCell<HashSet<Task>>,
     indicator: RefCell<Option<String>>,
     /// Message, indicator, status: as the status bar shows them.
     parts: RefCell<[String; 3]>,
+    /// What the status part says: its colour.
+    status_kind: Cell<Status>,
 }
 
-/// A row of the task pane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Row {
-    Heading,
-    Rule,
-    Link(Task),
+/// The task pane's sections: a rule under the System list, then the
+/// groups.
+fn sections() -> Vec<Section> {
+    let mut sections = vec![Section::Rule];
+    for (title, tasks) in TASK_GROUPS {
+        sections.push(match title {
+            Some(title) => Section::Group(
+                (*title).to_owned(),
+                tasks
+                    .iter()
+                    .map(|task| (task_id(*task), task.label().to_owned()))
+                    .collect(),
+            ),
+            None => Section::Rule,
+        });
+    }
+    sections
 }
 
 impl Main {
@@ -196,37 +216,21 @@ impl Main {
         for task in TOOLBAR_TASKS {
             images.add(&qsa_glyph::rgba_px(glyph_of(task), scale(16, dpi) as usize));
         }
-        let mut buttons = Vec::new();
-        for (i, task) in TOOLBAR_TASKS.iter().enumerate() {
-            buttons.push(ToolButton::new(task_id(*task), task.label(), i));
-            if *task == Task::SystemConfigurations {
-                buttons.push(ToolButton::Separator);
-            }
-        }
+        // Pictures only: a button's name is its tip.
+        let buttons: Vec<ToolButton> = TOOLBAR_TASKS
+            .iter()
+            .enumerate()
+            .map(|(i, task)| ToolButton::new(task_id(*task), "", i))
+            .collect();
         self.toolbar
             .set(Some(Toolbar::create(w, TOOLBAR, &images, &buttons)));
         *self.images.borrow_mut() = Some(images);
 
-        self.system_label.set(Some(controls::label(w, "System:")));
+        // The System list and its button are made before the pane they
+        // lie over, which puts them above it.
         Combo::drop_list(w, SYSTEM);
-        controls::button(w, SYSTEMS_BUTTON, "...", false);
-        let mut rows = vec![(Row::Rule, controls::rule(w))];
-        for (title, tasks) in TASK_GROUPS {
-            match title {
-                Some(t) => {
-                    rows.push((Row::Heading, controls::label(w, &t.replace('&', "&&"))));
-                    rows.push((Row::Rule, controls::rule(w)));
-                    for task in *tasks {
-                        rows.push((
-                            Row::Link(*task),
-                            controls::link(w, task_id(*task), task.label()),
-                        ));
-                    }
-                }
-                None => rows.push((Row::Rule, controls::rule(w))),
-            }
-        }
-        *self.rows.borrow_mut() = rows;
+        controls::button(w, SYSTEMS_BUTTON, "", false);
+        self.pane.create(w, PANE);
         controls::canvas(w, WELCOME_PANEL);
         self.status.set(Some(StatusBar::create(w, STATUS)));
         qsa_win32::set_accelerators(
@@ -245,15 +249,20 @@ impl Main {
     fn fonts(&self, w: Hwnd) {
         let dpi = w.dpi();
         let font = Font::message(dpi);
-        let bold = Font::bold(dpi);
         w.set_font_all(&font);
-        for (row, control) in self.rows.borrow().iter() {
-            if *row == Row::Heading {
-                control.set_font(&bold);
-            }
-        }
         *self.font.borrow_mut() = Some(font);
-        *self.bold.borrow_mut() = Some(bold);
+        self.pane.set_font(Font::message(dpi));
+        // The system unit, as the FLTK window shows it on the System
+        // Configurations button and in the welcome panel.
+        let glyph = |size: i32| {
+            let mut list = ImageList::new(size);
+            list.add(&qsa_glyph::rgba_px(qsa_glyph::Glyph::System, size as usize));
+            list
+        };
+        let small = glyph(scale(16, dpi));
+        controls::set_button_images(w.item(SYSTEMS_BUTTON), &small);
+        *self.small_system.borrow_mut() = Some(small);
+        *self.large_system.borrow_mut() = Some(glyph(scale(32, dpi)));
         *self.heading.borrow_mut() = Some(Font::heading(dpi));
     }
 
@@ -277,60 +286,57 @@ impl Main {
         toolbar.hwnd().set_rect(Rect::new(0, 0, width, th));
         status.place();
         let sh = status.height();
-        let ind = s(150);
-        let st = s(260);
-        status.set_parts(&[(width - ind - st).max(s(100)), width - st, -1]);
-        self.show_parts();
+        self.place_parts(width);
 
-        let top = th + s(6);
-        let bottom = height - sh - s(6);
-        let (x, pw) = (s(8), s(PANE_W) - s(8));
-        let fh = s(23);
-        // The System row: label, list, button.
-        let lw = s(48);
+        let top = th + s(4);
+        let bottom = height - sh - s(4);
+        let ph = (bottom - top).max(s(40));
+        // The task pane, and over its first row the System list and its
+        // button, beside the label the pane draws.
+        let pane = w.item(PANE);
+        let (px, pw) = (s(4), s(PANE_W));
+        pane.set_rect(Rect::new(px, top, pw, ph));
+        let inside = pane.client_rect().width;
+        let edge = (pw - inside) / 2;
+        let field = TaskPane::field_rect(dpi, inside);
+        let (fx, fy) = (px + edge + field.x, top + edge + field.y);
         let bw = s(26);
-        let mut y = top;
-        if let Some(l) = self.system_label.get() {
-            l.set_rect(Rect::new(x, y + s(4), lw, s(16)));
-        }
         w.item(SYSTEM)
-            .set_rect(Rect::new(x + lw, y, pw - lw - bw - s(4), s(300)));
+            .set_rect(Rect::new(fx, fy, field.width - bw - s(4), s(300)));
         w.item(SYSTEMS_BUTTON)
-            .set_rect(Rect::new(x + pw - bw, y, bw, fh));
-        y += fh + s(8);
-        for (row, control) in self.rows.borrow().iter() {
-            match row {
-                Row::Rule => {
-                    control.set_rect(Rect::new(x, y, pw, s(2)));
-                    y += s(8);
-                }
-                Row::Heading => {
-                    y += s(4);
-                    control.set_rect(Rect::new(x, y, pw, s(17)));
-                    y += s(18);
-                }
-                Row::Link(_) => {
-                    control.set_rect(Rect::new(x + s(12), y, pw - s(12), s(17)));
-                    y += s(21);
-                }
-            }
-        }
-        let wx = s(PANE_W) + s(8);
-        w.item(WELCOME_PANEL).set_rect(Rect::new(
-            wx,
-            top,
-            (width - wx - s(8)).max(s(40)),
-            (bottom - top).max(s(40)),
-        ));
+            .set_rect(Rect::new(fx + field.width - bw, fy, bw, field.height));
+        pane.redraw();
+        let wx = px + pw + s(4);
+        w.item(WELCOME_PANEL)
+            .set_rect(Rect::new(wx, top, (width - wx - s(4)).max(s(40)), ph));
         w.item(WELCOME_PANEL).redraw();
+    }
+
+    /// The status bar's parts: the message, the indicator (only while
+    /// there is one, as the FLTK bar shows it), and the system's status.
+    fn place_parts(&self, width: i32) {
+        let Some(status) = self.status.get() else {
+            return;
+        };
+        let dpi = self.hwnd().dpi();
+        // FLTK's widths (`StatusBar::INDICATOR_W`, `STATUS_W`), and the
+        // status part also holds the size grip.
+        let (ind, st) = (scale(152, dpi), scale(180 + 16, dpi));
+        if self.indicator.borrow().is_some() {
+            status.set_parts(&[(width - ind - st).max(scale(100, dpi)), width - st, -1]);
+        } else {
+            status.set_parts(&[(width - st).max(scale(100, dpi)), width - st, -1]);
+        }
+        self.show_parts();
     }
 
     fn show_parts(&self) {
         let Some(status) = self.status.get() else {
             return;
         };
+        let colour = qsa_ui::native::status_colour(self.status_kind.get());
         for (i, t) in self.parts.borrow().iter().enumerate() {
-            status.set_text(i, t);
+            status.set_text_coloured(i, t, if i == 2 { colour } else { None });
         }
     }
 
@@ -338,7 +344,9 @@ impl Main {
         let dpi = self.hwnd().dpi();
         let s = |v: i32| scale(v, dpi);
         canvas.fill(metrics::window_background());
-        canvas.program_icon(s(16), s(16), s(32));
+        if let Some(images) = self.large_system.borrow().as_ref() {
+            canvas.image(images, 0, s(16), s(16));
+        }
         let (tx, tw) = (s(60), canvas.width() - s(80));
         let text = metrics::window_text();
         if let Some(f) = self.heading.borrow().as_ref() {
@@ -435,6 +443,12 @@ impl Handler for MainHandler {
                 m.paint_welcome(canvas);
                 Reply::Handled
             }
+            Event::ToolTip { id, text } => {
+                if let Some(task) = task_of(id) {
+                    *text = task.label().to_owned();
+                }
+                Reply::Handled
+            }
             Event::Close => {
                 w.set_visible(false);
                 Reply::Handled
@@ -456,20 +470,26 @@ struct NativeView {
 
 /// Makes the main window, not shown.
 pub fn build(tx: chan::Sender<Action>) -> Rc<dyn MainView> {
+    let pane = TaskPane::new("System:", sections(), move |id| {
+        if let Some(task) = task_of(id) {
+            tx.send(Action::Task(task));
+        }
+    });
     let main = Rc::new(Main {
         tx,
         window: Cell::new(None),
         toolbar: Cell::new(None),
         status: Cell::new(None),
-        system_label: Cell::new(None),
         font: RefCell::new(None),
-        bold: RefCell::new(None),
         heading: RefCell::new(None),
         images: RefCell::new(None),
-        rows: RefCell::new(Vec::new()),
+        small_system: RefCell::new(None),
+        large_system: RefCell::new(None),
+        pane,
         dimmed: RefCell::new(HashSet::new()),
         indicator: RefCell::new(None),
         parts: RefCell::new(Default::default()),
+        status_kind: Cell::new(Status::Neutral),
     });
     let dpi = metrics::system_dpi();
     let hwnd = Window::create(
@@ -522,18 +542,19 @@ impl MainView for NativeView {
         self.hwnd().set_visible(false);
     }
 
+    /// The size is the client area's, as the FLTK window's is, so that
+    /// a size saved by either fits the other.
     fn geometry(&self) -> (i32, i32, i32, i32) {
         let r = self.hwnd().screen_rect();
+        let c = self.hwnd().client_rect();
         let dpi = self.hwnd().dpi();
         let u = |v: i32| metrics::unscale(v, dpi);
-        (r.x, r.y, u(r.width), u(r.height))
+        (r.x, r.y, u(c.width), u(c.height))
     }
 
     fn set_size(&self, w: i32, h: i32) {
-        let r = self.hwnd().screen_rect();
         let dpi = self.hwnd().dpi();
-        self.hwnd()
-            .set_rect(Rect::new(r.x, r.y, scale(w, dpi), scale(h, dpi)));
+        self.hwnd().set_client_size(scale(w, dpi), scale(h, dpi));
     }
 
     fn centre(&self) {
@@ -564,8 +585,10 @@ impl MainView for NativeView {
         self.set_part(0, text);
     }
 
-    fn set_status(&self, text: &str, _status: Status) {
-        self.set_part(2, text);
+    fn set_status(&self, text: &str, status: Status) {
+        self.main.parts.borrow_mut()[2] = text.to_owned();
+        self.main.status_kind.set(status);
+        self.main.show_parts();
     }
 
     fn indicator(&self) -> Option<String> {
@@ -574,7 +597,8 @@ impl MainView for NativeView {
 
     fn set_indicator(&self, text: Option<&str>) {
         *self.main.indicator.borrow_mut() = text.map(str::to_owned);
-        self.set_part(1, text.unwrap_or_default());
+        self.main.parts.borrow_mut()[1] = text.unwrap_or_default().to_owned();
+        self.main.place_parts(self.hwnd().client_rect().width);
     }
 
     fn set_dimmed(&self, task: Task, why: Option<&str>) {
@@ -586,7 +610,7 @@ impl MainView for NativeView {
                 d.remove(&task);
             }
         }
-        self.hwnd().item(task_id(task)).set_enabled(why.is_none());
+        self.main.pane.set_dimmed(task_id(task), why.is_some());
     }
 
     fn dimmed(&self, task: Task) -> bool {

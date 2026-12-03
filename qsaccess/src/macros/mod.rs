@@ -212,7 +212,7 @@ mod native {
     const EDIT: u16 = 102;
 
     fn template(name: &str, none_open: bool) -> DialogTemplate {
-        let (w, h) = (240, 170);
+        let (w, h) = (240, 160);
         let by = h - MARGIN - BUTTON_HEIGHT;
         let ly = MARGIN + 2 * TEXT_HEIGHT + 6;
         let cancel_x = w - MARGIN - BUTTON_WIDTH;

@@ -250,7 +250,6 @@ impl State {
         );
         let status = StatusBar::create(w, STATUS);
         self.status.set(Some(status));
-        status.set_text(1, "Ln 1, Col 1");
         tabs.send_to_back();
         let font = Font::message(dpi);
         w.set_font_all(&font);
@@ -282,11 +281,17 @@ impl State {
         };
         status.place();
         let sh = status.height();
+        let first = status.text(1).is_empty() && status.text(2).is_empty();
         status.set_parts(&[
             (width - s(380)).max(s(100)),
             (width - s(270)).max(s(210)),
             -1,
         ]);
+        // The place is set once the parts are there, at the first layout:
+        // FLTK's bar starts with it.
+        if first {
+            status.set_text(1, "Ln 1, Col 1");
+        }
         let oy = m;
         for (i, id) in [RUN, RUN_ALL, CANCEL].into_iter().enumerate() {
             w.item(id)
@@ -312,11 +317,21 @@ impl State {
         let ey = oy + bh + s(6);
         let eh = s(190);
         w.item(EDITOR).set_rect(Rect::new(m, ey, width - 2 * m, eh));
+        fit_scroll_bar(w.item(EDITOR));
         let ty = ey + eh + s(8);
         let area = Rect::new(m, ty, width - 2 * m, (height - ty - sh - s(4)).max(s(80)));
         let tabs = Tabs::of(w.item(TABS));
         tabs.hwnd().set_rect(area);
-        let page = tabs.page_rect(area);
+        // A page's controls are inset in it as FLTK's tabs inset them: ten
+        // pixels inside the page's one-pixel frame.
+        let inner = tabs.page_rect(area);
+        let pad = s(11);
+        let page = Rect::new(
+            area.x + pad,
+            inner.y + s(8),
+            (area.width - 2 * pad).max(s(40)),
+            (area.y + area.height - pad - inner.y - s(8)).max(s(40)),
+        );
         w.item(MESSAGES).set_rect(page);
         for r in 0..self.results.borrow().len() {
             let (list, more, all, info) = result_ids(r);
@@ -355,6 +370,65 @@ impl State {
     }
 }
 
+/// Shows the script's scroll bar only when its lines do not all fit, as
+/// FLTK's editor does; an edit control's own is there always.
+fn fit_scroll_bar(editor: Hwnd) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SendMessageW, SetWindowLongPtrW, SetWindowPos, WS_VSCROLL,
+    };
+    /// EM_GETFIRSTVISIBLELINE, EM_GETLINECOUNT, EM_LINEINDEX and
+    /// EM_POSFROMCHAR.
+    const FIRST_VISIBLE: u32 = 0x00CE;
+    const LINE_COUNT: u32 = 0x00BA;
+    const LINE_INDEX: u32 = 0x00BB;
+    const POS_FROM_CHAR: u32 = 0x00D6;
+    if !editor.exists() {
+        return;
+    }
+    let h = editor.raw() as *mut core::ffi::c_void;
+    // SAFETY: the handle is a live edit control of this thread's, and the
+    // messages take and give numbers only.
+    let (first, lines, top, second) = unsafe {
+        let first = SendMessageW(h, FIRST_VISIBLE, 0, 0);
+        let lines = SendMessageW(h, LINE_COUNT, 0, 0);
+        let at = |line: usize| {
+            let index = SendMessageW(h, LINE_INDEX, line, 0);
+            let pos = SendMessageW(h, POS_FROM_CHAR, index.max(0) as usize, 0);
+            // -1 for a place past the text's end; the y is the high word.
+            (pos != -1).then(|| i32::from(((pos as u32) >> 16) as u16 as i16))
+        };
+        (first, lines, at(0), at(1))
+    };
+    let height = editor.client_rect().height;
+    let needed = first > 0
+        || match (top, second) {
+            (Some(a), Some(b)) if b > a => lines as i32 * (b - a) > height,
+            _ => false,
+        };
+    // SAFETY: as above; the control's style is read and written back with
+    // the scroll bar's bit changed, and its frame drawn again for it, as
+    // ShowScrollBar does.
+    unsafe {
+        let style = GetWindowLongPtrW(h, GWL_STYLE);
+        let shown = style & WS_VSCROLL as isize != 0;
+        if shown != needed {
+            let bit = WS_VSCROLL as isize;
+            let style = if needed { style | bit } else { style & !bit };
+            SetWindowLongPtrW(h, GWL_STYLE, style);
+            SetWindowPos(
+                h,
+                core::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
+}
+
 struct Handle(Rc<State>);
 
 impl Handler for Handle {
@@ -381,6 +455,13 @@ impl Handler for Handle {
             Event::TabChanged { id: TABS } => {
                 st.show_page(w, Tabs::of(w.item(TABS)).selected().unwrap_or(0));
                 Reply::Handled
+            }
+            Event::Command {
+                id: EDITOR,
+                code: code::EDIT_CHANGE,
+            } => {
+                fit_scroll_bar(w.item(EDITOR));
+                Reply::Default
             }
             Event::Command {
                 id: id @ (SCHEMA | NAMING | LEVEL),
@@ -553,6 +634,12 @@ impl NativeView {
             s.set_text(part, text);
         }
     }
+
+    fn coloured(&self, part: usize, text: &str, status: Status) {
+        if let Some(s) = self.st.status.get() {
+            s.set_text_coloured(part, text, qsa_ui::native::status_colour(status));
+        }
+    }
 }
 
 impl View for NativeView {
@@ -589,6 +676,7 @@ impl View for NativeView {
     fn set_script(&self, text: &str) {
         let t = text.replace("\r\n", "\n").replace('\n', "\r\n");
         self.editor().set_text(&t);
+        fit_scroll_bar(self.editor());
     }
 
     fn selection(&self) -> Option<(usize, usize)> {
@@ -608,6 +696,7 @@ impl View for NativeView {
     fn insert(&self, text: &str) {
         let t = text.replace("\r\n", "\n").replace('\n', "\r\n");
         controls::edit_replace_selection(self.editor(), &t);
+        fit_scroll_bar(self.editor());
         self.editor().focus();
     }
 
@@ -781,17 +870,17 @@ impl View for NativeView {
         self.st.message.borrow().clone()
     }
 
-    fn set_message(&self, text: &str, _status: Status) {
+    fn set_message(&self, text: &str, status: Status) {
         text.clone_into(&mut self.st.message.borrow_mut());
-        self.status(0, text);
+        self.coloured(0, text, status);
     }
 
     fn set_position(&self, text: &str) {
         self.status(1, text);
     }
 
-    fn set_status(&self, text: &str, _status: Status) {
-        self.status(2, text);
+    fn set_status(&self, text: &str, status: Status) {
+        self.coloured(2, text, status);
     }
 
     fn set_recent(&self, paths: &[String]) {

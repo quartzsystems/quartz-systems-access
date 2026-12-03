@@ -10,8 +10,8 @@
 //! given up for the system's text colour when a high-contrast theme is on.
 
 use windows::Win32::Graphics::Gdi::{
-    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HOTLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor,
-    SYS_COLOR_INDEX,
+    COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_HOTLIGHT,
+    COLOR_WINDOW, COLOR_WINDOWTEXT, GetSysColor, SYS_COLOR_INDEX,
 };
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
@@ -76,6 +76,16 @@ pub fn gray_text() -> Colour {
 /// out from the rest.
 pub fn hot_light() -> Colour {
     system_colour(COLOR_HOTLIGHT)
+}
+
+/// The colour behind what is selected.
+pub fn highlight() -> Colour {
+    system_colour(COLOR_HIGHLIGHT)
+}
+
+/// The colour of the text of what is selected.
+pub fn highlight_text() -> Colour {
+    system_colour(COLOR_HIGHLIGHTTEXT)
 }
 
 /// The colour of dialog and button faces.
@@ -157,6 +167,7 @@ mod tests {
         assert_eq!(chosen(red), expected);
         // Text can be read on its background.
         assert_ne!(window_text(), window_background());
+        assert_ne!(highlight_text(), highlight());
         let _ = (gray_text(), face(), hot_light());
     }
 }

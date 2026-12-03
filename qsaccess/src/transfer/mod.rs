@@ -534,7 +534,7 @@ mod native {
     const TABLES: u16 = 103;
 
     fn progress_template(name: &str, rows: &str) -> DialogTemplate {
-        let (w, h) = (230, 64);
+        let (w, h) = (217, 64);
         DialogTemplate::new(&format!("Transferring {name}"), w, h)
             .value(
                 WHAT,

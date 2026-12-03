@@ -17,13 +17,15 @@ use qsa_config::settings::{ColorMap, ScreenSize, check_device};
 use qsa_ui::Owner;
 use qsa_ui::native::{Native, Page};
 use qsa_win32::controls::{self, Combo};
-use qsa_win32::units::{FIELD_HEIGHT, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{DialogTemplate, Event, Handler, Hwnd, Reply, code};
 
-use super::props::{AUTO_SIGN_ON, Props};
+use super::props::{AUTO_SIGN_ON, H, Props, W};
 use super::start::CCSIDS;
+use crate::properties::native::{
+    FIELD_PX, GROUP_SIDE, GROUP_TOP, INSET, LABEL_DROP, PAD, TEXT_PX, dx, dy, page_size,
+};
 
-const PAGE: (i16, i16) = (252, 210);
+const PAGE: (i16, i16) = page_size(W, H);
 
 const TITLE: u16 = 100;
 const SYSTEM: u16 = 101;
@@ -92,88 +94,125 @@ impl Draft {
     }
 }
 
+// The pages are laid out as the FLTK dialog's are (`props::build`), in its
+// pixels from the page's corner (`PAD` and on), and turned into dialog
+// units.
+
+/// The width of a page's content in FLTK, in pixels.
+const CONTENT_W: i32 = W - 18 - 2 * PAD;
+
 fn general() -> DialogTemplate {
     let (w, h) = PAGE;
-    let lw = 60;
-    let fx = MARGIN + lw;
-    let fw = w - fx - MARGIN;
-    let row = |i: i16| MARGIN + i * 18;
-    DialogTemplate::new("", w, h)
-        .label(MARGIN, row(0) + 3, lw, TEXT_HEIGHT, "&Title:")
-        .edit(TITLE, fx, row(0) + 1, fw, FIELD_HEIGHT)
-        .label(MARGIN, row(1) + 3, lw, TEXT_HEIGHT, "&System:")
-        .combo(SYSTEM, fx, row(1) + 1, fw, 120)
-        .label(MARGIN, row(2) + 3, lw, TEXT_HEIGHT, "Screen si&ze:")
-        .combo(SIZE, fx, row(2) + 1, 70, 60)
-        .label(MARGIN, row(3) + 3, lw, TEXT_HEIGHT, "&CCSID:")
-        .combo(CCSID, fx, row(3) + 1, fw, 120)
-        .label(MARGIN, row(4) + 3, lw, TEXT_HEIGHT, "&Device name:")
-        .edit(DEVICE, fx, row(4) + 1, 70, FIELD_HEIGHT)
-        .label(fx + 76, row(4) + 3, fw - 76, TEXT_HEIGHT, "(optional)")
-        .check_box(TLS, fx, row(5) + 3, fw, 10, "Use T&LS")
+    let fh = FIELD_PX;
+    let lw = 104;
+    let fx = PAD + lw;
+    let fw = CONTENT_W - lw;
+    // Each row is a field high and 8 pixels apart.
+    let row = |i: i32| PAD + i * (fh + 8);
+    let label = |t: DialogTemplate, i: i32, text: &str| {
+        t.label(
+            dx(PAD + INSET),
+            dy(row(i) + LABEL_DROP),
+            dx(lw - INSET),
+            dy(TEXT_PX),
+            text,
+        )
+    };
+    let mut t = DialogTemplate::new("", w, h);
+    t = label(t, 0, "&Title:").edit(TITLE, dx(fx), dy(row(0)), dx(fw), dy(fh));
+    t = label(t, 1, "&System:").combo(SYSTEM, dx(fx), dy(row(1)), dx(fw), 120);
+    t = label(t, 2, "Screen si&ze:").combo(SIZE, dx(fx), dy(row(2)), dx(120), 60);
+    t = label(t, 3, "&CCSID:").combo(CCSID, dx(fx), dy(row(3)), dx(fw), 120);
+    t = label(t, 4, "&Device name:")
+        .edit(DEVICE, dx(fx), dy(row(4)), dx(120), dy(fh))
+        .label(
+            dx(fx + 128 + INSET),
+            dy(row(4) + LABEL_DROP),
+            dx(fw - 128 - INSET),
+            dy(TEXT_PX),
+            "(optional)",
+        );
+    t = t
+        .check_box(TLS, dx(fx), dy(row(5)), dx(fw), dy(fh), "Use T&LS")
         .check_box(
             AUTO_SIGN,
-            fx,
-            row(6) + 2,
-            fw,
-            10,
+            dx(fx),
+            dy(row(6)),
+            dx(fw),
+            dy(fh),
             &AUTO_SIGN_ON.replace('&', "&&"),
         )
-        .note(WHY, fx + 12, row(6) + 14, fw - 12, 2 * TEXT_HEIGHT, "")
-        .label(MARGIN, row(8) + 3, lw, TEXT_HEIGHT, "Colour &map:")
-        .combo(COLOUR, fx, row(8) + 1, fw, 60)
-        .check_box(
-            AUTO_CONNECT,
-            fx,
-            row(9) + 3,
-            fw,
-            10,
-            "Co&nnect when the session opens",
-        )
-        .label(
-            MARGIN,
-            row(10) + 6,
-            w - 2 * MARGIN,
-            2 * TEXT_HEIGHT + 2,
-            "Changes to the system, screen size, CCSID, device name and TLS take effect at \
-             the next connection.",
-        )
+        .note(
+            WHY,
+            dx(fx + 20 + INSET),
+            dy(row(7) - 4),
+            dx(fw - 20 - INSET),
+            dy(30),
+            "",
+        );
+    t = label(t, 8, "Colour &map:").combo(COLOUR, dx(fx), dy(row(8)), dx(fw), 60);
+    t.check_box(
+        AUTO_CONNECT,
+        dx(fx),
+        dy(row(9)),
+        dx(fw),
+        dy(fh),
+        "Co&nnect when the session opens",
+    )
+    .label(
+        dx(PAD + INSET),
+        dy(row(10) + 6),
+        dx(CONTENT_W - INSET),
+        dy(34),
+        "Changes to the system, screen size, CCSID, device name and TLS take effect at \
+         the next connection.",
+    )
 }
 
 fn hotspots() -> DialogTemplate {
     let (w, h) = PAGE;
-    let gw = w - 2 * MARGIN;
+    let fh = FIELD_PX;
+    let rw = CONTENT_W;
+    let gy = PAD + fh + 10;
+    let x = PAD + GROUP_SIDE;
+    let gw = rw - 2 * GROUP_SIDE;
     DialogTemplate::new("", w, h)
         .check_box(
             HOT_ON,
-            MARGIN,
-            MARGIN,
-            gw,
-            10,
+            dx(PAD),
+            dy(PAD),
+            dx(rw),
+            dy(fh),
             "&Act on text clicked on the screen",
         )
-        .group(MARGIN, MARGIN + 16, gw, 46, "Kinds of text")
+        .group(
+            dx(PAD),
+            dy(gy),
+            dx(rw),
+            dy(GROUP_TOP + 2 * 24 + 6),
+            "Kinds of text",
+        )
         .check_box(
             HOT_FKEYS,
-            MARGIN + 7,
-            MARGIN + 30,
-            gw - 14,
-            10,
+            dx(x),
+            dy(gy + GROUP_TOP),
+            dx(gw),
+            dy(fh),
             "&Function keys, such as F3=Exit: send the key",
         )
         .check_box(
             HOT_PAGING,
-            MARGIN + 7,
-            MARGIN + 46,
-            gw - 14,
-            10,
+            dx(x),
+            dy(gy + GROUP_TOP + 24),
+            dx(gw),
+            dy(fh),
             "&More... and Bottom: page down or up",
         )
         .label(
-            MARGIN,
-            MARGIN + 70,
-            gw,
-            3 * TEXT_HEIGHT + 2,
+            dx(PAD + INSET),
+            dy(gy + GROUP_TOP + 2 * 24 + 16),
+            dx(rw - INSET),
+            dy(50),
             "Only protected text on the screen is looked at, never what is in an input \
              field. The pointer becomes a hand over text that can be clicked.",
         )

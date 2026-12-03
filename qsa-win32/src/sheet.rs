@@ -2,20 +2,20 @@
 // licensed under the terms of the MIT license which can be found in the
 // root directory of this project.
 
-//! Property sheets: the system's tabbed dialog with OK, Cancel and Apply.
+//! Property sheets: the system's tabbed dialog with OK, Cancel and Help.
 //!
 //! Each page is a [`DialogTemplate`] with a [`Handler`]. A page gets
-//! [`crate::Event::InitDialog`] the first time it is shown, and
-//! [`crate::Event::Apply`] when OK or Apply is pressed, if it has been
-//! shown. A page that changes something tells the sheet with
-//! [`Hwnd::page_changed`], which is what enables Apply.
+//! [`crate::Event::InitDialog`] the first time it is shown,
+//! [`crate::Event::Apply`] when OK is pressed, if it has been shown, and
+//! [`crate::Event::Help`] when Help is pressed (or F1) while it is in
+//! front. What a sheet changes is applied with OK: there is no Apply.
 
 use std::rc::Rc;
 
 use windows::Win32::Foundation::LPARAM;
 use windows::Win32::UI::Controls::{
-    PROPSHEETHEADERW_V2, PROPSHEETPAGEW, PSH_NOCONTEXTHELP, PSH_PROPSHEETPAGE, PSM_CHANGED,
-    PSM_SETCURSEL, PSP_DLGINDIRECT, PSP_USETITLE, PropertySheetW,
+    PROPSHEETHEADERW_V2, PROPSHEETPAGEW, PSH_NOAPPLYNOW, PSH_NOCONTEXTHELP, PSH_PROPSHEETPAGE,
+    PSM_CHANGED, PSM_SETCURSEL, PSP_DLGINDIRECT, PSP_HASHELP, PSP_USETITLE, PropertySheetW,
 };
 use windows::Win32::UI::WindowsAndMessaging::DLGTEMPLATE;
 
@@ -60,7 +60,7 @@ pub fn property_sheet_at(
         .map(|index| {
             let mut page = PROPSHEETPAGEW {
                 dwSize: size_of::<PROPSHEETPAGEW>() as u32,
-                dwFlags: PSP_DLGINDIRECT | PSP_USETITLE,
+                dwFlags: PSP_DLGINDIRECT | PSP_USETITLE | PSP_HASHELP,
                 hInstance: instance(),
                 pszTitle: pcwstr(&tabs[index]),
                 pfnDlgProc: DialogTemplate::page_procedure(),
@@ -74,7 +74,7 @@ pub fn property_sheet_at(
 
     let mut header = PROPSHEETHEADERW_V2 {
         dwSize: size_of::<PROPSHEETHEADERW_V2>() as u32,
-        dwFlags: PSH_PROPSHEETPAGE | PSH_NOCONTEXTHELP,
+        dwFlags: PSH_PROPSHEETPAGE | PSH_NOCONTEXTHELP | PSH_NOAPPLYNOW,
         hwndParent: owner.map(|owner| owner.0).unwrap_or_default(),
         hInstance: instance(),
         pszCaption: pcwstr(&title),
@@ -94,7 +94,7 @@ pub fn property_sheet_at(
 
 impl Hwnd {
     /// For a page of a property sheet: tells the sheet that something on
-    /// the page has changed, which enables Apply.
+    /// the page has changed.
     pub fn page_changed(self) {
         if let Some(sheet) = self.parent() {
             sheet.send(PSM_CHANGED, self.raw() as usize, 0);

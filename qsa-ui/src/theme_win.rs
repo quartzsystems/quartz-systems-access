@@ -33,6 +33,19 @@ pub mod colors {
     pub const STATUS_ACTIVE: Color = Color(0x00, 0x80, 0x00);
     /// Quartz Systems' green, for the About box's rule.
     pub const QUARTZ_ACCENT: Color = Color(0x00, 0xD9, 0x92);
+    /// The edge of a box drawn for a field: the task pane's open and close
+    /// boxes.
+    pub const FIELD_BORDER: Color = Color(0x7A, 0x7A, 0x7A);
+    /// The light edge of a panel: the task pane's groups.
+    pub const BORDER_LIGHT: Color = Color(0xDC, 0xDC, 0xDC);
+    /// The band of a task pane group's title.
+    pub const TASK_HEADER: Color = Color(0xE3, 0xE6, 0xF0);
+    /// The task pane's rules.
+    pub const TASK_RULE: Color = Color(0x2F, 0x5B, 0xC2);
+    /// A task pane link's text.
+    pub const LINK: Color = Color(0x1F, 0x4F, 0xCB);
+    /// The bullet before a task pane link.
+    pub const BULLET: Color = Color(0xA8, 0xAD, 0xB8);
 }
 
 /// The bundled faces: Cascadia Mono, regular and bold.

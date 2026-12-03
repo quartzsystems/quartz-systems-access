@@ -8,7 +8,7 @@
 
 #[cfg(windows)]
 #[path = "properties_win.rs"]
-mod native;
+pub(crate) mod native;
 
 use qsa_ui::Owner;
 use std::cell::RefCell;

@@ -2,8 +2,8 @@
 // licensed under the terms of the MIT license which can be found in the
 // root directory of this project.
 
-//! The toolbar: `ToolbarWindow32`, flat, with text labels beside the
-//! images and tooltips.
+//! The toolbar: `ToolbarWindow32`, flat, with tooltips, and text labels
+//! beside the images of the buttons that have a label.
 
 use windows::Win32::Foundation::SIZE;
 use windows::Win32::UI::Controls::{

@@ -300,6 +300,97 @@ impl RichEdit {
         self.0.redraw();
     }
 
+    /// Replaces the text with the RTF document `rtf`, which is ASCII (any
+    /// other character written `\uN?`), and shows the start. Clicks on
+    /// links set with [`RichEdit::set_link`] are reported.
+    pub fn set_rtf(self, rtf: &str) {
+        use windows::Win32::UI::Controls::RichEdit::{
+            EM_SETEVENTMASK, EM_SETTEXTEX, ENM_LINK, SETTEXTEX, ST_DEFAULT,
+        };
+        self.0.send(EM_SETEVENTMASK, 0, ENM_LINK as isize);
+        self.0.send(WM_SETREDRAW, 0, 0);
+        let mut bytes = rtf.as_bytes().to_vec();
+        bytes.push(0);
+        let mut how = SETTEXTEX {
+            flags: ST_DEFAULT,
+            // The system's code page: the document is ASCII, and a text
+            // that starts `{\rtf` is read as RTF.
+            codepage: 0,
+        };
+        // Both the structure and the terminated bytes are valid for the
+        // call, which copies what it reads.
+        self.0.send(
+            EM_SETTEXTEX,
+            (&raw mut how) as usize,
+            bytes.as_ptr() as isize,
+        );
+        self.select(0, 0);
+        self.scroll_to_line(0);
+        self.0.send(WM_SETREDRAW, 1, 0);
+        self.0.redraw();
+    }
+
+    /// The text as the control holds it, one UTF-16 unit for each position
+    /// in the document, the structure characters of tables included: a
+    /// row's start (U+FFF9 and a carriage return), a cell's end (U+0007)
+    /// and a row's end (U+FFFB and a carriage return).
+    pub fn raw_text(self) -> Vec<u16> {
+        use windows::Win32::UI::Controls::RichEdit::{
+            EM_GETTEXTEX, EM_GETTEXTLENGTHEX, GETTEXTEX, GETTEXTLENGTHEX, GT_RAWTEXT, GTL_NUMCHARS,
+            GTL_PRECISE,
+        };
+        let mut length = GETTEXTLENGTHEX {
+            flags: GTL_NUMCHARS | GTL_PRECISE,
+            codepage: 1200,
+        };
+        // The structure is valid for the call.
+        let n = self
+            .0
+            .send(EM_GETTEXTLENGTHEX, (&raw mut length) as usize, 0)
+            .max(0) as usize;
+        // Room to spare: a table's structure characters may not be counted.
+        let mut buffer = vec![0u16; n * 2 + 64];
+        let mut how = GETTEXTEX {
+            cb: (buffer.len() * 2) as u32,
+            flags: GT_RAWTEXT,
+            codepage: 1200,
+            ..GETTEXTEX::default()
+        };
+        // The structure and the buffer, whose size in bytes it gives, are
+        // valid for the call to fill.
+        let got = self
+            .0
+            .send(
+                EM_GETTEXTEX,
+                (&raw mut how) as usize,
+                buffer.as_mut_ptr() as isize,
+            )
+            .max(0) as usize;
+        buffer.truncate(got.min(buffer.len()));
+        buffer
+    }
+
+    /// Makes the text from `start` to `end`, positions in the document, a
+    /// link: reported when clicked ([`crate::Event::Link`]). It keeps the
+    /// colour and underline it has.
+    pub fn set_link(self, start: usize, end: usize) {
+        use windows::Win32::UI::Controls::RichEdit::{CFE_LINK, CFM_LINK};
+        let mut format = CHARFORMATW {
+            cbSize: size_of::<CHARFORMATW>() as u32,
+            dwMask: CFM_LINK,
+            dwEffects: CFE_EFFECTS(CFE_LINK.0),
+            ..CHARFORMATW::default()
+        };
+        self.select(start, end);
+        // As in `append`.
+        self.0.send(
+            EM_SETCHARFORMAT,
+            SCF_SELECTION as usize,
+            (&raw mut format) as isize,
+        );
+        self.select(0, 0);
+    }
+
     /// Gives the paragraph at the end tab stops `tabs` (twips), and lines
     /// it wraps onto the last as their start.
     fn set_tabs(self, tabs: &[u32]) {

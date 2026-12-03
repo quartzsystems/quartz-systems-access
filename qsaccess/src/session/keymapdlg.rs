@@ -408,7 +408,7 @@ mod native {
     use qsa_config::KeyMap;
     use qsa_config::keymap::function_label;
     use qsa_ui::Owner;
-    use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, MARGIN};
+    use qsa_win32::units::{BUTTON_HEIGHT, GAP, MARGIN};
     use qsa_win32::{
         Align, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Rect, Reply, code, id,
     };
@@ -420,18 +420,21 @@ mod native {
     const RESET: u16 = 102;
 
     fn template(title: &str) -> DialogTemplate {
-        let (w, h) = (270, 210);
-        let bw = BUTTON_WIDTH + 20;
+        // FLTK's 470 by 400 pixels, its 105-pixel side buttons and a list
+        // as high as the header and FLTK's seventeen rows; Windows' rows
+        // are a pixel taller, so the dialog is a little taller too.
+        let (w, h) = (270, 220);
+        let bw = 60;
         let bx = w - MARGIN - bw;
         let lw = bx - 6 - MARGIN;
-        let lh = h - 2 * MARGIN - BUTTON_HEIGHT - 6;
+        let lh = h - 2 * MARGIN - BUTTON_HEIGHT - GAP;
         DialogTemplate::new(title, w, h)
             .list_view(LIST, MARGIN, MARGIN, lw, lh)
             .button(CHANGE, bx, MARGIN, bw, BUTTON_HEIGHT, "&Change...")
             .button(
                 RESET,
                 bx,
-                MARGIN + 18,
+                MARGIN + BUTTON_HEIGHT + 2,
                 bw,
                 BUTTON_HEIGHT,
                 "&Reset to defaults",
@@ -484,10 +487,12 @@ mod native {
                     let list = ListView::of(d.item(LIST));
                     let px = |w: i32| d.dialog_units(Rect::new(0, 0, w, 8)).width;
                     list.set_columns(&[
-                        Column::new("Key", px(78), Align::Left),
+                        Column::new("Key", px(97), Align::Left),
                         Column::new("5250 function", px(88), Align::Left),
                     ]);
                     self.fill(d, None);
+                    // Again with the rows in, which bring the scrollbar.
+                    list.fit_last_column();
                     Reply::Default
                 }
                 Event::ListCell {

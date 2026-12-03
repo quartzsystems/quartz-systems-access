@@ -190,8 +190,10 @@ impl Rows<'_> {
                 for v in &list {
                     c.add(v);
                 }
-                c.set_text(&value);
+                // Sized first: a combo box selects its text when resized,
+                // and setting the text leaves it unselected.
                 c.hwnd().set_rect(Rect::new(fx, self.y, w, self.s(200)));
+                c.set_text(&value);
                 after = fx + w;
                 c.hwnd()
             };
@@ -434,7 +436,7 @@ pub fn build(
     );
     hwnd.set_rect(Rect::new(frame.x, frame.y, fw, fh_));
 
-    let panel = Window::panel(hwnd, PANEL, Rc::new(PanelHandler { st: st.clone() }))
+    let panel = Window::white_panel(hwnd, PANEL, Rc::new(PanelHandler { st: st.clone() }))
         .expect("the Prompt panel can be made");
     st.panel.set(Some(panel));
     let width = s(W) - 2 * s(M);

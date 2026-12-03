@@ -126,8 +126,9 @@ impl State {
                 .set_rect(Rect::new(m + lw + i as i32 * (bw + s(6)), by, bw, bh));
         }
         let jy = by + bh + s(10);
-        w.item(JOB).set_rect(Rect::new(m, jy, width - 2 * m, s(16)));
-        let ly = jy + s(20);
+        w.item(JOB)
+            .set_rect(Rect::new(m, jy + s(3), width - 2 * m, s(16)));
+        let ly = jy + fh + s(4);
         let bottom = height - m - bh;
         w.item(LIST).set_rect(Rect::new(
             m,

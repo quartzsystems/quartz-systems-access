@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use qap_client::proto::ops::spool::{OutputQueue, SpooledFile};
 use qap_client::proto::types::ObjectName;
+use qsa_glyph::Glyph;
 use qsa_ui::Owner;
 use qsa_ui::goldens::View;
 use qsa_ui::listtable::Cell as LCell;
@@ -20,7 +21,8 @@ use qsa_ui::statusbar::Status;
 use qsa_win32::controls::{self, Combo};
 use qsa_win32::units::{BUTTON_HEIGHT, BUTTON_WIDTH, GAP, MARGIN, TEXT_HEIGHT};
 use qsa_win32::{
-    Align, Colour, Column, DialogTemplate, Event, Handler, Hwnd, ListView, Reply, code, id,
+    Align, Colour, Column, DialogTemplate, Event, Handler, Hwnd, ImageList, ListView, Rect, Reply,
+    code, id,
 };
 
 use super::dialogs::{DELETE_COLUMNS, what};
@@ -31,6 +33,7 @@ const LIST: u16 = 101;
 const CHOICE: u16 = 102;
 const TOP: u16 = 103;
 const STATUS: u16 = 104;
+const ICON: u16 = 105;
 
 /// The rows of a list as it shows them: each cell's text and status.
 type Rows = Vec<Vec<(String, Status)>>;
@@ -89,6 +92,8 @@ struct Dialog {
     /// What OK gave: Move's queue and top, Print's printer.
     moved: RefCell<Option<(ObjectName, bool)>>,
     printed: RefCell<Option<String>>,
+    /// The delete confirmation's glyph, kept while it is open.
+    glyph: RefCell<Option<ImageList>>,
 }
 
 enum Kind {
@@ -121,6 +126,15 @@ impl Handler for Dialog {
                         c.set_text(current);
                     }
                     Kind::Delete => {
+                        // The red cross FLTK's dialog shows, the program's
+                        // glyph at 32 pixels: deleting cannot be undone.
+                        let dpi = d.dpi();
+                        let px = qsa_win32::metrics::scale(32, dpi);
+                        let m = qsa_win32::metrics::scale(12, dpi);
+                        let mut list = ImageList::new(px);
+                        let _ = list.add(&qsa_glyph::rgba_px(Glyph::Cross, px as usize));
+                        *self.glyph.borrow_mut() = Some(list);
+                        d.item(ICON).set_rect(Rect::new(m, m, px, px));
                         columns(d, &DELETE_COLUMNS);
                         ListView::of(d.item(LIST)).set_row_count(self.rows.len());
                         // Cancel, the default, has the focus.
@@ -213,6 +227,13 @@ impl Handler for Dialog {
                 }
                 Reply::Handled
             }
+            Event::Draw { id: ICON, canvas } => {
+                canvas.fill(qsa_win32::metrics::face());
+                if let Some(list) = &*self.glyph.borrow() {
+                    canvas.image(list, 0, 0, 0);
+                }
+                Reply::Handled
+            }
             Event::StaticColour { id: STATUS, colour } if self.status_error.get() => {
                 let (r, g, b) = Status::Error.color().to_rgb();
                 *colour = Some(Colour::rgb(r, g, b));
@@ -244,6 +265,7 @@ fn dialog(kind: Kind, rows: Rows) -> Rc<Dialog> {
         status_error: Cell::new(false),
         moved: RefCell::new(None),
         printed: RefCell::new(None),
+        glyph: RefCell::new(None),
     })
 }
 
@@ -301,8 +323,11 @@ fn delete_dialog(files: &[SpooledFile]) -> (DialogTemplate, Rc<Dialog>) {
             files.len()
         ),
     };
+    // The text beside the icon, as FLTK's.
+    let tx = MARGIN + 28;
     let t = DialogTemplate::new("Delete", w, h)
-        .note(TEXT, MARGIN, MARGIN, w - 2 * MARGIN, 20, &message)
+        .rule(ICON, MARGIN, MARGIN, 20, 20)
+        .note(TEXT, tx, MARGIN + 2, w - tx - MARGIN, 20, &message)
         .list_view(LIST, MARGIN, MARGIN + 24, w - 2 * MARGIN, lh);
     let rows = files
         .iter()
