@@ -340,10 +340,7 @@ on Windows, X11 and Wayland alike; take each off this list when it is blessed.
 The main window and the installer's pages show the release, so they wait for
 a bless again after each `ci/version.sh prepare` (docs/releasing.md).
 
-- `main` and `main-messages-waiting` on Windows: the main window, now
-  laid out as the FLTK one with its client-area size, was taller than the
-  runner's screen left room for, and its view now moves it onto the screen
-  first.
+None at present.
 
 ## PDF goldens
 
