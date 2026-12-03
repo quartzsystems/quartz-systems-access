@@ -56,7 +56,7 @@ pub struct VersionInfo {
     /// Major, minor, patch, build.
     pub version: [u16; 4],
     /// The product version as people read it, for example
-    /// `1.3.0 (V1R3M0)`.
+    /// `1.3.1 (V1R3M1)`.
     pub version_text: String,
     pub internal_name: String,
     pub original_filename: String,

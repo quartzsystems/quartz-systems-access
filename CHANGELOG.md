@@ -12,6 +12,8 @@ each crate's name. Breaking changes are marked **Breaking**.
 
 ## Unreleased
 
+## 1.3.1 (2026-12-03)
+
 ### QS/400 Access for Desktop
 
 - Windows: the main window's task pane looks as it did before 1.3.0: a
